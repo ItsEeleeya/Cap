@@ -65,17 +65,19 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityId, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
+    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity, EntityId,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
     Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Size,
-    Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window,
-    WrappedLine, actions, div, fill, point, prelude::*, px, relative, size, svg,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, ParentElement, Pixels, Point, PressureStage,
+    RenderOnce, SharedString, Size, Style, Styled, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, WeakEntity, Window, WrappedLine, actions, div, fill, point, prelude::*, px,
+    relative, size, svg,
 };
 use smallvec::SmallVec;
 use unicode_segmentation::GraphemeCursor;
 
 use super::keyboard_nav;
+use crate::platform::text_input as platform_text_input;
 use crate::theme::Theme;
 
 // -- Actions and key bindings -------------------------------------------------
@@ -544,6 +546,7 @@ pub struct TextInputState {
     scroll_x: Pixels,
 
     drag: Option<(DragGranularity, Range<usize>)>,
+    force_pressed: bool,
     /// The x an Up/Down run walks along, so a short line does not shorten it.
     goal_x: Option<Pixels>,
     /// Written back by the element: `offset_for_position` has to undo whatever
@@ -557,6 +560,7 @@ pub struct TextInputState {
     painted_in: Option<EntityId>,
 
     /// Fires `Blurred` so commit-on-blur has somewhere to live.
+    _focus: gpui::Subscription,
     _blur: gpui::Subscription,
 }
 
@@ -564,8 +568,20 @@ impl TextInputState {
     fn new(multi_line: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         register_live_input(cx.weak_entity(), cx);
         let focus = cx.focus_handle();
-        let blur = cx.on_blur(&focus, window, |this: &mut Self, _window, cx| {
+        let on_focus = cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
+            if !this.disabled {
+                platform_text_input::attach_writing_tools(
+                    window,
+                    cx.weak_entity(),
+                    this.text_bounds,
+                    cx,
+                );
+            }
+        });
+        let blur = cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
             this.drag = None;
+            platform_text_input::hide_native_caret(window, cx);
+            platform_text_input::detach_writing_tools(window, &cx.weak_entity(), cx);
             cx.emit(TextInputEvent::Blurred);
         });
         Self {
@@ -583,12 +599,14 @@ impl TextInputState {
             line_height: px(16.),
             scroll_x: px(0.),
             drag: None,
+            force_pressed: false,
             goal_x: None,
             align: TextAlign::Left,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             last_group: None,
             painted_in: None,
+            _focus: on_focus,
             _blur: blur,
         }
     }
@@ -1302,6 +1320,229 @@ impl TextInputState {
         self.drag = None;
     }
 
+    pub(crate) fn writing_tools_snapshot(&self) -> (String, Range<usize>) {
+        let utf16_selection = self.range_to_utf16(&self.selected_range);
+        (self.content.to_string(), utf16_selection)
+    }
+
+    pub(crate) fn writing_tools_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.text_bounds
+    }
+
+    pub(crate) fn apply_writing_tools_replacement(
+        &mut self,
+        utf16_range: Range<usize>,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.disabled {
+            return false;
+        }
+        let byte_range = self.range_from_utf16(&utf16_range);
+        self.replace(Some(byte_range), replacement, UndoGroup::Discrete, cx);
+        true
+    }
+
+    pub(crate) fn apply_writing_tools_selection(
+        &mut self,
+        utf16_range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let byte_range = self.range_from_utf16(&utf16_range);
+        self.selected_range = byte_range;
+        self.selection_reversed = false;
+        self.changed(cx);
+    }
+
+    fn lookup_target_at(
+        &self,
+        position: Point<Pixels>,
+        require_hit: bool,
+    ) -> Option<platform_text_input::LookupTarget> {
+        let bounds = self.text_bounds?;
+        if require_hit && !bounds.contains(&position) {
+            return None;
+        }
+        let offset = self.offset_for_position(position);
+        let raw_range = if !self.selected_range.is_empty()
+            && offset >= self.selected_range.start
+            && offset <= self.selected_range.end
+        {
+            let slice = &self.content[self.selected_range.clone()];
+            if slice.contains('\n') || slice.len() > 64 {
+                return None;
+            }
+            self.selected_range.clone()
+        } else {
+            word_at(&self.content, offset)
+        };
+        let slice = &self.content[raw_range.clone()];
+        let lead = slice.len() - slice.trim_start().len();
+        let trail = slice.len() - slice.trim_end().len();
+        let start = raw_range.start + lead;
+        let end = raw_range.end.saturating_sub(trail);
+        if start >= end {
+            return None;
+        }
+        let text = &self.content[start..end];
+        if !text.chars().any(char::is_alphanumeric) {
+            return None;
+        }
+
+        let layout = self.layout.borrow();
+        let layout = layout.as_ref()?;
+        let row_index = layout.row_for_offset(start);
+        let row = layout.rows.get(row_index)?;
+        let line = layout.lines.get(row.paragraph)?;
+        let align = self.align_offset(layout, row_index, bounds.size.width);
+        let start_x =
+            bounds.left() + align + layout.x_for_offset(start, self.line_height) - self.scroll_x;
+        let end_x =
+            bounds.left() + align + layout.x_for_offset(end, self.line_height) - self.scroll_x;
+        let row_top = bounds.top() + self.line_height * row_index as f32;
+        if require_hit
+            && (position.x < start_x - px(4.)
+                || position.x > end_x + px(4.)
+                || position.y < row_top
+                || position.y > row_top + self.line_height)
+        {
+            return None;
+        }
+        let padding_top = (self.line_height - line.ascent() - line.descent()) / 2.;
+        let baseline_y = row_top + padding_top + line.ascent();
+
+        Some(platform_text_input::LookupTarget {
+            text: text.to_string(),
+            baseline_origin: point(start_x, baseline_y),
+            font_family: layout.key.font.family.to_string(),
+            font_size: f32::from(layout.key.font_size),
+            font_weight: layout.key.font.weight.0,
+        })
+    }
+
+    fn on_mouse_pressure(
+        &mut self,
+        event: &MousePressureEvent,
+        window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+        if event.stage == PressureStage::Force {
+            if !self.force_pressed {
+                self.force_pressed = true;
+                self.drag = None;
+                if let Some(target) = self.lookup_target_at(event.position, true) {
+                    platform_text_input::show_lookup(window, target);
+                }
+            }
+        } else {
+            self.force_pressed = false;
+        }
+    }
+
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.disabled {
+            if !self.focus.is_focused(window) {
+                window.focus(&self.focus, cx);
+            }
+            platform_text_input::attach_writing_tools(
+                window,
+                cx.weak_entity(),
+                self.text_bounds,
+                cx,
+            );
+        }
+        let lookup = self.lookup_target_at(event.position, false);
+        let has_clipboard_text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| !text.is_empty());
+        let selected_text = (!self.selected_range.is_empty())
+            .then(|| self.content[self.selected_range.clone()].to_string());
+        let weak = cx.weak_entity();
+        let menu_state = platform_text_input::ContextMenuState {
+            can_undo: !self.undo_stack.is_empty(),
+            can_redo: !self.redo_stack.is_empty(),
+            has_selection: !self.selected_range.is_empty(),
+            has_clipboard_text,
+            has_text: !self.content.is_empty(),
+            disabled: self.disabled,
+            lookup,
+            selected_text,
+            full_text: self.content.to_string(),
+            input: weak.clone(),
+        };
+        platform_text_input::show_text_context_menu(
+            window,
+            event.position,
+            menu_state,
+            move |action, window, cx| {
+                let _ = weak.update(cx, |this, cx| match action {
+                    platform_text_input::ContextAction::Undo => this.on_undo(&Undo, window, cx),
+                    platform_text_input::ContextAction::Redo => this.on_redo(&Redo, window, cx),
+                    platform_text_input::ContextAction::Cut => this.on_cut(&Cut, window, cx),
+                    platform_text_input::ContextAction::Copy => this.on_copy(&Copy, window, cx),
+                    platform_text_input::ContextAction::Paste => this.on_paste(&Paste, window, cx),
+                    platform_text_input::ContextAction::Delete => {
+                        if !this.selected_range.is_empty() && !this.disabled {
+                            this.replace(None, "", UndoGroup::Discrete, cx);
+                        }
+                    }
+                    platform_text_input::ContextAction::SelectAll => this.select_all_text(cx),
+                    platform_text_input::ContextAction::Uppercase
+                    | platform_text_input::ContextAction::Lowercase
+                    | platform_text_input::ContextAction::Capitalize => {
+                        this.transform_selection(action, cx);
+                    }
+                });
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn replace_selection_from_service(
+        &mut self,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let range = self.selected_range.clone();
+        let new_end = range.start + replacement.len();
+        self.replace(Some(range.clone()), replacement, UndoGroup::Discrete, cx);
+        self.selected_range = range.start..new_end;
+        self.selection_reversed = false;
+        self.changed(cx);
+    }
+
+    fn transform_selection(
+        &mut self,
+        action: platform_text_input::ContextAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled || self.selected_range.is_empty() {
+            return;
+        }
+        let range = self.selected_range.clone();
+        let slice = &self.content[range.clone()];
+        let transformed = match action {
+            platform_text_input::ContextAction::Uppercase => slice.to_uppercase(),
+            platform_text_input::ContextAction::Lowercase => slice.to_lowercase(),
+            platform_text_input::ContextAction::Capitalize => capitalize_words(slice),
+            _ => return,
+        };
+        let new_end = range.start + transformed.len();
+        self.replace(Some(range.clone()), &transformed, UndoGroup::Discrete, cx);
+        self.selected_range = range.start..new_end;
+        self.selection_reversed = false;
+        self.changed(cx);
+    }
+
     // -- utf-16 conversion, which is the protocol's unit ----------------------
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
@@ -1568,6 +1809,25 @@ pub(crate) fn word_end_after(text: &str, offset: usize) -> usize {
 
 /// The word a double-click selects. An offset inside whitespace selects that
 /// run of whitespace, which is what `NSTextView` does.
+fn capitalize_words(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out = String::with_capacity(text.len());
+    for segment in text.split_word_bounds() {
+        let mut chars = segment.chars();
+        if let Some(first) = chars.next() {
+            for ch in first.to_uppercase() {
+                out.push(ch);
+            }
+            for ch in chars {
+                for lower in ch.to_lowercase() {
+                    out.push(lower);
+                }
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn word_at(text: &str, offset: usize) -> Range<usize> {
     if text.is_empty() {
         return 0..0;
@@ -1700,7 +1960,7 @@ pub struct TextInput {
     muted: Hsla,
     icon_color: Hsla,
     caret_color: Hsla,
-    selection_color: Hsla,
+    selection_color: Option<Hsla>,
     flex: bool,
     full_width: bool,
     fixed_width: Option<Pixels>,
@@ -1729,7 +1989,7 @@ impl TextInput {
             muted: theme.gray(10),
             icon_color: theme.gray(10),
             caret_color: theme.gray(12),
-            selection_color: selection_tint(),
+            selection_color: None,
             flex: false,
             full_width: false,
             fixed_width: None,
@@ -1830,7 +2090,7 @@ impl TextInput {
     }
 
     pub fn selection_color(mut self, color: Hsla) -> Self {
-        self.selection_color = color;
+        self.selection_color = Some(color);
         self
     }
 
@@ -1958,6 +2218,10 @@ impl RenderOnce for TextInput {
             .line_height
             .unwrap_or(px((f32::from(self.text_size) * 1.35).round()));
 
+        let selection_color = self.selection_color.unwrap_or_else(|| {
+            platform_text_input::system_selection_color(window).unwrap_or_else(selection_tint)
+        });
+
         let body = TextBody {
             view: Some(window.current_view()),
             layout: state.read(cx).shared_layout(),
@@ -1970,9 +2234,10 @@ impl RenderOnce for TextInput {
             color: self.text,
             placeholder_color: self.muted,
             caret_color: self.caret_color,
-            selection_color: self.selection_color,
+            selection_color,
             multi_line,
             focused,
+            disabled,
         };
 
         let border = if focused {
@@ -2024,6 +2289,18 @@ impl RenderOnce for TextInput {
                 let state = state.clone();
                 move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                     state.update(cx, |this, cx| this.on_mouse_down(event, window, cx));
+                }
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let state = state.clone();
+                move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                    state.update(cx, |this, cx| this.on_right_mouse_down(event, window, cx));
+                }
+            })
+            .on_mouse_pressure({
+                let state = state.clone();
+                move |event: &MousePressureEvent, window: &mut Window, cx: &mut App| {
+                    state.update(cx, |this, cx| this.on_mouse_pressure(event, window, cx));
                 }
             });
 
@@ -2086,6 +2363,7 @@ struct TextBody {
     selection_color: Hsla,
     multi_line: bool,
     focused: bool,
+    disabled: bool,
     /// The view drawing the field, taken while the element is built (always
     /// inside a draw). `None` for a body drawn outside any view.
     view: Option<EntityId>,
@@ -2094,7 +2372,7 @@ struct TextBody {
 struct BodyPrepaint {
     placeholder: Option<gpui::ShapedLine>,
     selection: Vec<gpui::PaintQuad>,
-    caret: Option<gpui::PaintQuad>,
+    caret_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
 }
 
@@ -2294,6 +2572,7 @@ impl TextBody {
         &self,
         bounds: Bounds<Pixels>,
         prepaint: &mut BodyPrepaint,
+        mirrored: bool,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -2352,8 +2631,21 @@ impl TextBody {
             }
         }
 
-        if let Some(caret) = prepaint.caret.take() {
-            window.paint_quad(caret);
+        if let Some(caret_bounds) = prepaint.caret_bounds.take() {
+            let painted_natively = !mirrored
+                && platform_text_input::show_native_caret(
+                    window,
+                    caret_bounds,
+                    window.content_mask().bounds,
+                    cx,
+                );
+            if !painted_natively && window.is_window_active() {
+                let caret_color =
+                    platform_text_input::system_accent_color(window).unwrap_or(self.caret_color);
+                window.paint_quad(fill(caret_bounds, caret_color));
+            }
+        } else if self.focused {
+            platform_text_input::hide_native_caret(window, cx);
         }
     }
 }
@@ -2500,7 +2792,7 @@ impl Element for TextBody {
             return BodyPrepaint {
                 placeholder,
                 selection: Vec::new(),
-                caret: None,
+                caret_bounds: None,
                 scroll_x: px(0.),
             };
         };
@@ -2564,21 +2856,27 @@ impl Element for TextBody {
             }
         }
 
-        let caret = (self.focused && selected.is_empty()).then(|| {
-            let top = bounds.top() + self.line_height * caret_row as f32;
-            fill(
-                Bounds::new(
-                    point(bounds.left() + caret_x - scroll_x, top),
-                    gpui::size(px(1.), self.line_height),
-                ),
-                self.caret_color,
+        let caret_bounds = (self.focused && selected.is_empty() && !self.disabled).then(|| {
+            let row_top = bounds.top() + self.line_height * caret_row as f32;
+            let glyph_height = layout
+                .rows
+                .get(caret_row)
+                .and_then(|row| layout.lines.get(row.paragraph))
+                .map(|line| line.ascent() + line.descent())
+                .filter(|height| *height > px(0.))
+                .map(|height| height.min(self.line_height))
+                .unwrap_or(self.line_height);
+            let top = row_top + (self.line_height - glyph_height) / 2.;
+            Bounds::new(
+                point(bounds.left() + caret_x - scroll_x, top),
+                gpui::size(px(1.), glyph_height),
             )
         });
 
         BodyPrepaint {
             placeholder,
             selection,
-            caret,
+            caret_bounds,
             scroll_x,
         }
     }
@@ -2611,13 +2909,25 @@ impl Element for TextBody {
         });
 
         if let Some(mirror) = self.state.read(cx).mirror.clone() {
+            if self.focused {
+                platform_text_input::hide_native_caret(window, cx);
+            }
             mirror
                 .borrow_mut()
                 .paint(bounds.center().x, window, |window| {
-                    self.paint_contents(bounds, prepaint, window, cx);
+                    self.paint_contents(bounds, prepaint, true, window, cx);
                 });
         } else {
-            self.paint_contents(bounds, prepaint, window, cx);
+            self.paint_contents(bounds, prepaint, false, window, cx);
+        }
+
+        if self.focused {
+            platform_text_input::update_writing_tools_bounds(
+                window,
+                bounds,
+                window.content_mask().bounds,
+                cx,
+            );
         }
 
         // Drag-select keeps tracking outside the field's own bounds, which a
@@ -2914,7 +3224,10 @@ mod tests {
                 "typing {key} redraws the view that holds the field"
             );
         }
-        assert_eq!(state.read_with(cx, |state, _| state.text().to_string()), "abc");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.text().to_string()),
+            "abc"
+        );
     }
 
     // -- Word navigation ------------------------------------------------------
@@ -3252,6 +3565,7 @@ mod tests {
             selection_color: gpui::black(),
             multi_line: true,
             focused: false,
+            disabled: false,
             view: None,
         }
     }

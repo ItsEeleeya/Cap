@@ -1,0 +1,48 @@
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index b597e4d..3b1d5c7 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -859,6 +859,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn background_appearance(&self) -> WindowBackgroundAppearance;
+     fn set_title(&mut self, title: &str);
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
++    fn set_presents_with_transaction(&self, _presents_with_transaction: bool) {}
+     fn minimize(&self);
+     fn zoom(&self);
+     fn toggle_fullscreen(&self);
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 838c513..20bdcab 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -2660,6 +2660,12 @@ impl Window {
+             .set_background_appearance(background_appearance);
+     }
+ 
++    /// Synchronizes Metal drawable presentation with Core Animation transactions on macOS.
++    pub fn set_presents_with_transaction(&self, presents_with_transaction: bool) {
++        self.platform_window
++            .set_presents_with_transaction(presents_with_transaction);
++    }
++
+     /// Mark the window as dirty at the platform level.
+     pub fn set_window_edited(&mut self, edited: bool) {
+         self.platform_window.set_edited(edited);
+diff --git a/crates/gpui_macos/src/window.rs b/crates/gpui_macos/src/window.rs
+index 96f7826..b264194 100644
+--- a/crates/gpui_macos/src/window.rs
++++ b/crates/gpui_macos/src/window.rs
+@@ -1526,6 +1526,14 @@ impl PlatformWindow for MacWindow {
+ 
+     fn set_app_id(&mut self, _app_id: &str) {}
+ 
++    fn set_presents_with_transaction(&self, presents_with_transaction: bool) {
++        self.0
++            .as_ref()
++            .lock()
++            .renderer
++            .set_presents_with_transaction(presents_with_transaction);
++    }
++
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
+         let mut this = self.0.as_ref().lock();
+         this.background_appearance = background_appearance;
