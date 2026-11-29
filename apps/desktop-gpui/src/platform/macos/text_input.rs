@@ -1459,16 +1459,20 @@ fn ensure_selection_anchor_rect(view: &NSView) {
     }
 }
 
-fn set_anchor_rect(view: &NSView, rect: Option<NSRect>) {
+fn set_anchor_rect(view: &NSView, rect: Option<NSRect>) -> bool {
     let key = ptr::from_ref(view) as usize;
     WRITING_TOOLS_ANCHOR_RECTS.with(|map| {
         let mut guard = map.borrow_mut();
-        if let Some(rect) = rect {
-            guard.insert(key, rect);
-        } else {
-            guard.remove(&key);
+        let changed = guard.get(&key).copied() != rect;
+        if changed {
+            if let Some(rect) = rect {
+                guard.insert(key, rect);
+            } else {
+                guard.remove(&key);
+            }
         }
-    });
+        changed
+    })
 }
 
 struct WritingToolsEntry {
@@ -1530,10 +1534,12 @@ pub fn update_writing_tools_bounds(
     {
         let visible = bounds.intersect(&content_mask);
         if visible.size.width <= gpui::px(0.0) || visible.size.height <= gpui::px(0.0) {
+            let transitioned_offscreen = set_anchor_rect(&entry.view, None);
             // Coordinator state stays `Inactive` while the initial Writing Tools menu popover
             // is open, so check for an active popover as well before stopping.
             if entry.coordinator.state() != NSWritingToolsCoordinatorState::Inactive
-                || writing_tools_popover(&entry.view, &entry.coordinator).is_some()
+                || (transitioned_offscreen
+                    && writing_tools_popover(&entry.view, &entry.coordinator).is_some())
             {
                 entry.coordinator.stopWritingTools();
             }
@@ -1544,7 +1550,9 @@ pub fn update_writing_tools_bounds(
         if entry.anchor.frame() != rect {
             entry.anchor.setFrame(rect);
         }
-        set_anchor_rect(&entry.view, Some(visible_rect));
+        if !set_anchor_rect(&entry.view, Some(visible_rect)) {
+            return;
+        }
         if let Some(popover) = writing_tools_popover(&entry.view, &entry.coordinator)
             && popover.isShown()
             && !popover.isDetached()
