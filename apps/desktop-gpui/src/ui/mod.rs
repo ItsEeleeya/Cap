@@ -40,6 +40,7 @@
 // `destructive` would have to go back to `Button.tsx` and re-derive it.
 #![allow(dead_code)]
 
+pub mod backdrop;
 mod button;
 mod collapsible;
 mod color_picker;
@@ -72,7 +73,9 @@ mod tab_rail;
 // re-export would not give the menu a path to `text_input::Undo` as a type.
 pub mod text_input;
 mod toggle;
+pub mod toolbar;
 mod tooltip;
+pub mod visual_platform;
 mod windows_caption;
 
 // Some of these have no call site in this rev. They are the foundation tier

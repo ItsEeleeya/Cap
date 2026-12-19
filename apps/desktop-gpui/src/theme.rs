@@ -16,6 +16,7 @@ use gpui::{
 use crate::i18n::Locale;
 use crate::platform::{self, ForcedAppearance, MaterialKind};
 use crate::store::AppTheme;
+use crate::ui::visual_platform::VisualPlatform;
 
 /// The interface face: the platform's own UI font (SF Pro on macOS, Segoe UI
 /// on Windows) so text matches the system. Linux distros have no reliable
@@ -62,7 +63,7 @@ pub trait LocaleFont: Styled + Sized {
 
 impl<T: Styled> LocaleFont for T {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Appearance {
     Light,
     Dark,
@@ -77,32 +78,505 @@ impl Appearance {
     }
 }
 
-/// `general_settings.theme`, the same `AppTheme` the Tauri app persists and
-/// applies through `commands.setTheme` / `windows::set_theme`.
-struct ThemePreference(AppTheme);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RgbaHex(pub u32);
 
-impl Global for ThemePreference {}
+impl From<RgbaHex> for Rgba {
+    fn from(hex: RgbaHex) -> Self {
+        rgb(hex.0)
+    }
+}
+
+impl From<RgbaHex> for Hsla {
+    fn from(hex: RgbaHex) -> Self {
+        rgb(hex.0).into()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AccentSource {
+    #[default]
+    System,
+    Cap,
+    Custom(RgbaHex),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontChoice {
+    #[default]
+    System,
+    Geist,
+}
+
+impl FontChoice {
+    pub const fn family_name(self, platform: VisualPlatform) -> &'static str {
+        match self {
+            Self::System => match platform {
+                VisualPlatform::MacOs | VisualPlatform::Windows => ".SystemUIFont",
+                VisualPlatform::Linux => "Geist",
+            },
+            Self::Geist => "Geist",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ThemePresetId {
+    #[default]
+    CapDefault,
+    Midnight,
+    Aurora,
+    Dusk,
+    Paper,
+    Mist,
+}
+
+impl ThemePresetId {
+    pub const ALL: &'static [Self] = &[
+        Self::CapDefault,
+        Self::Midnight,
+        Self::Aurora,
+        Self::Dusk,
+        Self::Paper,
+        Self::Mist,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::CapDefault => "Cap Default",
+            Self::Midnight => "Midnight",
+            Self::Aurora => "Aurora",
+            Self::Dusk => "Dusk",
+            Self::Paper => "Paper",
+            Self::Mist => "Mist",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradientStop {
+    pub color: Rgba,
+    pub position: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GradientGeometry {
+    Linear {
+        angle_deg: f32,
+    },
+    Radial {
+        center_x: f32,
+        center_y: f32,
+        radius: f32,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BackdropBlendMode {
+    Normal,
+    SoftLight,
+    Overlay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradientBackdrop {
+    pub stops: &'static [GradientStop],
+    pub geometry: GradientGeometry,
+    pub opacity: f32,
+    pub blend: BackdropBlendMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WindowBackdrop {
+    NativeWindow,
+    Gradient(GradientBackdrop),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedAccent {
+    pub base: Hsla,
+    pub ink: Hsla,
+    pub fill: Hsla,
+    pub fill_lit: Hsla,
+    pub soft_wash: Hsla,
+    pub focus_ring: Hsla,
+}
+
+impl ResolvedAccent {
+    pub fn resolve(base: Hsla, appearance: Appearance) -> Self {
+        let base_rgba: Rgba = base.into();
+        let [l, a, b] = cap_gpui_kernels::backdrop::linear_srgb_to_oklab(
+            cap_gpui_kernels::backdrop::srgb_to_linear(base_rgba.r),
+            cap_gpui_kernels::backdrop::srgb_to_linear(base_rgba.g),
+            cap_gpui_kernels::backdrop::srgb_to_linear(base_rgba.b),
+        );
+
+        let oklab_hsla = |target_l: f32, chroma_scale: f32, alpha: f32| -> Hsla {
+            let [lr, lg, lb] = cap_gpui_kernels::backdrop::oklab_to_linear_srgb(
+                target_l.clamp(0.0, 1.0),
+                a * chroma_scale,
+                b * chroma_scale,
+            );
+            let mut hsla: Hsla = Rgba {
+                r: cap_gpui_kernels::backdrop::linear_to_srgb(lr),
+                g: cap_gpui_kernels::backdrop::linear_to_srgb(lg),
+                b: cap_gpui_kernels::backdrop::linear_to_srgb(lb),
+                a: 1.0,
+            }
+            .into();
+            hsla.a = alpha;
+            hsla
+        };
+
+        let ink = match appearance {
+            Appearance::Light => oklab_hsla(l.min(0.46), 1.0, 1.0),
+            Appearance::Dark => oklab_hsla(l.max(0.76), 0.92, 1.0),
+        };
+        let fill = oklab_hsla(l.clamp(0.42, 0.50), 1.0, 1.0);
+        let fill_lit = oklab_hsla(l.clamp(0.47, 0.56), 1.0, 1.0);
+        let soft_wash = Hsla {
+            a: match appearance {
+                Appearance::Light => 0.14,
+                Appearance::Dark => 0.24,
+            },
+            ..base
+        };
+        let focus_ring = Hsla {
+            a: match appearance {
+                Appearance::Light => 0.55,
+                Appearance::Dark => 0.65,
+            },
+            ..base
+        };
+
+        Self {
+            base: Hsla { a: 1.0, ..base },
+            ink,
+            fill,
+            fill_lit,
+            soft_wash,
+            focus_ring,
+        }
+    }
+
+    pub fn cap_default(appearance: Appearance) -> Self {
+        let base: Hsla = match appearance {
+            Appearance::Light => rgb(Theme::SETTINGS_ACCENT).into(),
+            Appearance::Dark => rgb(0x0a84ff).into(),
+        };
+        Self::resolve(base, appearance)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemeState {
+    pub preference: AppTheme,
+    pub accent_source: AccentSource,
+    pub system_accent: Option<Hsla>,
+    pub font: FontChoice,
+    pub light_preset: ThemePresetId,
+    pub dark_preset: ThemePresetId,
+}
+
+impl ThemeState {
+    pub fn new(preference: AppTheme, system_accent: Option<Hsla>) -> Self {
+        Self {
+            preference,
+            accent_source: AccentSource::System,
+            system_accent,
+            font: FontChoice::System,
+            light_preset: ThemePresetId::CapDefault,
+            dark_preset: ThemePresetId::CapDefault,
+        }
+    }
+
+    pub const fn preset_for(self, appearance: Appearance) -> ThemePresetId {
+        match appearance {
+            Appearance::Light => self.light_preset,
+            Appearance::Dark => self.dark_preset,
+        }
+    }
+
+    pub fn resolve_accent(self, appearance: Appearance) -> ResolvedAccent {
+        match self.accent_source {
+            AccentSource::System => self
+                .system_accent
+                .map(|accent| ResolvedAccent::resolve(accent, appearance))
+                .unwrap_or_else(|| ResolvedAccent::cap_default(appearance)),
+            AccentSource::Cap => ResolvedAccent::cap_default(appearance),
+            AccentSource::Custom(hex) => ResolvedAccent::resolve(hex.into(), appearance),
+        }
+    }
+}
+
+impl Global for ThemeState {}
 
 pub fn init(preference: AppTheme, cx: &mut App) {
-    cx.set_global(ThemePreference(preference));
+    let system_accent = platform::system_accent_color();
+    cx.set_global(ThemeState::new(preference, system_accent));
     sync_new_keys(resolve_appearance(
         preference,
         Appearance::from_window(cx.window_appearance()),
     ));
+}
+
+pub fn current_state(cx: &App) -> ThemeState {
+    cx.try_global::<ThemeState>()
+        .copied()
+        .unwrap_or_else(|| ThemeState::new(crate::store::GeneralSettings::load().theme, None))
 }
 
 pub fn current_preference(cx: &App) -> AppTheme {
-    cx.try_global::<ThemePreference>()
-        .map(|preference| preference.0)
-        .unwrap_or_else(|| crate::store::GeneralSettings::load().theme)
+    current_state(cx).preference
 }
 
 pub fn set_preference(preference: AppTheme, cx: &mut App) {
-    cx.set_global(ThemePreference(preference));
+    let mut state = current_state(cx);
+    state.preference = preference;
+    cx.set_global(state);
     sync_new_keys(resolve_appearance(
         preference,
         Appearance::from_window(cx.window_appearance()),
     ));
+}
+
+pub fn set_accent_source(source: AccentSource, cx: &mut App) {
+    let mut state = current_state(cx);
+    state.accent_source = source;
+    cx.set_global(state);
+}
+
+pub fn set_font_choice(font: FontChoice, cx: &mut App) {
+    let mut state = current_state(cx);
+    state.font = font;
+    cx.set_global(state);
+}
+
+pub fn set_light_preset(preset: ThemePresetId, cx: &mut App) {
+    let mut state = current_state(cx);
+    state.light_preset = preset;
+    cx.set_global(state);
+}
+
+pub fn set_dark_preset(preset: ThemePresetId, cx: &mut App) {
+    let mut state = current_state(cx);
+    state.dark_preset = preset;
+    cx.set_global(state);
+}
+
+pub fn refresh_system_colors(cx: &mut App) -> bool {
+    let next_accent = platform::system_accent_color();
+    let mut state = current_state(cx);
+    if state.system_accent != next_accent {
+        state.system_accent = next_accent;
+        cx.set_global(state);
+        true
+    } else {
+        false
+    }
+}
+
+const fn const_rgb(hex: u32) -> Rgba {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Rgba {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: 1.0,
+    }
+}
+
+pub fn backdrop_for(preset: ThemePresetId, appearance: Appearance) -> WindowBackdrop {
+    const MIDNIGHT_DARK: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0x0b1020),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0x131932),
+            position: 0.55,
+        },
+        GradientStop {
+            color: const_rgb(0x0d1018),
+            position: 1.0,
+        },
+    ];
+    const MIDNIGHT_LIGHT: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0xe8eefc),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0xf2f4fa),
+            position: 1.0,
+        },
+    ];
+    const AURORA_DARK: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0x0b1a20),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0x121828),
+            position: 0.55,
+        },
+        GradientStop {
+            color: const_rgb(0x181326),
+            position: 1.0,
+        },
+    ];
+    const AURORA_LIGHT: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0xe4f5f2),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0xedf0fb),
+            position: 0.55,
+        },
+        GradientStop {
+            color: const_rgb(0xf5ecfa),
+            position: 1.0,
+        },
+    ];
+    const DUSK_DARK: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0x1f141c),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0x161422),
+            position: 0.6,
+        },
+        GradientStop {
+            color: const_rgb(0x0f1016),
+            position: 1.0,
+        },
+    ];
+    const DUSK_LIGHT: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0xfbeee8),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0xf4eef8),
+            position: 1.0,
+        },
+    ];
+    const PAPER_LIGHT: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0xfaf6ef),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0xf3eee6),
+            position: 1.0,
+        },
+    ];
+    const PAPER_DARK: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0x191714),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0x121110),
+            position: 1.0,
+        },
+    ];
+    const MIST_LIGHT: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0xedf2f7),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0xf6f8fa),
+            position: 1.0,
+        },
+    ];
+    const MIST_DARK: &[GradientStop] = &[
+        GradientStop {
+            color: const_rgb(0x12171d),
+            position: 0.0,
+        },
+        GradientStop {
+            color: const_rgb(0x0e1115),
+            position: 1.0,
+        },
+    ];
+
+    match (preset, appearance) {
+        (ThemePresetId::CapDefault, _) => WindowBackdrop::NativeWindow,
+        (ThemePresetId::Midnight, Appearance::Dark) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: MIDNIGHT_DARK,
+            geometry: GradientGeometry::Linear { angle_deg: 155.0 },
+            opacity: 0.78,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Midnight, Appearance::Light) => {
+            WindowBackdrop::Gradient(GradientBackdrop {
+                stops: MIDNIGHT_LIGHT,
+                geometry: GradientGeometry::Linear { angle_deg: 155.0 },
+                opacity: 0.65,
+                blend: BackdropBlendMode::Normal,
+            })
+        }
+        (ThemePresetId::Aurora, Appearance::Dark) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: AURORA_DARK,
+            geometry: GradientGeometry::Linear { angle_deg: 135.0 },
+            opacity: 0.80,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Aurora, Appearance::Light) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: AURORA_LIGHT,
+            geometry: GradientGeometry::Linear { angle_deg: 135.0 },
+            opacity: 0.68,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Dusk, Appearance::Dark) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: DUSK_DARK,
+            geometry: GradientGeometry::Radial {
+                center_x: 0.25,
+                center_y: 0.15,
+                radius: 1.15,
+            },
+            opacity: 0.78,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Dusk, Appearance::Light) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: DUSK_LIGHT,
+            geometry: GradientGeometry::Radial {
+                center_x: 0.25,
+                center_y: 0.15,
+                radius: 1.15,
+            },
+            opacity: 0.65,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Paper, Appearance::Light) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: PAPER_LIGHT,
+            geometry: GradientGeometry::Linear { angle_deg: 180.0 },
+            opacity: 0.72,
+            blend: BackdropBlendMode::SoftLight,
+        }),
+        (ThemePresetId::Paper, Appearance::Dark) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: PAPER_DARK,
+            geometry: GradientGeometry::Linear { angle_deg: 180.0 },
+            opacity: 0.72,
+            blend: BackdropBlendMode::SoftLight,
+        }),
+        (ThemePresetId::Mist, Appearance::Light) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: MIST_LIGHT,
+            geometry: GradientGeometry::Linear { angle_deg: 170.0 },
+            opacity: 0.60,
+            blend: BackdropBlendMode::Normal,
+        }),
+        (ThemePresetId::Mist, Appearance::Dark) => WindowBackdrop::Gradient(GradientBackdrop {
+            stops: MIST_DARK,
+            geometry: GradientGeometry::Linear { angle_deg: 170.0 },
+            opacity: 0.68,
+            blend: BackdropBlendMode::Normal,
+        }),
+    }
 }
 
 /// Keys added to a project from now on take the app's appearance on a Mac:
@@ -402,6 +876,9 @@ impl MaterialTokens {
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub appearance: Appearance,
+    pub accent: ResolvedAccent,
+    pub preset: ThemePresetId,
+    pub font: FontChoice,
 
     /// The native window material behind the shell, already resolved for this
     /// appearance. `None` -- non-mac, or the install failed -- keeps the
@@ -915,7 +1392,7 @@ impl Theme {
     }
 
     pub fn for_window(window: &Window, cx: &App, with_material: bool) -> Self {
-        let preference = current_preference(cx);
+        let state = current_state(cx);
         let system = platform::window_is_dark(window)
             .map(|dark| {
                 if dark {
@@ -925,9 +1402,12 @@ impl Theme {
                 }
             })
             .unwrap_or_else(|| Appearance::from_window(window.appearance()));
-        let appearance = resolve_appearance(preference, system);
+        let appearance = resolve_appearance(state.preference, system);
         sync_new_keys(appearance);
-        let theme = Self::new(appearance);
+        let mut theme = Self::new(appearance);
+        theme.accent = state.resolve_accent(appearance);
+        theme.preset = state.preset_for(appearance);
+        theme.font = state.font;
         if with_material {
             theme.with_material(platform::active_material(cx))
         } else {
@@ -935,9 +1415,22 @@ impl Theme {
         }
     }
 
+    pub fn backdrop(&self) -> WindowBackdrop {
+        backdrop_for(self.preset, self.appearance)
+    }
+
+    pub fn ui_font(&self, platform: VisualPlatform) -> &'static str {
+        self.font.family_name(platform)
+    }
+
     pub fn refresh(&mut self, window: &Window, cx: &App, with_material: bool) -> bool {
         let next = Self::for_window(window, cx, with_material);
-        if next.appearance != self.appearance || next.material_kind() != self.material_kind() {
+        if next.appearance != self.appearance
+            || next.material_kind() != self.material_kind()
+            || next.accent != self.accent
+            || next.preset != self.preset
+            || next.font != self.font
+        {
             *self = next;
             true
         } else {
@@ -948,6 +1441,9 @@ impl Theme {
     pub fn light() -> Self {
         Self {
             appearance: Appearance::Light,
+            accent: ResolvedAccent::cap_default(Appearance::Light),
+            preset: ThemePresetId::CapDefault,
+            font: FontChoice::System,
             material: None,
             editor: EditorPalette::light(),
 
@@ -1005,6 +1501,9 @@ impl Theme {
     pub fn dark() -> Self {
         Self {
             appearance: Appearance::Dark,
+            accent: ResolvedAccent::cap_default(Appearance::Dark),
+            preset: ThemePresetId::CapDefault,
+            font: FontChoice::System,
             material: None,
             editor: EditorPalette::dark(),
 
@@ -1693,5 +2192,59 @@ mod tests {
         let dark = Theme::dark().with_material(Some(MaterialKind::LiquidGlass));
         assert!((light.shell_bg().a - 0.55).abs() < 0.01);
         assert!((dark.shell_bg().a - 0.88).abs() < 0.01);
+    }
+
+    #[test]
+    fn theme_state_defaults_to_system_accent_and_supports_separate_light_dark_presets() {
+        let mut state = ThemeState::new(AppTheme::System, Some(rgb(0x8e44ad).into()));
+        assert_eq!(state.accent_source, AccentSource::System);
+        assert_eq!(state.font, FontChoice::System);
+        assert_eq!(
+            state.preset_for(Appearance::Light),
+            ThemePresetId::CapDefault
+        );
+        assert_eq!(
+            state.preset_for(Appearance::Dark),
+            ThemePresetId::CapDefault
+        );
+
+        state.light_preset = ThemePresetId::Paper;
+        state.dark_preset = ThemePresetId::Midnight;
+        assert_eq!(state.preset_for(Appearance::Light), ThemePresetId::Paper);
+        assert_eq!(state.preset_for(Appearance::Dark), ThemePresetId::Midnight);
+
+        assert_eq!(
+            backdrop_for(ThemePresetId::CapDefault, Appearance::Dark),
+            WindowBackdrop::NativeWindow
+        );
+        assert!(matches!(
+            backdrop_for(ThemePresetId::Midnight, Appearance::Dark),
+            WindowBackdrop::Gradient(_)
+        ));
+    }
+
+    #[test]
+    fn resolved_accent_maintains_legibility_across_hues() {
+        let clear = rgba(0x00000000);
+        let white = rgb(0xffffff);
+        for hex in [0x007aff, 0xaf52de, 0xff2d55, 0xff9500, 0x34c759, 0x8e8e93] {
+            for appearance in [Appearance::Light, Appearance::Dark] {
+                let resolved = ResolvedAccent::resolve(rgb(hex).into(), appearance);
+                let surface = match appearance {
+                    Appearance::Light => Theme::light().gray_1,
+                    Appearance::Dark => Theme::dark().gray_1,
+                };
+                let ink_ratio = contrast_over(resolved.ink.into(), clear, surface);
+                assert!(
+                    ink_ratio >= 4.5,
+                    "accent 0x{hex:06x} in {appearance:?} had ink contrast {ink_ratio:.2}"
+                );
+                let fill_ratio = contrast_over(white, clear, resolved.fill.into());
+                assert!(
+                    fill_ratio >= 4.5,
+                    "accent 0x{hex:06x} in {appearance:?} had fill contrast {fill_ratio:.2}"
+                );
+            }
+        }
     }
 }
