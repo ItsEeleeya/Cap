@@ -8,14 +8,14 @@ use crate::ui::visual_platform::{RtlStyled, VisualPlatform, layout_direction, vi
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolbarPresentation {
-    NativeMacOs,
+    AppKit,
     CapGpui,
 }
 
 impl ToolbarPresentation {
     pub fn for_context(cx: &App) -> Self {
         if cfg!(target_os = "macos") && visual_platform(cx) == VisualPlatform::MacOs {
-            Self::NativeMacOs
+            Self::AppKit
         } else {
             Self::CapGpui
         }
@@ -94,15 +94,15 @@ impl<B: NativeToolbarBackend> WindowToolbarHost<B> {
     ) -> ToolbarPresentation {
         let desired = ToolbarPresentation::for_context(cx);
         match (self.active_presentation, desired) {
-            (Some(ToolbarPresentation::NativeMacOs), ToolbarPresentation::CapGpui) => {
+            (Some(ToolbarPresentation::AppKit), ToolbarPresentation::CapGpui) => {
                 self.backend.detach(window);
             }
-            (Some(ToolbarPresentation::NativeMacOs), ToolbarPresentation::NativeMacOs) => {
+            (Some(ToolbarPresentation::AppKit), ToolbarPresentation::AppKit) => {
                 if self.last_spec.as_ref() != Some(spec) {
                     self.backend.sync(window, spec);
                 }
             }
-            (_, ToolbarPresentation::NativeMacOs) => {
+            (_, ToolbarPresentation::AppKit) => {
                 self.backend.attach(window, spec);
             }
             (_, ToolbarPresentation::CapGpui) => {}
