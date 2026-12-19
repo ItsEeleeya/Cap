@@ -3,7 +3,46 @@ use gpui::{
     prelude::FluentBuilder, px, rgb, rgba, svg,
 };
 
-use crate::{i18n::tr, theme::Theme};
+use crate::{
+    i18n::tr,
+    theme::Theme,
+    ui::visual_platform::{
+        CaptionSide, LinuxDesktop, VisualPlatform, layout_direction, linux_desktop, visual_platform,
+    },
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptionChrome {
+    MacOsTrafficLights {
+        side: CaptionSide,
+        simulated: bool,
+    },
+    Windows {
+        side: CaptionSide,
+    },
+    Linux {
+        side: CaptionSide,
+        desktop: LinuxDesktop,
+    },
+}
+
+pub fn caption_chrome(window: &gpui::Window, cx: &gpui::App) -> CaptionChrome {
+    let platform = visual_platform(cx);
+    let direction = layout_direction(cx);
+    let side = platform.caption_side(direction);
+    let _ = window;
+    match platform {
+        VisualPlatform::MacOs => CaptionChrome::MacOsTrafficLights {
+            side,
+            simulated: !cfg!(target_os = "macos"),
+        },
+        VisualPlatform::Windows => CaptionChrome::Windows { side },
+        VisualPlatform::Linux => CaptionChrome::Linux {
+            side,
+            desktop: linux_desktop(cx),
+        },
+    }
+}
 
 pub fn needs_client_caption_controls(window: &gpui::Window) -> bool {
     #[cfg(target_os = "windows")]

@@ -908,11 +908,68 @@ pub struct PanelBehavior {
 }
 
 #[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(target_os = "macos")]
 mod macos_lid;
 #[cfg(target_os = "macos")]
 pub use mac::*;
 #[cfg(target_os = "macos")]
 pub(crate) use macos_lid::macos_lid_closed;
+
+pub struct SystemColorObserver {
+    #[cfg(target_os = "macos")]
+    _token: macos::appearance::ObserverToken,
+}
+
+impl gpui::Global for SystemColorObserver {}
+
+pub fn system_accent_color() -> Option<gpui::Hsla> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::appearance::control_accent_color()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+pub fn system_window_background(dark: bool) -> Option<gpui::Rgba> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::appearance::window_background_color(dark)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dark;
+        None
+    }
+}
+
+pub fn apply_native_window_background(native: &NativeWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        mac::apply_native_window_background_inner(native);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = native;
+    }
+}
+
+pub fn subscribe_system_colors(on_change: flume::Sender<()>) -> Option<SystemColorObserver> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(SystemColorObserver {
+            _token: macos::appearance::subscribe_system_colors(on_change),
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = on_change;
+        None
+    }
+}
 
 /// The app in front when it is not Cap, so focus can go back to it later.
 /// macOS only; elsewhere there is nothing to hand back.
@@ -1603,6 +1660,10 @@ mod mac {
         if let Some(requests) = NATIVE_QUIT_REQUESTS.get() {
             requests.permit_exit();
         }
+    }
+
+    pub(super) fn apply_native_window_background_inner(native: &NativeWindow) {
+        super::macos::appearance::apply_native_window_background(&native.0);
     }
 
     pub fn apply_window_theme(window: &Window, appearance: ForcedAppearance) {

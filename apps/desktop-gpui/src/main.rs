@@ -616,6 +616,20 @@ fn main() {
         crate::i18n::init(general_settings.ui_language.as_deref());
         crate::streaming_mode::init(general_settings.streaming_mode);
         crate::theme::init(general_settings.theme, cx);
+        let (system_color_tx, system_color_rx) = flume::bounded(1);
+        if let Some(observer) = platform::subscribe_system_colors(system_color_tx) {
+            cx.set_global(observer);
+            cx.spawn(async move |cx| {
+                while system_color_rx.recv_async().await.is_ok() {
+                    cx.update(|cx| {
+                        crate::theme::refresh_system_colors(cx);
+                        crate::ui::backdrop::invalidate_system_tint(cx);
+                        app_windows::broadcast_theme(cx);
+                    });
+                }
+            })
+            .detach();
+        }
         platform::follow_system_reduce_motion(cx);
         keylat::install(cx);
 

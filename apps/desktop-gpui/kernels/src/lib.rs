@@ -1,3 +1,4 @@
+pub mod backdrop;
 pub mod codec;
 pub mod frame;
 pub mod image_meta;

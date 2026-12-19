@@ -18,7 +18,10 @@ use gpui::{
     MouseDownEvent, Styled, Subscription, Window, WindowId, canvas, point, px, rgb,
 };
 
-use crate::{theme::Theme, ui::text_input::text_input_is_composing};
+use crate::{
+    theme::Theme,
+    ui::{text_input::text_input_is_composing, visual_platform::VisualPlatform},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -197,6 +200,51 @@ pub fn ring<E: InteractiveElement>(element: E) -> E {
             inset: true,
         }])
     })
+}
+
+pub fn ring_for<E: InteractiveElement>(element: E, theme: &Theme, platform: VisualPlatform) -> E {
+    let shadows = match platform {
+        VisualPlatform::MacOs => vec![
+            BoxShadow {
+                color: theme.accent.focus_ring,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(3.),
+                inset: false,
+            },
+            BoxShadow {
+                color: theme.accent.base,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(1.),
+                inset: true,
+            },
+        ],
+        VisualPlatform::Windows => vec![
+            BoxShadow {
+                color: theme.body_text(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: false,
+            },
+            BoxShadow {
+                color: theme.gray(1),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(1.),
+                inset: true,
+            },
+        ],
+        VisualPlatform::Linux => vec![BoxShadow {
+            color: theme.accent.focus_ring,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        }],
+    };
+    element.focus_visible(move |style| style.shadow(shadows.clone()))
 }
 
 pub fn stop<E: InteractiveElement>(element: E) -> E {
