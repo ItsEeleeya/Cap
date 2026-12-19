@@ -98,6 +98,8 @@ pub use field::{Field, Subfield};
 pub use hint::{Hint, Hints, Side as HintSide};
 pub use hover_fade::{blend as hover_blend, hover_fade};
 
+#[allow(unused_imports)]
+pub use glass_switch::Switch as GlassSwitch;
 pub use kbd::{KbdChip, KbdSize, kbd_symbol};
 pub use kept_text::{KeptText, SharedTextCache, TextCache, kept_text};
 #[allow(unused_imports)]
@@ -133,8 +135,6 @@ pub use text_input::{
     TextInput, TextInputEvent, TextInputState, bind_keys as bind_text_input_keys,
     text_input_has_focus,
 };
-#[allow(unused_imports)]
-pub use glass_switch::Switch as GlassSwitch;
 pub use toggle::Toggle;
 #[allow(unused_imports)]
 pub use tooltip::{TOOLTIP_SHOW_DELAY, Tooltip, TooltipStyle};

@@ -176,7 +176,7 @@ pub fn open(target: &WindowId, cx: &mut App) -> Option<WindowId> {
     let (width, height) = (logical.size().width(), logical.size().height());
 
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 // Moved onto its display right after opening, as the picker's
                 // overlays are: gpui's origin math cannot say "cover this display".
@@ -435,7 +435,7 @@ mod x11 {
     ) -> Option<WindowId> {
         let origin = display.raw_handle().physical_bounds()?.position();
         let handle = cx
-            .open_window(
+            .open_window_sync(
                 WindowOptions {
                     app_id: Some(crate::app_windows::app_id().into()),
                     // Placed and shaped right after it opens, before it shows.

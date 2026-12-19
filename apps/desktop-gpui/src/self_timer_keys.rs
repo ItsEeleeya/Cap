@@ -80,7 +80,10 @@ enum Bind {
     Starting,
     /// The keys were asked for: the desktop may be showing its dialog.
     Waiting(Instant),
-    Answered { at: Instant, took: Duration },
+    Answered {
+        at: Instant,
+        took: Duration,
+    },
     Off,
 }
 
@@ -94,7 +97,10 @@ impl Hold {
     /// Whether the desktop's approval dialog may be on screen, so the shot
     /// waits for it to go.
     pub fn dialog_open(&self) -> bool {
-        let bind = *self.bind.lock().unwrap_or_else(|poison| poison.into_inner());
+        let bind = *self
+            .bind
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         dialog_open(bind, Instant::now())
     }
 }
@@ -204,7 +210,8 @@ async fn run(
             .as_str(),
     );
     let session =
-        tokio::time::timeout(SETUP_TIMEOUT, create_session(&connection, &portal, &sender)).await??;
+        tokio::time::timeout(SETUP_TIMEOUT, create_session(&connection, &portal, &sender))
+            .await??;
     let outcome = async {
         let mut activated = signals(&connection, &portal, SHORTCUTS, "Activated", DESKTOP_PATH).await?;
         let started = Instant::now();
@@ -339,7 +346,14 @@ where
     B: serde::Serialize + zbus::zvariant::DynamicType,
 {
     let path = format!("{DESKTOP_PATH}/request/{sender}/{token}");
-    let mut responses = signals(connection, portal, "org.freedesktop.portal.Request", "Response", &path).await?;
+    let mut responses = signals(
+        connection,
+        portal,
+        "org.freedesktop.portal.Request",
+        "Response",
+        &path,
+    )
+    .await?;
     connection
         .call_method(Some(DESKTOP), DESKTOP_PATH, Some(SHORTCUTS), method, body)
         .await?;
@@ -370,8 +384,15 @@ async fn create_session(
         ("handle_token", Value::from(request_token.as_str())),
         ("session_handle_token", Value::from(session_token.as_str())),
     ]);
-    let (code, results) =
-        request(connection, portal, sender, &request_token, "CreateSession", &(options,)).await?;
+    let (code, results) = request(
+        connection,
+        portal,
+        sender,
+        &request_token,
+        "CreateSession",
+        &(options,),
+    )
+    .await?;
     anyhow::ensure!(code == 0, "the desktop refused a shortcut session ({code})");
     let handle = results
         .get("session_handle")
@@ -465,10 +486,16 @@ mod tests {
         // Gave up on it.
         assert!(!dialog_open(Bind::Waiting(start), later(61_000)));
         // Answered at once: no dialog was shown.
-        let quick = Bind::Answered { at: start, took: Duration::from_millis(80) };
+        let quick = Bind::Answered {
+            at: start,
+            took: Duration::from_millis(80),
+        };
         assert!(!dialog_open(quick, later(10)));
         // Answered after a dialog: wait for it to leave the screen.
-        let slow = Bind::Answered { at: start, took: Duration::from_secs(3) };
+        let slow = Bind::Answered {
+            at: start,
+            took: Duration::from_secs(3),
+        };
         assert!(dialog_open(slow, later(100)));
         assert!(!dialog_open(slow, later(600)));
         assert!(!dialog_open(Bind::Off, later(0)));
@@ -477,8 +504,14 @@ mod tests {
     #[test]
     fn an_answered_dialog_keeps_its_settle_time_when_the_worker_ends() {
         let now = Instant::now();
-        let refused = Bind::Answered { at: now, took: Duration::from_secs(3) };
-        assert!(dialog_open(finished(refused), now + Duration::from_millis(100)));
+        let refused = Bind::Answered {
+            at: now,
+            took: Duration::from_secs(3),
+        };
+        assert!(dialog_open(
+            finished(refused),
+            now + Duration::from_millis(100)
+        ));
         assert!(!dialog_open(finished(Bind::Starting), now));
         assert!(!dialog_open(finished(Bind::Waiting(now)), now));
     }

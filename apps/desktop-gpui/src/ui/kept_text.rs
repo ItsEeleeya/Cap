@@ -107,14 +107,6 @@ pub fn kept_text(cache: &SharedTextCache, text: impl Into<SharedString>) -> Kept
     }
 }
 
-impl IntoElement for KeptText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 struct Measured {
     lines: Lines,
     line_height: Pixels,

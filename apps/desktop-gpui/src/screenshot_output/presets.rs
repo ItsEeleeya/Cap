@@ -218,7 +218,10 @@ mod tests {
     #[test]
     fn offered_wallpapers_exist_in_the_catalogue() {
         for name in WALLPAPERS {
-            assert!(crate::editor_sidebar::WALLPAPER_NAMES.contains(&name), "{name}");
+            assert!(
+                crate::editor_sidebar::WALLPAPER_NAMES.contains(&name),
+                "{name}"
+            );
         }
     }
 

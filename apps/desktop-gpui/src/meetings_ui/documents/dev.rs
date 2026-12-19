@@ -682,7 +682,8 @@ async fn apply_state(state: &str, handle: WindowHandle<DocumentsWindow>, cx: &mu
         cx.update(|cx| {
             any.update(cx, |_, window, cx| {
                 if name == "key" {
-                    match gpui::Keystroke::parse(&arg.replace("comma", ",")) {
+                    let chord = arg.replace("comma", ",");
+                    match gpui::Keystroke::parse_with_os(&chord, cx.platform_info().os) {
                         Ok(keystroke) => {
                             window.dispatch_keystroke(keystroke, cx);
                         }
@@ -1040,7 +1041,6 @@ async fn run_bench(kind: &str, handle: WindowHandle<DocumentsWindow>, cx: &mut A
                 })
             });
             let window_id = handle.window_id();
-            gpui::profiler::set_frame_trace_enabled(true);
             let mut worst = Vec::new();
             let mut frames = Vec::new();
             let mut settle = Vec::new();
@@ -1074,8 +1074,10 @@ async fn run_bench(kind: &str, handle: WindowHandle<DocumentsWindow>, cx: &mut A
                 let mut last_frame = started;
                 for _ in 0..1500 {
                     sleep(cx, 2).await;
-                    for f in collector.collect_unseen() {
-                        if f.window_id == window_id {
+                    for event in collector.collect_unseen() {
+                        if let gpui::profiler::FrameEvent::Draw(f) = event
+                            && f.window_id == window_id
+                        {
                             last_frame = f.draw_end;
                             seen.push(f.draw_duration().as_secs_f64() * 1e6);
                         }
@@ -1108,7 +1110,6 @@ async fn run_bench(kind: &str, handle: WindowHandle<DocumentsWindow>, cx: &mut A
                 frames.extend(seen);
                 settle.push(last_frame.duration_since(started).as_secs_f64() * 1e6);
             }
-            gpui::profiler::set_frame_trace_enabled(false);
             let label = |s: &str| {
                 if kind == "switch_long" {
                     format!("long-{s}")

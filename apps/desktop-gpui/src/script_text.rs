@@ -13,7 +13,7 @@ pub(crate) enum Segment {
     Close,
 }
 
-type PathCache = Vec<(usize, [u32; 2], Path<Pixels>)>;
+type PathCache = Vec<(usize, [u32; 2], Path)>;
 
 pub(crate) struct Script {
     pub bounds: ((f32, f32), (f32, f32)),
@@ -38,19 +38,19 @@ impl Script {
 
     /// The glyph contours overlap where the letters join; a non-zero fill
     /// tessellates them as one union, so a translucent word never doubles up.
-    pub fn path(&self, origin: (f32, f32), scale: f32) -> Option<Path<Pixels>> {
+    pub fn path(&self, origin: (f32, f32), scale: f32) -> Option<Path> {
         self.build(origin, scale, 0.)
     }
 
     /// Every contour stroked `width` wide. Strokes run through the joins
     /// too, so paint the fill over this: only the word's outer edge stays.
-    pub fn stroke(&self, origin: (f32, f32), scale: f32, width: f32) -> Option<Path<Pixels>> {
+    pub fn stroke(&self, origin: (f32, f32), scale: f32, width: f32) -> Option<Path> {
         self.build(origin, scale, width)
     }
 
     // Tessellated once per scale and stroke at the origin, then translated:
     // the welcome title moves every frame of its entrance and exit.
-    fn build(&self, origin: (f32, f32), scale: f32, stroke: f32) -> Option<Path<Pixels>> {
+    fn build(&self, origin: (f32, f32), scale: f32, stroke: f32) -> Option<Path> {
         thread_local! {
             static CACHE: RefCell<PathCache> = const { RefCell::new(Vec::new()) };
         }
@@ -65,11 +65,9 @@ impl Script {
             let mut builder = if stroke > 0. {
                 PathBuilder::stroke(px(stroke))
             } else {
-                PathBuilder::fill().with_style(PathStyle::Fill(
-                    FillOptions::default()
-                        .with_fill_rule(FillRule::NonZero)
-                        .with_tolerance(0.02),
-                ))
+                PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
+                    fill_rule: FillRule::NonZero,
+                }))
             };
             for segment in self.outline {
                 match *segment {
@@ -88,15 +86,17 @@ impl Script {
             Some(placed)
         })
     }
+    pub fn bounds_at(&self, (x, y): (f32, f32), scale: f32) -> gpui::Bounds<Pixels> {
+        let ((min_x, min_y), (max_x, max_y)) = self.bounds;
+        gpui::Bounds {
+            origin: point(px(x + min_x * scale), px(y - max_y * scale)),
+            size: gpui::size(px((max_x - min_x) * scale), px((max_y - min_y) * scale)),
+        }
+    }
 }
 
-fn translated(path: &Path<Pixels>, by: Point<Pixels>) -> Path<Pixels> {
-    let mut path = path.clone();
-    path.bounds.origin += by;
-    for vertex in &mut path.vertices {
-        vertex.xy_position += by;
-    }
-    path
+fn translated(path: &Path, by: Point<Pixels>) -> Path {
+    path.translate(by)
 }
 
 #[cfg(test)]

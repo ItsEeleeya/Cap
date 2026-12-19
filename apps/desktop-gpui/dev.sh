@@ -15,8 +15,8 @@ WATCH_PATHS=(src kernels/src kernels/Cargo.toml i18n-build/src i18n-build/Cargo.
 for crate in camera scap-targets recording timestamp utils project rendering editor export; do
 	[ -d "../../crates/$crate/src" ] && WATCH_PATHS+=("../../crates/$crate/src")
 done
-for crate in gpui gpui_platform gpui_tokio; do
-	[ -d "../../../zed-cap/crates/$crate/src" ] && WATCH_PATHS+=("../../../zed-cap/crates/$crate/src")
+for crate in gpui gpui_platform gpui_platform_macos gpui_renderer_metal; do
+	[ -d "../../../gpui-cap/crates/$crate/src" ] && WATCH_PATHS+=("../../../gpui-cap/crates/$crate/src")
 done
 
 fingerprint() {

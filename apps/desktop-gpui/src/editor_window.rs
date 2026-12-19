@@ -1071,7 +1071,7 @@ impl EditorPreviewFrame {
         let corners = gpui::Corners::all(radius);
         match self {
             Self::Image(image) => {
-                let _ = window.paint_image(bounds, corners, Arc::clone(image), 0, false);
+                let _ = window.paint_image(bounds, bounds, corners, Arc::clone(image), 0, false);
             }
             #[cfg(not(target_os = "macos"))]
             Self::Stream(stream) => {
@@ -1079,7 +1079,12 @@ impl EditorPreviewFrame {
             }
             #[cfg(target_os = "macos")]
             Self::Surface(surface) => {
-                window.paint_surface_fitted(bounds, bounds, corners, surface.clone())
+                use core_foundation::base::TCFType;
+                let ptr = surface.as_concrete_TypeRef() as *mut objc2_core_video::CVPixelBuffer;
+                if let Some(non_null) = std::ptr::NonNull::new(ptr) {
+                    let retained = unsafe { objc2_core_foundation::CFRetained::retain(non_null) };
+                    window.paint_surface_fitted(bounds, bounds, corners, retained);
+                }
             }
         }
     }

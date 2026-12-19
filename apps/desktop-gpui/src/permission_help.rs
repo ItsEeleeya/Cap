@@ -184,7 +184,7 @@ fn open(need: Need, reveal_main_on_close: bool, cx: &mut App) {
     .len() as f32;
     let height = 410. + rows * 36.;
     let bounds = Bounds::centered(None, size(px(WIDTH), px(height)), cx);
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

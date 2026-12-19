@@ -175,9 +175,7 @@ fn recording_settings_link_opens_general_at_recording_section(cx: &mut TestAppCo
     cx.update(SignIn::init);
     let window = cx.open_window(
         size(px(SETTINGS_WIDTH), px(SETTINGS_HEIGHT)),
-        |window, cx| {
-            SettingsWindow::new_with_theme(Page::Recordings, Theme::light(), window, cx)
-        },
+        |window, cx| SettingsWindow::new_with_theme(Page::Recordings, Theme::light(), window, cx),
     );
     let settings = window.entity(cx).unwrap();
     let mut visual = VisualTestContext::from_window(window.into(), cx);

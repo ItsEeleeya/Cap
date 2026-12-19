@@ -310,7 +310,7 @@ fn with_alpha(color: Hsla, alpha: f32) -> Hsla {
 /// Times read as columns of digits, so every one of them is set in the font's
 /// tabular figures.
 pub(crate) fn tabular_numerals() -> gpui::FontFeatures {
-    gpui::FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
+    gpui::FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
 }
 
 // ---------------------------------------------------------------------------
@@ -660,7 +660,7 @@ fn waveform_amplitude(peaks: &[f32], source_time: Option<f64>) -> f64 {
 /// it by `(canvasWidth, canvasHeight * scale)` after translating down by
 /// `canvasHeight * (1 - scale)` (`:285-290`); gpui has no path transform on
 /// `paint_path`, so the same maths is applied to each point as it is emitted.
-pub fn waveform_path(geometry: &WaveformGeometry) -> Option<gpui::Path<Pixels>> {
+pub fn waveform_path(geometry: &WaveformGeometry) -> Option<gpui::Path> {
     let &WaveformGeometry {
         ref peaks,
         range,
@@ -878,15 +878,8 @@ fn waveform_window_sample_count(window_width: f64, viewport_width: f64) -> usize
 
 /// `path` moved by `offset`: cached waveform paths are built relative to their
 /// segment and placed where the segment is drawn this frame.
-fn translated_path(
-    mut path: gpui::Path<Pixels>,
-    offset: gpui::Point<Pixels>,
-) -> gpui::Path<Pixels> {
-    for vertex in &mut path.vertices {
-        vertex.xy_position = vertex.xy_position + offset;
-    }
-    path.bounds.origin = path.bounds.origin + offset;
-    path
+fn translated_path(path: gpui::Path, offset: gpui::Point<Pixels>) -> gpui::Path {
+    path.translate(offset)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -941,7 +934,7 @@ struct WaveformPathsInner {
 
 struct WaveformEntry {
     geometry: WaveformGeometry,
-    path: gpui::Path<Pixels>,
+    path: gpui::Path,
     painted: bool,
 }
 
@@ -976,7 +969,7 @@ impl WaveformPaths {
         &self,
         slot: (usize, WaveformTrack),
         geometry: WaveformGeometry,
-    ) -> Option<gpui::Path<Pixels>> {
+    ) -> Option<gpui::Path> {
         let mut inner = self.inner();
         if let Some(entry) = inner.entries.get_mut(&slot)
             && entry.geometry == geometry
@@ -6568,7 +6561,7 @@ mod tests {
         assert!(waveform_peaks(&[], 1).is_empty());
     }
 
-    fn waveform_vertices(path: &gpui::Path<Pixels>) -> Vec<(f32, f32)> {
+    fn waveform_vertices(path: &gpui::Path) -> Vec<(f32, f32)> {
         path.vertices
             .iter()
             .map(|vertex| {

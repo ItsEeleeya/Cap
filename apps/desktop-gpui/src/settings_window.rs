@@ -2849,8 +2849,11 @@ impl SettingsWindow {
 
         let children = if empty_library {
             vec![
-                self.empty_library_message(Page::Recordings.icon(), tr::settings::recordings::empty_library())
-                    .into_any_element(),
+                self.empty_library_message(
+                    Page::Recordings.icon(),
+                    tr::settings::recordings::empty_library(),
+                )
+                .into_any_element(),
             ]
         } else {
             vec![
@@ -6200,8 +6203,8 @@ fn shows_main_window_start_row() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
-mod screenshot_output_page;
 mod annotate_page;
+mod screenshot_output_page;
 
 /// Pairs each listed screenshot with the image its row already had, when that
 /// image is of the same thumbnail file and version (an edit saved since makes
@@ -6256,7 +6259,6 @@ fn bitrate_mbps_at(fraction: f32) -> u32 {
         store::MAX_STUDIO_VIDEO_BITRATE_MBPS,
     )
 }
-
 
 /// Linux names the tray plainly when the desktop has none (GNOME without
 /// the AppIndicator extension), so a missing icon is never a mystery.

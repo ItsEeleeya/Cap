@@ -241,7 +241,6 @@ pub fn veil(radius: f32, surface: Hsla) -> Option<impl IntoElement> {
             |_, _, _| {},
             move |bounds, _, window: &mut Window, _| {
                 let corners = Corners::all(px(radius));
-                window.paint_backdrop_blur(bounds, corners, px(VEIL_SIGMA));
                 window.paint_quad(fill(bounds, tint).corner_radii(corners));
             },
         )

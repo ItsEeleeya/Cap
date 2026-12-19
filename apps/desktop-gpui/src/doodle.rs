@@ -657,10 +657,12 @@ fn paint(
             PathBuilder::fill()
         } else {
             PathBuilder::stroke(px(stroke.width * scale)).with_style(PathStyle::Stroke(
-                StrokeOptions::default()
-                    .with_line_width(stroke.width * scale)
-                    .with_line_cap(LineCap::Round)
-                    .with_line_join(LineJoin::Round),
+                gpui::StrokeOptions {
+                    line_width: stroke.width * scale,
+                    line_cap: gpui::LineCap::Round,
+                    line_join: gpui::LineJoin::Round,
+                    ..Default::default()
+                },
             ))
         };
         let mut any = false;

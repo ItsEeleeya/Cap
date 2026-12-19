@@ -70,7 +70,11 @@ pub fn anchored_pan(
 pub fn clamp_pan(area: (f32, f32), frame: (f32, f32), scale: f32, pan: (f32, f32)) -> (f32, f32) {
     let axis = |area: f32, size: f32, pan: f32| {
         let slack = (size * scale - area) / 2.;
-        if slack <= 0. { 0. } else { pan.clamp(-slack, slack) }
+        if slack <= 0. {
+            0.
+        } else {
+            pan.clamp(-slack, slack)
+        }
     };
     (axis(area.0, frame.0, pan.0), axis(area.1, frame.1, pan.1))
 }
@@ -110,7 +114,8 @@ impl super::CanvasUi {
 impl ScreenshotEditorWindow {
     /// The zoom on screen, as a fraction of the image's own pixels.
     pub(crate) fn displayed_zoom(&self, window: &Window) -> Option<f32> {
-        self.zoom_inputs(window).map(|inputs| self.current_actual(&inputs))
+        self.zoom_inputs(window)
+            .map(|inputs| self.current_actual(&inputs))
     }
 
     fn zoom_inputs(&self, window: &Window) -> Option<Inputs> {
@@ -154,7 +159,14 @@ impl ScreenshotEditorWindow {
             (ZoomTarget::Fit, _) => (0., 0.),
             (_, anchor) => {
                 let anchor = anchor.unwrap_or((inputs.viewport.0 / 2., inputs.viewport.1 / 2.));
-                anchored_pan(inputs.viewport, inputs.frame, self.pan, from_scale, to_scale, anchor)
+                anchored_pan(
+                    inputs.viewport,
+                    inputs.frame,
+                    self.pan,
+                    from_scale,
+                    to_scale,
+                    anchor,
+                )
             }
         };
         let to_pan = clamp_pan(inputs.area, inputs.frame, to_scale, to_pan);
@@ -176,7 +188,12 @@ impl ScreenshotEditorWindow {
             _ => self.current_actual(&inputs),
         };
         let anchor = self.pointer_over_canvas(window);
-        self.zoom_to(ZoomTarget::Actual(step_actual(current, zoom_in)), anchor, window, cx);
+        self.zoom_to(
+            ZoomTarget::Actual(step_actual(current, zoom_in)),
+            anchor,
+            window,
+            cx,
+        );
     }
 
     fn pointer_over_canvas(&self, window: &Window) -> Option<(f32, f32)> {
@@ -198,7 +215,10 @@ impl ScreenshotEditorWindow {
             return;
         };
         let state = &mut self.canvas.zoom;
-        if state.written.is_some_and(|written| (written - self.zoom).abs() > 1e-4) {
+        if state
+            .written
+            .is_some_and(|written| (written - self.zoom).abs() > 1e-4)
+        {
             state.animation = None;
             state.target = Some(ZoomTarget::Actual(
                 self.zoom * inputs.fit_scale * inputs.scale_factor,
@@ -273,7 +293,10 @@ mod tests {
 
     #[test]
     fn a_small_image_stays_centred_and_a_big_one_keeps_its_edges() {
-        assert_eq!(clamp_pan((990., 399.), (600., 300.), 1., (40., -20.)), (0., 0.));
+        assert_eq!(
+            clamp_pan((990., 399.), (600., 300.), 1., (40., -20.)),
+            (0., 0.)
+        );
         // 1200 x 600 shown in 990 x 399: 105 / 100.5 of slack each side.
         assert_eq!(
             clamp_pan((990., 399.), (600., 300.), 2., (500., -20.)),

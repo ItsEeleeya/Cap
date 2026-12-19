@@ -324,7 +324,7 @@ fn open_new(doc_id: Option<String>, type_into: bool, activate: bool, cx: &mut Ap
     let typed_doc = doc_id.clone().filter(|_| type_into);
     let opened_at = Instant::now();
     let bounds = placement(cx);
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),
@@ -428,56 +428,57 @@ impl DocumentsWindow {
                     || pane.enhanced.focus_handle(cx).contains_focused(window, cx)
             },
         );
-        let subscriptions = vec![
-            keyboard_nav,
-            cx.subscribe_in(&sidebar, window, Self::on_sidebar_event),
-            cx.observe(&sidebar, |this, sidebar, cx| {
-                let naming = sidebar.read(cx).naming();
-                if this.naming_folder != naming {
-                    this.naming_folder = naming;
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&home, window, Self::on_home_event),
-            cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| {
-                match event {
-                    StoreEvent::Listed => cx.notify(),
-                    StoreEvent::Opened(id) => {
-                        let scope = if id.is_some() {
-                            None
-                        } else {
-                            Some(this.home.read(cx).scope.clone())
-                        };
-                        this.sidebar
-                            .update(cx, |sidebar, cx| sidebar.set_scope(scope, cx));
-                        if id.is_none() {
-                            let handle = this.home.read(cx).focus_handle();
-                            window.focus(&handle, cx);
-                        }
+        let subscriptions =
+            vec![
+                keyboard_nav,
+                cx.subscribe_in(&sidebar, window, Self::on_sidebar_event),
+                cx.observe(&sidebar, |this, sidebar, cx| {
+                    let naming = sidebar.read(cx).naming();
+                    if this.naming_folder != naming {
+                        this.naming_folder = naming;
                         cx.notify();
                     }
-                    _ => {}
-                }
-            }),
-            cx.observe_window_bounds(window, |this, window, cx| {
-                this.schedule_frame_save(window, cx)
-            }),
-            cx.on_app_quit(|this, cx| {
-                this.flush(cx);
-                async {}
-            }),
-            cx.on_release({
-                let this_window = window.window_handle();
-                move |_, cx| forget(this_window, cx)
-            }),
-            cx.observe_window_activation(window, |_, window, cx| {
-                if window.is_window_active()
-                    && let Some(cap_ai) = crate::meetings_ui::cap_ai::CapAi::global(cx)
-                {
-                    cap_ai.update(cx, |c, cx| c.activated(cx));
-                }
-            }),
-        ];
+                }),
+                cx.subscribe_in(&home, window, Self::on_home_event),
+                cx.subscribe_in(&store, window, |this, _, event: &StoreEvent, window, cx| {
+                    match event {
+                        StoreEvent::Listed => cx.notify(),
+                        StoreEvent::Opened(id) => {
+                            let scope = if id.is_some() {
+                                None
+                            } else {
+                                Some(this.home.read(cx).scope.clone())
+                            };
+                            this.sidebar
+                                .update(cx, |sidebar, cx| sidebar.set_scope(scope, cx));
+                            if id.is_none() {
+                                let handle = this.home.read(cx).focus_handle();
+                                window.focus(&handle, cx);
+                            }
+                            cx.notify();
+                        }
+                        _ => {}
+                    }
+                }),
+                cx.observe_window_bounds(window, |this, window, cx| {
+                    this.schedule_frame_save(window, cx)
+                }),
+                cx.on_app_quit(|this, cx| {
+                    this.flush(cx);
+                    async {}
+                }),
+                cx.on_release({
+                    let this_window = window.window_handle();
+                    move |_, cx| forget(this_window, cx)
+                }),
+                cx.observe_window_activation(window, |_, window, cx| {
+                    if window.is_window_active()
+                        && let Some(cap_ai) = crate::meetings_ui::cap_ai::CapAi::global(cx)
+                    {
+                        cap_ai.update(cx, |c, cx| c.activated(cx));
+                    }
+                }),
+            ];
         let mut subscriptions = subscriptions;
         if let Some(cap_ai) = crate::meetings_ui::cap_ai::CapAi::global(cx) {
             subscriptions.push(cx.observe(&cap_ai, |_, _, cx| cx.notify()));
@@ -1135,32 +1136,29 @@ impl Render for DocumentsWindow {
             .locale_font()
             .text_color(palette.text);
 
-        let shell = shell.when(
-            crate::ui::needs_client_caption_controls(window),
-            |shell| {
-                shell.child(
-                    div()
-                        .h(px(32.))
-                        .w_full()
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .when(cfg!(target_os = "windows"), |bar| {
-                            bar.window_control_area(gpui::WindowControlArea::Drag)
-                        })
-                        .when(cfg!(target_os = "linux"), |bar| {
-                            crate::ui::attach_client_titlebar_drag(bar, true)
-                        })
-                        .child(crate::ui::windows_caption_controls(
-                            self.theme,
-                            window.is_window_active(),
-                            window.is_maximized(),
-                            true,
-                            true,
-                        )),
-                )
-            },
-        );
+        let shell = shell.when(crate::ui::needs_client_caption_controls(window), |shell| {
+            shell.child(
+                div()
+                    .h(px(32.))
+                    .w_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .when(cfg!(target_os = "windows"), |bar| {
+                        bar.window_control_area(gpui::WindowControlArea::Drag)
+                    })
+                    .when(cfg!(target_os = "linux"), |bar| {
+                        crate::ui::attach_client_titlebar_drag(bar, true)
+                    })
+                    .child(crate::ui::windows_caption_controls(
+                        self.theme,
+                        window.is_window_active(),
+                        window.is_maximized(),
+                        true,
+                        true,
+                    )),
+            )
+        });
         shell
             .child(crate::ui::keyboard_nav::pointer_watcher())
             .child(body)

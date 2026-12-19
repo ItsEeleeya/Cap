@@ -18,14 +18,16 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject};
 use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE};
 use windows::Win32::UI::Shell::{
-    BHID_DataObject, CLSID_DragDropHelper, IDragSourceHelper, IShellItem, SHCreateItemFromParsingName,
-    SHDRAGIMAGE, SHDoDragDrop,
+    BHID_DataObject, CLSID_DragDropHelper, IDragSourceHelper, IShellItem,
+    SHCreateItemFromParsingName, SHDRAGIMAGE, SHDoDragDrop,
 };
 use windows::core::HSTRING;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{DragDetect, GetAsyncKeyState, VK_LBUTTON, VK_MENU};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    DragDetect, GetAsyncKeyState, VK_LBUTTON, VK_MENU,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, KillTimer, SM_SWAPBUTTON,
-    SetTimer, WindowFromPoint,
+    GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, KillTimer, SM_SWAPBUTTON, SetTimer,
+    WindowFromPoint,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,7 +91,12 @@ pub fn begin(
     true
 }
 
-unsafe extern "system" fn run_pending(_hwnd: windows_sys::Win32::Foundation::HWND, _msg: u32, id: usize, _time: u32) {
+unsafe extern "system" fn run_pending(
+    _hwnd: windows_sys::Win32::Foundation::HWND,
+    _msg: u32,
+    id: usize,
+    _time: u32,
+) {
     // SAFETY: the timer this callback was set up with.
     unsafe { KillTimer(std::ptr::null_mut(), id) };
     TIMER.with(|cell| cell.set(0));
@@ -108,7 +115,12 @@ fn run(request: &Request) -> Ended {
     if let Some((x, y)) = request.wait_for_move {
         // SAFETY: plain value arguments; returns once the button is released
         // or the pointer leaves the drag rectangle.
-        let moved = unsafe { DragDetect(request.hwnd as _, windows_sys::Win32::Foundation::POINT { x, y }) };
+        let moved = unsafe {
+            DragDetect(
+                request.hwnd as _,
+                windows_sys::Win32::Foundation::POINT { x, y },
+            )
+        };
         if moved == 0 {
             return Ended::default();
         }
@@ -131,7 +143,8 @@ fn run(request: &Request) -> Ended {
 fn drag(request: &Request) -> windows::core::Result<DROPEFFECT> {
     // SAFETY: COM calls on the UI thread, which gpui set up with OleInitialize.
     unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(request.file.as_path()), None)?;
+        let item: IShellItem =
+            SHCreateItemFromParsingName(&HSTRING::from(request.file.as_path()), None)?;
         let data: IDataObject = item.BindToHandler(None, &BHID_DataObject)?;
         if let Some((path, size)) = &request.picture
             && let Err(error) = set_picture(&data, path, *size, request.hwnd)
@@ -142,9 +155,15 @@ fn drag(request: &Request) -> windows::core::Result<DROPEFFECT> {
     }
 }
 
-unsafe fn set_picture(data: &IDataObject, path: &Path, size: (f64, f64), hwnd: isize) -> Result<(), String> {
-    let helper: IDragSourceHelper = unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }
-        .map_err(|error| error.to_string())?;
+unsafe fn set_picture(
+    data: &IDataObject,
+    path: &Path,
+    size: (f64, f64),
+    hwnd: isize,
+) -> Result<(), String> {
+    let helper: IDragSourceHelper =
+        unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|error| error.to_string())?;
     let scale = window_scale(hwnd);
     let width = ((size.0 * scale).round() as u32).clamp(1, 1024);
     let height = ((size.1 * scale).round() as u32).clamp(1, 1024);
@@ -193,7 +212,8 @@ unsafe fn premultiplied_bitmap(image: &image::RgbaImage) -> Option<HBITMAP> {
         ..Default::default()
     };
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    let bitmap =
+        unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
     if bits.is_null() {
         let _ = unsafe { DeleteObject(bitmap.into()) };
         return None;

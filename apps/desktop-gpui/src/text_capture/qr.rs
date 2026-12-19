@@ -97,7 +97,12 @@ mod tests {
         canvas
     }
 
-    fn draw_code(canvas: &mut image::RgbaImage, payload: &str, module: u32, (left, top): (u32, u32)) {
+    fn draw_code(
+        canvas: &mut image::RgbaImage,
+        payload: &str,
+        module: u32,
+        (left, top): (u32, u32),
+    ) {
         let code = qrcode::QrCode::new(payload.as_bytes()).unwrap();
         let side = code.width() as u32;
         let colors = code.to_colors();

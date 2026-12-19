@@ -49,9 +49,13 @@ pub struct Capabilities {
 pub enum CloudError {
     NotSignedIn,
     UpgradeRequired,
-    RateLimited { retry_after_secs: u64 },
+    RateLimited {
+        retry_after_secs: u64,
+    },
     /// The account's cloud audio for the day is used up until the reset.
-    DailyLimit { retry_after_secs: u64 },
+    DailyLimit {
+        retry_after_secs: u64,
+    },
     NotConfigured,
     Offline(String),
     Failed(String),
@@ -625,13 +629,21 @@ mod tests {
         assert_eq!(classify_status(401, "", None), CloudError::NotSignedIn);
         assert_eq!(classify_status(402, "", None), CloudError::UpgradeRequired);
         assert_eq!(
-            classify_status(429, r#"{"error":"daily_audio_limit","retryAfterSeconds":43200}"#, None),
+            classify_status(
+                429,
+                r#"{"error":"daily_audio_limit","retryAfterSeconds":43200}"#,
+                None
+            ),
             CloudError::DailyLimit {
                 retry_after_secs: 43_200
             }
         );
         assert_eq!(
-            classify_status(429, r#"{"error":"rate_limited","retryAfterSeconds":43200}"#, None),
+            classify_status(
+                429,
+                r#"{"error":"rate_limited","retryAfterSeconds":43200}"#,
+                None
+            ),
             CloudError::RateLimited {
                 retry_after_secs: 3_600
             }
@@ -642,18 +654,32 @@ mod tests {
             classify_status(503, r#"{"error":"not_configured"}"#, None),
             CloudError::NotConfigured
         );
-        assert!(matches!(classify_status(503, "Service Unavailable", None), CloudError::Failed(_)));
-        assert!(matches!(classify_status(502, r#"{"error":"transcription_failed"}"#, None), CloudError::Failed(_)));
-        assert!(matches!(classify_status(408, "", None), CloudError::Failed(_)));
+        assert!(matches!(
+            classify_status(503, "Service Unavailable", None),
+            CloudError::Failed(_)
+        ));
+        assert!(matches!(
+            classify_status(502, r#"{"error":"transcription_failed"}"#, None),
+            CloudError::Failed(_)
+        ));
+        assert!(matches!(
+            classify_status(408, "", None),
+            CloudError::Failed(_)
+        ));
         assert_eq!(
             classify_status(429, "", Some(7)),
-            CloudError::RateLimited { retry_after_secs: 7 }
+            CloudError::RateLimited {
+                retry_after_secs: 7
+            }
         );
     }
 
     #[test]
     fn farm_letters_are_voice_numbers() {
-        let w = |s: Option<&str>| CloudWord { speaker: s.map(str::to_string), ..Default::default() };
+        let w = |s: Option<&str>| CloudWord {
+            speaker: s.map(str::to_string),
+            ..Default::default()
+        };
         assert_eq!(w(Some("A")).voice(), Some(0));
         assert_eq!(w(Some("C")).voice(), Some(2));
         assert_eq!(w(None).voice(), None);
@@ -663,7 +689,9 @@ mod tests {
 
     #[test]
     fn a_word_without_a_speaker_field_still_parses() {
-        let t: CloudTranscript = serde_json::from_str(r#"{"text":"hi","words":[{"text":"hi","startMs":1,"endMs":2}]}"#).unwrap();
+        let t: CloudTranscript =
+            serde_json::from_str(r#"{"text":"hi","words":[{"text":"hi","startMs":1,"endMs":2}]}"#)
+                .unwrap();
         assert_eq!(t.words[0].speaker, None);
         assert_eq!(t.language, None);
         let t: CloudTranscript =
@@ -674,7 +702,10 @@ mod tests {
 
     #[test]
     fn session_names_keep_only_what_the_server_accepts() {
-        assert_eq!(SpeakerSession::name("20261118T215402519Z-0y136b", "mic"), "20261118T215402519Z-0y136b:mic");
+        assert_eq!(
+            SpeakerSession::name("20261118T215402519Z-0y136b", "mic"),
+            "20261118T215402519Z-0y136b:mic"
+        );
         assert_eq!(SpeakerSession::name("a b/c", "system"), "abc:system");
     }
 
@@ -683,8 +714,16 @@ mod tests {
         let clip = Clip {
             samples: vec![0.0; 16_000 * 3],
             parts: vec![
-                ClipPart { source_start_sample: 160_000, clip_offset_samples: 0, len: 16_000 },
-                ClipPart { source_start_sample: 480_000, clip_offset_samples: 19_200, len: 16_000 },
+                ClipPart {
+                    source_start_sample: 160_000,
+                    clip_offset_samples: 0,
+                    len: 16_000,
+                },
+                ClipPart {
+                    source_start_sample: 480_000,
+                    clip_offset_samples: 19_200,
+                    len: 16_000,
+                },
             ],
             jobs: Vec::new(),
             repair: None,

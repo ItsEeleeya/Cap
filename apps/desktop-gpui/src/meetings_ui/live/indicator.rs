@@ -1186,7 +1186,7 @@ fn open_window(cx: &mut App) {
     let screen_id = screen.map(|screen| screen.id);
     let opened = match layer {
         Some((handle, _)) => Ok(handle),
-        None => cx.open_window(
+        None => cx.open_window_sync(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some(crate::app_windows::app_id().into()),

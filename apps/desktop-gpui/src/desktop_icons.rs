@@ -389,7 +389,7 @@ fn show(cx: &mut App) {
             continue;
         };
         let id = display.id();
-        let handle = cx.open_window(
+        let handle = cx.open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
                     origin: gpui::point(

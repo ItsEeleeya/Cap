@@ -3100,7 +3100,13 @@ mod linux_reopen_tests {
         assert_eq!(plain, linux_reopen_payload(owner));
 
         let mut bare = Vec::new();
-        write_linux_reopen_request(&mut bare, owner, &[], Some("gnome-shell/Cap/1234-5-host_TIME7")).unwrap();
+        write_linux_reopen_request(
+            &mut bare,
+            owner,
+            &[],
+            Some("gnome-shell/Cap/1234-5-host_TIME7"),
+        )
+        .unwrap();
         assert_eq!(&bare[..8], b"CAPACTV1");
         assert_eq!(
             read_linux_reopen_request(&mut bare.as_slice(), owner).unwrap(),

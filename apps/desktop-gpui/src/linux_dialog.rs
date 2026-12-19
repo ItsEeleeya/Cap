@@ -114,7 +114,7 @@ impl Render for DialogWindow {
 
 fn open(request: Request, cx: &mut App) {
     let title = request.title.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: point(px(0.), px(0.)),

@@ -72,7 +72,6 @@ pub const NEW_NOTE_HOTKEY: &str = "newNote";
 pub const CAPTURE_TEXT_WITH_LINE_BREAKS_HOTKEY: &str = "captureTextWithLineBreaks";
 pub const CAPTURE_TEXT_WITHOUT_LINE_BREAKS_HOTKEY: &str = "captureTextWithoutLineBreaks";
 
-
 const ACTION_KEYS: [(&str, HotkeyAction); 24] = [
     ("startRecording", HotkeyAction::StartRecording),
     ("startStudioRecording", HotkeyAction::StartStudioRecording),
@@ -192,8 +191,7 @@ pub(crate) fn mode_plan(action: HotkeyAction, selected: Mode) -> ModePlan {
         }
         HotkeyAction::ScreenshotArea => ModePlan::Picker(TargetType::Area, Mode::Screenshot),
         HotkeyAction::ScreenshotWindow => ModePlan::Picker(TargetType::Window, Mode::Screenshot),
-        HotkeyAction::ScreenshotDisplay
-        | HotkeyAction::Shot(_) => ModePlan::Capture,
+        HotkeyAction::ScreenshotDisplay | HotkeyAction::Shot(_) => ModePlan::Capture,
         HotkeyAction::CycleRecordingMode => ModePlan::Select(match selected {
             Mode::Studio => Mode::Instant,
             Mode::Instant => Mode::Screenshot,
@@ -362,7 +360,10 @@ pub fn hold(keys: &[HotKey], cx: &mut App) -> Vec<HotKey> {
             .bindings
             .iter()
             .any(|(existing, _)| existing.id() == key.id())
-            || hotkeys.held.iter().any(|existing| existing.id() == key.id());
+            || hotkeys
+                .held
+                .iter()
+                .any(|existing| existing.id() == key.id());
         if taken {
             continue;
         }
@@ -2096,8 +2097,7 @@ mod tests {
                     HotkeyAction::ScreenshotWindow => {
                         ModePlan::Picker(TargetType::Window, Mode::Screenshot)
                     }
-                    HotkeyAction::ScreenshotDisplay
-                    | HotkeyAction::Shot(_) => ModePlan::Capture,
+                    HotkeyAction::ScreenshotDisplay | HotkeyAction::Shot(_) => ModePlan::Capture,
                     HotkeyAction::CycleRecordingMode => ModePlan::Select(match selected {
                         Mode::Studio => Mode::Instant,
                         Mode::Instant => Mode::Screenshot,

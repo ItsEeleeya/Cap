@@ -29,12 +29,10 @@ pub fn entries(menu: &PinMenu) -> Vec<Entry> {
     if !menu.supported {
         return Vec::new();
     }
-    let mut entries = vec![
-        Entry::item(
-            tr::pinned_screenshots::tray::pin_last(),
-            TrayItem::PinLastScreenshot,
-        ),
-    ];
+    let mut entries = vec![Entry::item(
+        tr::pinned_screenshots::tray::pin_last(),
+        TrayItem::PinLastScreenshot,
+    )];
     if menu.has_pins {
         let toggle = if menu.hidden {
             tr::pinned_screenshots::tray::show_pins()
@@ -96,10 +94,7 @@ mod tests {
             supported: true,
             ..PinMenu::default()
         };
-        assert_eq!(
-            items(&entries(&base)),
-            vec![TrayItem::PinLastScreenshot]
-        );
+        assert_eq!(items(&entries(&base)), vec![TrayItem::PinLastScreenshot]);
         let open = PinMenu {
             has_pins: true,
             ..base

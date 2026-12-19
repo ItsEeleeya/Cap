@@ -157,20 +157,28 @@ mod tests {
     #[test]
     fn gnome_and_kde_use_the_desktop_picker() {
         for desktop in ["GNOME", "ubuntu:GNOME", "KDE"] {
-            assert!(portal_picks_exact_colors(&session(desktop, false, false)), "{desktop}");
+            assert!(
+                portal_picks_exact_colors(&session(desktop, false, false)),
+                "{desktop}"
+            );
         }
     }
 
     #[test]
     fn hyprland_uses_the_desktop_picker_only_with_hyprpicker() {
-        assert!(!portal_picks_exact_colors(&session("Hyprland", true, false)));
+        assert!(!portal_picks_exact_colors(&session(
+            "Hyprland", true, false
+        )));
         assert!(portal_picks_exact_colors(&session("Hyprland", true, true)));
     }
 
     #[test]
     fn other_desktops_and_x11_pick_inside_the_screenshot() {
         for desktop in ["sway", "niri", "COSMIC", "XFCE", ""] {
-            assert!(!portal_picks_exact_colors(&session(desktop, false, false)), "{desktop}");
+            assert!(
+                !portal_picks_exact_colors(&session(desktop, false, false)),
+                "{desktop}"
+            );
         }
         let x11 = Session {
             wayland: false,

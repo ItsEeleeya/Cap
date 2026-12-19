@@ -36,7 +36,7 @@ const INLINE_ROW_HEIGHT: f32 = 34.;
 const INLINE_VALUE_WIDTH: f32 = 36.;
 
 fn tabular_numerals() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".to_string(), 1)]))
+    FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

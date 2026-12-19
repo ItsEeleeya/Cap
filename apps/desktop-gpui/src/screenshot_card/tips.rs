@@ -260,7 +260,7 @@ pub fn open(
     cx: &mut App,
 ) -> Option<WindowHandle<TipNoteView>> {
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some(crate::app_windows::app_id().into()),

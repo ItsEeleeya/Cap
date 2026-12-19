@@ -211,19 +211,17 @@ impl DocStore {
             );
         }
         let sharing = Sharing::global(cx);
-        subscriptions.push(
-            cx.subscribe(&sharing, |this, _, event: &SharingEvent, cx| {
-                if let SharingEvent::Finished {
-                    doc_id,
-                    result: Ok(outcome),
-                    ..
-                } = event
-                    && let Some(state) = outcome.state()
-                {
-                    this.set_share(doc_id, state.clone(), cx);
-                }
-            }),
-        );
+        subscriptions.push(cx.subscribe(&sharing, |this, _, event: &SharingEvent, cx| {
+            if let SharingEvent::Finished {
+                doc_id,
+                result: Ok(outcome),
+                ..
+            } = event
+                && let Some(state) = outcome.state()
+            {
+                this.set_share(doc_id, state.clone(), cx);
+            }
+        }));
         let mut this = Self {
             library,
             snapshot: Arc::new(Snapshot::default()),
@@ -761,7 +759,10 @@ pub fn read_payloads(
     library: &Library,
     id: &str,
     enhanced: bool,
-) -> (Result<Option<String>, String>, Result<Option<String>, String>) {
+) -> (
+    Result<Option<String>, String>,
+    Result<Option<String>, String>,
+) {
     let notes = library.read_notes(id).map_err(|e| e.to_string());
     let enhanced = if enhanced {
         library.read_enhanced(id).map_err(|e| e.to_string())

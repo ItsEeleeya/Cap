@@ -65,8 +65,8 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityId, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
+    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity, EntityId,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
     Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Size,
     Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window,
@@ -2098,14 +2098,6 @@ struct BodyPrepaint {
     scroll_x: Pixels,
 }
 
-impl IntoElement for TextBody {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl TextBody {
     fn layout_key(&self, window: &Window, cx: &App) -> LayoutKey {
         let mut font = window.text_style().font();
@@ -2914,7 +2906,10 @@ mod tests {
                 "typing {key} redraws the view that holds the field"
             );
         }
-        assert_eq!(state.read_with(cx, |state, _| state.text().to_string()), "abc");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.text().to_string()),
+            "abc"
+        );
     }
 
     // -- Word navigation ------------------------------------------------------

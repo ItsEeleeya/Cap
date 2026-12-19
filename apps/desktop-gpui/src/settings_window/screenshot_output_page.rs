@@ -13,11 +13,11 @@ use super::{MenuKind, SettingsWindow};
 use crate::i18n::tr;
 use crate::screenshot_output::naming::{self, Token};
 use crate::screenshot_output::presets;
-use crate::screenshot_output::template_edit::{Piece, TemplateEdit, pieces};
 use crate::screenshot_output::settings::{
     self as keys, ClipboardFormat, FileFormat, MAX_JPEG_QUALITY, MIN_JPEG_QUALITY, OutputSettings,
     ShutterSound,
 };
+use crate::screenshot_output::template_edit::{Piece, TemplateEdit, pieces};
 use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,12 +543,17 @@ impl SettingsWindow {
             OutputMenu::Clipboard => ClipboardFormat::ALL
                 .iter()
                 .map(|format| {
-                    ui::MenuItem::new(clipboard_label(*format), *format == settings.clipboard_format)
+                    ui::MenuItem::new(
+                        clipboard_label(*format),
+                        *format == settings.clipboard_format,
+                    )
                 })
                 .collect(),
             OutputMenu::ShutterSound => ShutterSound::ALL
                 .iter()
-                .map(|sound| ui::MenuItem::new(shutter_label(*sound), *sound == settings.shutter_sound))
+                .map(|sound| {
+                    ui::MenuItem::new(shutter_label(*sound), *sound == settings.shutter_sound)
+                })
                 .collect(),
             OutputMenu::BackgroundPreset => {
                 let saved = presets::saved_presets();
@@ -932,10 +937,12 @@ impl SettingsWindow {
             Some(theme.settings_border()),
         )
         .thumb_top(px(-6.))
-        .on_drag_start(cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
-            this.output.quality_dragging = true;
-            this.set_quality_from(event.position, cx);
-        }));
+        .on_drag_start(
+            cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
+                this.output.quality_dragging = true;
+                this.set_quality_from(event.position, cx);
+            }),
+        );
 
         self.setting_row(
             tr::screenshot_output::output::quality(),
@@ -961,16 +968,19 @@ impl SettingsWindow {
                         .child(tr::screenshot_output::output::quality_value(quality)),
                 )
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    let step: i16 = if event.keystroke.modifiers.shift { 10 } else { 1 };
+                    let step: i16 = if event.keystroke.modifiers.shift {
+                        10
+                    } else {
+                        1
+                    };
                     let delta = match event.keystroke.key.as_str() {
                         "left" | "down" => -step,
                         "right" | "up" => step,
                         _ => return,
                     };
-                    let next = (i16::from(this.output.settings.jpeg_quality) + delta).clamp(
-                        i16::from(MIN_JPEG_QUALITY),
-                        i16::from(MAX_JPEG_QUALITY),
-                    ) as u8;
+                    let next = (i16::from(this.output.settings.jpeg_quality) + delta)
+                        .clamp(i16::from(MIN_JPEG_QUALITY), i16::from(MAX_JPEG_QUALITY))
+                        as u8;
                     this.write_output(keys::JPEG_QUALITY, Value::from(next), cx);
                 }))
                 .into_any_element(),
@@ -999,7 +1009,12 @@ impl SettingsWindow {
                     .text_color(theme.settings_text())
                     .child(tr::screenshot_output::file_name::preview_label()),
             )
-            .child(div().text_color(theme.settings_muted()).truncate().child(preview));
+            .child(
+                div()
+                    .text_color(theme.settings_muted())
+                    .truncate()
+                    .child(preview),
+            );
 
         let checkbox = |id: &'static str,
                         label: &'static str,
@@ -1066,35 +1081,44 @@ impl SettingsWindow {
             .flex_row()
             .items_center()
             .justify_between()
-            .child(self.button(
-                "output-name-restore",
-                (ui::ButtonVariant::Gray, None),
-                tr::screenshot_output::file_name::restore(),
-                false,
-                cx,
-                |this, _window, cx| this.restore_name_defaults(cx),
-            ).height(px(24.)))
+            .child(
+                self.button(
+                    "output-name-restore",
+                    (ui::ButtonVariant::Gray, None),
+                    tr::screenshot_output::file_name::restore(),
+                    false,
+                    cx,
+                    |this, _window, cx| this.restore_name_defaults(cx),
+                )
+                .height(px(24.)),
+            )
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .gap(px(11.))
-                    .child(self.button(
-                        "output-name-cancel",
-                        (ui::ButtonVariant::Gray, None),
-                        tr::common::cancel(),
-                        false,
-                        cx,
-                        |this, _window, cx| this.close_name_sheet(false, cx),
-                    ).height(px(24.)))
-                    .child(self.button(
-                        "output-name-ok",
-                        (ui::ButtonVariant::Blue, None),
-                        tr::common::ok(),
-                        false,
-                        cx,
-                        |this, _window, cx| this.close_name_sheet(true, cx),
-                    ).height(px(24.))),
+                    .child(
+                        self.button(
+                            "output-name-cancel",
+                            (ui::ButtonVariant::Gray, None),
+                            tr::common::cancel(),
+                            false,
+                            cx,
+                            |this, _window, cx| this.close_name_sheet(false, cx),
+                        )
+                        .height(px(24.)),
+                    )
+                    .child(
+                        self.button(
+                            "output-name-ok",
+                            (ui::ButtonVariant::Blue, None),
+                            tr::common::ok(),
+                            false,
+                            cx,
+                            |this, _window, cx| this.close_name_sheet(true, cx),
+                        )
+                        .height(px(24.)),
+                    ),
             );
 
         let panel = div()
@@ -1199,7 +1223,11 @@ impl SettingsWindow {
                             .id(SharedString::from(format!("output-field-token-{start}")))
                             .mx(px(3.))
                             .cursor_grab()
-                            .child(chip_body(code.clone(), chip_fill(&theme), theme.settings_text()))
+                            .child(chip_body(
+                                code.clone(),
+                                chip_fill(&theme),
+                                theme.settings_text(),
+                            ))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 window.focus(&this.output.field_focus, cx);
@@ -1221,7 +1249,8 @@ impl SettingsWindow {
                             .on_drag_move(cx.listener(
                                 move |this, event: &gpui::DragMoveEvent<TokenDrag>, _, _| {
                                     if event.bounds.contains(&event.event.position) {
-                                        let after = event.event.position.x > event.bounds.center().x;
+                                        let after =
+                                            event.event.position.x > event.bounds.center().x;
                                         this.output.drop_at = Some(if after { end } else { start });
                                     }
                                 },
@@ -1351,7 +1380,11 @@ impl SettingsWindow {
                     div()
                         .id(SharedString::from(format!("output-token-{}", token.code())))
                         .cursor_grab()
-                        .child(chip_body(code.clone(), chip_fill(&theme), theme.settings_text()))
+                        .child(chip_body(
+                            code.clone(),
+                            chip_fill(&theme),
+                            theme.settings_text(),
+                        ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             window.focus(&this.output.field_focus, cx);
                             this.sheet_edit(cx, |sheet| {
@@ -1369,12 +1402,12 @@ impl SettingsWindow {
                 )
         };
         let column = |tokens: &[Token], cx: &mut Context<Self>| {
-            div()
-                .w(px(168.))
-                .flex()
-                .flex_col()
-                .gap(px(20.))
-                .children(tokens.iter().map(|token| token_row(*token, cx)).collect::<Vec<_>>())
+            div().w(px(168.)).flex().flex_col().gap(px(20.)).children(
+                tokens
+                    .iter()
+                    .map(|token| token_row(*token, cx))
+                    .collect::<Vec<_>>(),
+            )
         };
         div()
             .w_full()
@@ -1603,7 +1636,10 @@ mod tests {
             file_name_template: "Cap ".into(),
             ..OutputSettings::default()
         });
-        assert_eq!(sheet.edit.caret, 0, "the sheet opens with the caret at the start");
+        assert_eq!(
+            sheet.edit.caret, 0,
+            "the sheet opens with the caret at the start"
+        );
         sheet.edit.end();
         sheet.replace(None, "´", true);
         assert_eq!(sheet.edit.text, "Cap ´");
@@ -1622,7 +1658,10 @@ mod tests {
     fn utf16_offsets_round_trip() {
         let text = "a😀é%y";
         for offset in [0, 1, 5, 7, 9] {
-            assert_eq!(offset_from_utf16(text, offset_to_utf16(text, offset)), offset);
+            assert_eq!(
+                offset_from_utf16(text, offset_to_utf16(text, offset)),
+                offset
+            );
         }
         assert_eq!(offset_to_utf16(text, 5), 3);
     }
@@ -1658,9 +1697,18 @@ mod tests {
         assert!(!caret_visible(Duration::from_millis(600)));
         assert!(!caret_visible(Duration::from_millis(999)));
         assert!(caret_visible(Duration::from_millis(1000)));
-        assert_eq!(until_caret_flips(Duration::ZERO), Duration::from_millis(600));
-        assert_eq!(until_caret_flips(Duration::from_millis(700)), Duration::from_millis(300));
-        assert_eq!(until_caret_flips(Duration::from_millis(1250)), Duration::from_millis(350));
+        assert_eq!(
+            until_caret_flips(Duration::ZERO),
+            Duration::from_millis(600)
+        );
+        assert_eq!(
+            until_caret_flips(Duration::from_millis(700)),
+            Duration::from_millis(300)
+        );
+        assert_eq!(
+            until_caret_flips(Duration::from_millis(1250)),
+            Duration::from_millis(350)
+        );
     }
 
     #[test]
@@ -1675,7 +1723,12 @@ mod tests {
 
     #[test]
     fn the_grid_shows_every_token_once() {
-        let mut shown: Vec<Token> = TOKEN_COLUMNS.0.iter().chain(&TOKEN_COLUMNS.1).copied().collect();
+        let mut shown: Vec<Token> = TOKEN_COLUMNS
+            .0
+            .iter()
+            .chain(&TOKEN_COLUMNS.1)
+            .copied()
+            .collect();
         assert_eq!(shown.len(), Token::ALL.len());
         shown.dedup();
         for token in Token::ALL {

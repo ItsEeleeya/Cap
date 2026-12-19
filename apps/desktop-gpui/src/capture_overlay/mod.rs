@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 use cap_recording::sources::screen_capture::ScreenCaptureTarget;
 use gpui::{
     App, Corners, FontWeight, Global, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderImage,
-    Styled as _, canvas, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderImage, Styled as _, canvas, div, prelude::FluentBuilder as _, px,
 };
 use scap_targets::{
     DisplayId,
@@ -561,7 +560,9 @@ pub fn countdown(cx: &App) -> Option<Countdown> {
 pub fn cancel_countdown(cx: &mut App) -> Option<Vec<u32>> {
     countdown(cx)?;
     tracing::info!("self-timer countdown cancelled");
-    Some(crate::app_windows::dismiss_target_overlays_for_next_picker(cx))
+    Some(crate::app_windows::dismiss_target_overlays_for_next_picker(
+        cx,
+    ))
 }
 
 /// The display a capture reads from: a window's capture follows the window
@@ -640,9 +641,12 @@ pub fn settle_next_freeze(cx: &mut App) {
 
 pub fn needs_screenshot_reopen(cx: &App) -> bool {
     let settings = CaptureSettings::load();
-    let Some(grab) = opening_grab(TargetType::Area, Mode::Screenshot, settings.freeze_enabled())
-        .filter(|grab| opening_grab_needed(*grab, settings.magnifier_enabled()))
-    else {
+    let Some(grab) = opening_grab(
+        TargetType::Area,
+        Mode::Screenshot,
+        settings.freeze_enabled(),
+    )
+    .filter(|grab| opening_grab_needed(*grab, settings.magnifier_enabled())) else {
         return false;
     };
     let current = cx.try_global::<CaptureState>();
@@ -1224,7 +1228,10 @@ fn set_click_through(
                     (f32::from(display.width), f32::from(display.height)),
                 );
                 let ring = [gpui::Bounds {
-                    origin: gpui::point(px(center.0 - RING_SIZE / 2.), px(center.1 - RING_SIZE / 2.)),
+                    origin: gpui::point(
+                        px(center.0 - RING_SIZE / 2.),
+                        px(center.1 - RING_SIZE / 2.),
+                    ),
                     size: gpui::size(px(RING_SIZE), px(RING_SIZE)),
                 }];
                 window.set_input_region(Some(&ring[..]));
@@ -1634,8 +1641,15 @@ pub fn pointer_on_display(origin: (f64, f64), size: (f32, f32), scale: f64) -> O
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let global: Option<(f64, f64)> = None;
     let (x, y) = global?;
-    let scale = if scale.is_finite() && scale > 0. { scale } else { 1. };
-    let local = (((x - origin.0) / scale) as f32, ((y - origin.1) / scale) as f32);
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
+    let local = (
+        ((x - origin.0) / scale) as f32,
+        ((y - origin.1) / scale) as f32,
+    );
     (local.0 >= 0. && local.1 >= 0. && local.0 < size.0 && local.1 < size.1).then_some(local)
 }
 
@@ -1665,7 +1679,11 @@ pub fn pointer_off_display(origin: (f64, f64), size: (f32, f32), scale: f64) -> 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let global: Option<(f64, f64)> = None;
     let (x, y) = global?;
-    let scale = if scale.is_finite() && scale > 0. { scale } else { 1. };
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.
+    };
     drag_point_off_display(
         (0., 0.),
         size,
@@ -1740,7 +1758,8 @@ pub fn is_desktop_layer(layer: i64) -> bool {
 /// one's grab.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn same_frozen_picker(now: Option<&Arc<RenderImage>>, then: Option<&Arc<RenderImage>>) -> bool {
-    now.zip(then).is_some_and(|(now, then)| Arc::ptr_eq(now, then))
+    now.zip(then)
+        .is_some_and(|(now, then)| Arc::ptr_eq(now, then))
 }
 
 fn still_image(image: image::RgbaImage) -> Arc<RenderImage> {
@@ -1817,7 +1836,12 @@ pub fn visible_parts(
     for &(cx, cy, cw, ch) in cut {
         let mut next = Vec::with_capacity(parts.len() + 3);
         for (x, y, w, h) in parts {
-            let (left, top, right, bottom) = (x.max(cx), y.max(cy), (x + w).min(cx + cw), (y + h).min(cy + ch));
+            let (left, top, right, bottom) = (
+                x.max(cx),
+                y.max(cy),
+                (x + w).min(cx + cw),
+                (y + h).min(cy + ch),
+            );
             if left >= right || top >= bottom {
                 next.push((x, y, w, h));
                 continue;
@@ -2002,7 +2026,7 @@ pub fn frozen_layer(image: Arc<RenderImage>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let _ = window.paint_image(bounds, Corners::default(), image.clone(), 0, false);
+            let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
         },
     )
     .absolute()
@@ -2054,11 +2078,7 @@ pub fn crosshair(pointer: (f32, f32), display: (f32, f32)) -> impl IntoElement {
 pub fn readout(pointer: (f32, f32), display: (f32, f32), label: String) -> impl IntoElement {
     let width = readout_width(&label);
     let (x, y) = readout_origin(pointer, width, display);
-    div()
-        .absolute()
-        .left(px(x))
-        .top(px(y))
-        .child(pill(label))
+    div().absolute().left(px(x)).top(px(y)).child(pill(label))
 }
 
 /// Translucent: the reference reads (94,94,95) over a light page and
@@ -2238,7 +2258,10 @@ pub fn release_takes_capture(
     alt: bool,
     display: (f32, f32),
 ) -> bool {
-    let point = (release.0.clamp(0., display.0), release.1.clamp(0., display.1));
+    let point = (
+        release.0.clamp(0., display.0),
+        release.1.clamp(0., display.1),
+    );
     let (x, y) = match lock {
         Some(from) => axis_locked(from, point),
         None => point,
@@ -2662,7 +2685,12 @@ pub fn ring_arc(center: (f32, f32), radius: f32, fraction: f32) -> Vec<(f32, f32
     let sweep = std::f32::consts::TAU * fraction.clamp(0., 1.);
     (0..=steps)
         .map(|step| -std::f32::consts::FRAC_PI_2 + sweep * step as f32 / steps as f32)
-        .map(|angle| (center.0 + radius * angle.cos(), center.1 + radius * angle.sin()))
+        .map(|angle| {
+            (
+                center.0 + radius * angle.cos(),
+                center.1 + radius * angle.sin(),
+            )
+        })
         .collect()
 }
 

@@ -282,9 +282,9 @@ impl ShotAction {
             Self::PinImage => "screenshotPinImage",
             Self::CaptureHistory => "openCaptureHistory",
             Self::RestoreLastCapture => "restoreLastCapture",
-            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => {
-                self.overlay_action().map_or("", |action| action.store_key())
-            }
+            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => self
+                .overlay_action()
+                .map_or("", |action| action.store_key()),
         }
     }
 
@@ -343,9 +343,9 @@ impl ShotAction {
             | Self::OpenFromClipboard
             | Self::AnnotateLast
             | Self::RestoreLastCapture => self.settings_label(),
-            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => {
-                self.overlay_action().map_or("", |action| action.menu_label())
-            }
+            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => self
+                .overlay_action()
+                .map_or("", |action| action.menu_label()),
         }
     }
 
@@ -370,9 +370,9 @@ impl ShotAction {
             Self::PinImage => tr::shot_entry::label::pin_image(),
             Self::CaptureHistory => tr::shot_entry::label::history(),
             Self::RestoreLastCapture => tr::shot_entry::label::restore_last(),
-            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => {
-                self.overlay_action().map_or("", |action| action.settings_label())
-            }
+            Self::ToggleOverlays | Self::SaveAllOverlays | Self::CloseAllOverlays => self
+                .overlay_action()
+                .map_or("", |action| action.settings_label()),
         }
     }
 
@@ -586,7 +586,9 @@ fn run_unarmed(action: ShotAction, cx: &mut App) {
                 cx,
             );
         }
-        ShotAction::AreaCopy | ShotAction::AreaSave | ShotAction::AreaAnnotate
+        ShotAction::AreaCopy
+        | ShotAction::AreaSave
+        | ShotAction::AreaAnnotate
         | ShotAction::AreaPin => {
             if action == ShotAction::AreaPin && pin_capture(cx).is_none() {
                 tracing::warn!("pinning is not in this build");
@@ -1006,7 +1008,11 @@ mod tests {
         let (late, generation) = take_armed();
         picker_closed();
         rearm(late, generation);
-        assert_eq!(take_armed().0, None, "a late reply after a close restores nothing");
+        assert_eq!(
+            take_armed().0,
+            None,
+            "a late reply after a close restores nothing"
+        );
 
         set_armed(Some(AfterCapture::Copy));
         let (late, generation) = take_armed();

@@ -1,8 +1,7 @@
-
 use std::path::{Path, PathBuf};
 
-use gpui::{App, AsyncWindowContext, Context, Global, Window};
 use cap_gpui_kernels::image_meta::{self, ImageMeta};
+use gpui::{App, AsyncWindowContext, Context, Global, Window};
 use image::RgbaImage;
 
 use crate::i18n::tr;
@@ -161,8 +160,14 @@ struct QueuedWrite {
     then: WriteCallback,
 }
 
-type WriteCallback =
-    Box<dyn FnOnce(&mut ScreenshotEditorWindow, PathBuf, &mut Window, &mut Context<ScreenshotEditorWindow>)>;
+type WriteCallback = Box<
+    dyn FnOnce(
+        &mut ScreenshotEditorWindow,
+        PathBuf,
+        &mut Window,
+        &mut Context<ScreenshotEditorWindow>,
+    ),
+>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveFormat {
@@ -226,7 +231,11 @@ pub fn sheet_destination(chosen: &Path, format: SaveFormat) -> PathBuf {
     }
     let known = SaveFormat::all();
     let stem = match chosen.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if known.iter().any(|format| format.extension().eq_ignore_ascii_case(ext)) => {
+        Some(ext)
+            if known
+                .iter()
+                .any(|format| format.extension().eq_ignore_ascii_case(ext)) =>
+        {
             chosen.file_stem()
         }
         _ => chosen.file_name(),
@@ -356,7 +365,14 @@ pub fn write_edit_from(
     bundle: &Path,
     drawn_from: Option<&str>,
 ) -> Result<PathBuf, String> {
-    write_edit_marked(image, bundle, super::stale_edit::mark, drawn_from, None, true)
+    write_edit_marked(
+        image,
+        bundle,
+        super::stale_edit::mark,
+        drawn_from,
+        None,
+        true,
+    )
 }
 
 /// [`write_edit`] for an edit drawn again from its project rather than made
@@ -505,7 +521,12 @@ fn encode_image(
         SaveFormat::WebP => {
             let mut bytes = Vec::new();
             image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
-                .encode(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8)
+                .encode(
+                    image.as_raw(),
+                    image.width(),
+                    image.height(),
+                    image::ExtendedColorType::Rgba8,
+                )
                 .map_err(|error| error.to_string())?;
             image_meta::tag_webp(bytes, meta)
         }
@@ -879,7 +900,6 @@ impl ScreenshotEditorWindow {
         });
     }
 
-
     /// Done / ⌘S: the edit goes into the capture's own bundle (it stays the
     /// editable project), the card is told, and the window closes in the
     /// click's frame. Nothing goes to the export location.
@@ -999,7 +1019,8 @@ impl ScreenshotEditorWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let recover = recover && self.canvas.output.project_unavailable && self.canvas_has_changes();
+        let recover =
+            recover && self.canvas.output.project_unavailable && self.canvas_has_changes();
         if !self.canvas_source_loaded()
             || self.pending_save().borrow().project_appeared()
             || (self.canvas.output.project_unavailable && !recover)
@@ -1077,76 +1098,88 @@ impl ScreenshotEditorWindow {
         let previous = self.pending_save().borrow().written.clone();
         let failed_from = (drawn_from.clone(), previous.clone());
         self.canvas.output.writing = true;
-        self.render_output_image(true, window, cx, move |_this, image, window, cx| {
-            cx.spawn_in(window, async move |this, cx| {
-                let source = bundle.clone();
-                let expected = drawn_from.clone();
-                let written = cx
-                    .background_executor()
-                    .spawn(async move { write_edit_from(&image, &source, drawn_from.as_deref()) })
-                    .await;
-                this.update_in(cx, |this, window, cx| {
-                    this.canvas.output.writing = false;
-                    match this.render_project(expected.as_deref(), previous.as_deref()) {
-                        RenderProject::Current => {}
-                        RenderProject::NewerEdit => {
-                            this.canvas.output.queued_writes.push(QueuedWrite {
-                                hide,
-                                recover: false,
-                                then: Box::new(then),
-                            });
-                            this.drain_queued_writes(window, cx);
-                            return;
-                        }
-                        RenderProject::Replaced => {
-                            if written.is_ok() {
-                                super::stale_edit::supersede_attempt(&bundle, false, attempted_canvas);
+        self.render_output_image(
+            true,
+            window,
+            cx,
+            move |_this, image, window, cx| {
+                cx.spawn_in(window, async move |this, cx| {
+                    let source = bundle.clone();
+                    let expected = drawn_from.clone();
+                    let written = cx
+                        .background_executor()
+                        .spawn(
+                            async move { write_edit_from(&image, &source, drawn_from.as_deref()) },
+                        )
+                        .await;
+                    this.update_in(cx, |this, window, cx| {
+                        this.canvas.output.writing = false;
+                        match this.render_project(expected.as_deref(), previous.as_deref()) {
+                            RenderProject::Current => {}
+                            RenderProject::NewerEdit => {
+                                this.canvas.output.queued_writes.push(QueuedWrite {
+                                    hide,
+                                    recover: false,
+                                    then: Box::new(then),
+                                });
+                                this.drain_queued_writes(window, cx);
+                                return;
                             }
-                            this.project_replaced(expected, window, cx);
-                            this.drain_queued_writes(window, cx);
-                            return;
-                        }
-                    }
-                    match written {
-                        Ok(path) => {
-                            this.canvas.output.project_unavailable = false;
-                            this.canvas.output.failed_edit = None;
-                            this.canvas.output.retry_canvas = false;
-                            this.written_edit = edit;
-                            // A new edit is saved: what the notice warned
-                            // about is in the capture again.
-                            if this.notice.take().is_some() {
-                                cx.notify();
+                            RenderProject::Replaced => {
+                                if written.is_ok() {
+                                    super::stale_edit::supersede_attempt(
+                                        &bundle,
+                                        false,
+                                        attempted_canvas,
+                                    );
+                                }
+                                this.project_replaced(expected, window, cx);
+                                this.drain_queued_writes(window, cx);
+                                return;
                             }
-                            if let (Some(hook), Some(original)) = (
-                                card_hook(cx),
-                                crate::screenshot_editor::bundle_image_path(&bundle),
-                            ) {
-                                hook(&original, &path, cx);
-                            }
-                            then(this, path, window, cx);
                         }
-                        Err(error) => {
-                            tracing::error!("saving the edited screenshot failed: {error}");
-                            if hide && let Some(native) = super::window::fade_handle(window) {
-                                native.set(1.);
+                        match written {
+                            Ok(path) => {
+                                this.canvas.output.project_unavailable = false;
+                                this.canvas.output.failed_edit = None;
+                                this.canvas.output.retry_canvas = false;
+                                this.written_edit = edit;
+                                // A new edit is saved: what the notice warned
+                                // about is in the capture again.
+                                if this.notice.take().is_some() {
+                                    cx.notify();
+                                }
+                                if let (Some(hook), Some(original)) = (
+                                    card_hook(cx),
+                                    crate::screenshot_editor::bundle_image_path(&bundle),
+                                ) {
+                                    hook(&original, &path, cx);
+                                }
+                                then(this, path, window, cx);
                             }
-                            this.toast_error(tr::screenshot_canvas::save::failed(), window, cx);
-                            this.edit_write_failed(edit, attempted_canvas, window, cx);
+                            Err(error) => {
+                                tracing::error!("saving the edited screenshot failed: {error}");
+                                if hide && let Some(native) = super::window::fade_handle(window) {
+                                    native.set(1.);
+                                }
+                                this.toast_error(tr::screenshot_canvas::save::failed(), window, cx);
+                                this.edit_write_failed(edit, attempted_canvas, window, cx);
+                            }
                         }
-                    }
-                    this.drain_queued_writes(window, cx);
+                        this.drain_queued_writes(window, cx);
+                    })
+                    .ok();
                 })
-                .ok();
-            })
-            .detach();
-        }, move |this, window, cx| {
-            this.canvas.output.writing = false;
-            match this.render_project(failed_from.0.as_deref(), failed_from.1.as_deref()) {
-                RenderProject::Replaced => this.project_replaced(failed_from.0, window, cx),
-                _ => this.edit_write_failed(edit, attempted_canvas, window, cx),
-            }
-        });
+                .detach();
+            },
+            move |this, window, cx| {
+                this.canvas.output.writing = false;
+                match this.render_project(failed_from.0.as_deref(), failed_from.1.as_deref()) {
+                    RenderProject::Replaced => this.project_replaced(failed_from.0, window, cx),
+                    _ => this.edit_write_failed(edit, attempted_canvas, window, cx),
+                }
+            },
+        );
     }
 
     fn render_project(&self, expected: Option<&str>, previous: Option<&str>) -> RenderProject {
@@ -1291,7 +1324,12 @@ impl ScreenshotEditorWindow {
             }
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        self.toggle_canvas_menu(super::CanvasMenu::SaveAs, super::CanvasAnchor::SaveAs, window, cx);
+        self.toggle_canvas_menu(
+            super::CanvasMenu::SaveAs,
+            super::CanvasAnchor::SaveAs,
+            window,
+            cx,
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -1339,7 +1377,10 @@ impl ScreenshotEditorWindow {
         self.canvas.menu = None;
         let formats = SaveFormat::all();
         let labels: Vec<String> = formats.iter().map(|format| format.sheet_label()).collect();
-        let selected = formats.iter().position(|format| *format == SaveFormat::Png).unwrap_or(0);
+        let selected = formats
+            .iter()
+            .position(|format| *format == SaveFormat::Png)
+            .unwrap_or(0);
         let Some(answer) = super::share_mac::begin_save_sheet(
             &ns,
             &self.output_name(),
@@ -1369,7 +1410,13 @@ impl ScreenshotEditorWindow {
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn save_to(&mut self, format: SaveFormat, dest: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_to(
+        &mut self,
+        format: SaveFormat,
+        dest: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if format == SaveFormat::Project {
             self.save_project(ProjectDest::At(dest), window, cx);
             return;
@@ -1395,7 +1442,11 @@ impl ScreenshotEditorWindow {
     /// image, so what the copy hands out matches its settings.
     fn save_project(&mut self, dest: ProjectDest, window: &mut Window, cx: &mut Context<Self>) {
         if self.export_tx.is_none() {
-            self.toast_error(tr::screenshot_editor::error::renderer_not_running(), window, cx);
+            self.toast_error(
+                tr::screenshot_editor::error::renderer_not_running(),
+                window,
+                cx,
+            );
             return;
         }
         if self.canvas.output.busy
@@ -1505,7 +1556,12 @@ impl ScreenshotEditorWindow {
         self.close_editor(window, cx);
     }
 
-    pub(crate) fn save_as(&mut self, format: SaveFormat, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn save_as(
+        &mut self,
+        format: SaveFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.output_name();
         if format == SaveFormat::Project {
             self.save_project(ProjectDest::Ask(name), window, cx);
@@ -1516,7 +1572,9 @@ impl ScreenshotEditorWindow {
             cx.spawn_in(window, async move |this, cx| {
                 let saved = save_with_panel(image, format, &name, bundle, cx).await;
                 this.update_in(cx, |this, window, cx| match saved {
-                    Ok(true) => this.toast_success(tr::screenshot_editor::toast::saved(), window, cx),
+                    Ok(true) => {
+                        this.toast_success(tr::screenshot_editor::toast::saved(), window, cx)
+                    }
                     Ok(false) => {}
                     Err(error) => this.toast_save_failed(error, window, cx),
                 })
@@ -1526,7 +1584,12 @@ impl ScreenshotEditorWindow {
         });
     }
 
-    pub(crate) fn save_as_quick(&mut self, format: SaveFormat, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn save_as_quick(
+        &mut self,
+        format: SaveFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.output_name();
         let bundle = self.bundle.clone();
         if format == SaveFormat::Project {
@@ -1553,7 +1616,9 @@ impl ScreenshotEditorWindow {
                     }
                 };
                 this.update_in(cx, |this, window, cx| match saved {
-                    Ok(Some(_)) => this.toast_success(tr::screenshot_editor::toast::saved(), window, cx),
+                    Ok(Some(_)) => {
+                        this.toast_success(tr::screenshot_editor::toast::saved(), window, cx)
+                    }
                     Ok(None) => {}
                     Err(error) => this.toast_save_failed(error, window, cx),
                 })
@@ -1562,7 +1627,6 @@ impl ScreenshotEditorWindow {
             .detach();
         });
     }
-
 
     /// A save that failed: the raw error goes to the log, the toast says it
     /// plainly.
@@ -1617,7 +1681,9 @@ impl ScreenshotEditorWindow {
                     native.set(0.);
                     break;
                 }
-                cx.background_executor().timer(std::time::Duration::from_millis(8)).await;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(8))
+                    .await;
             }
             this.update_in(cx, |this, window, cx| {
                 this.canvas.output.fade_done = true;
@@ -1653,7 +1719,9 @@ impl ScreenshotEditorWindow {
         if output.close_after_copy && output.fade_done && output.copy_succeeded {
             if self.exporting {
                 // A Get Link upload started as the copy ended: close after it.
-                self.after_export(window, cx, |this, window, cx| this.finish_copy_close(window, cx));
+                self.after_export(window, cx, |this, window, cx| {
+                    this.finish_copy_close(window, cx)
+                });
                 return;
             }
             self.canvas.output.close_after_copy = false;
@@ -1689,9 +1757,7 @@ impl ScreenshotEditorWindow {
             cx.spawn_in(window, async move |this, cx| {
                 let written = cx
                     .background_executor()
-                    .spawn(async move {
-                        write_temp_png(&image, &bundle, &name, "print")
-                    })
+                    .spawn(async move { write_temp_png(&image, &bundle, &name, "print") })
                     .await;
                 let ns = this
                     .update_in(cx, |_, window, _| crate::platform::ns_window(window))
@@ -1745,9 +1811,7 @@ impl ScreenshotEditorWindow {
             cx.spawn_in(window, async move |this, cx| {
                 let written = cx
                     .background_executor()
-                    .spawn(async move {
-                        write_temp_png(&image, &bundle, &name, "share")
-                    })
+                    .spawn(async move { write_temp_png(&image, &bundle, &name, "share") })
                     .await;
                 this.update_in(cx, |this, window, cx| match written {
                     Ok(path) => {
@@ -1767,7 +1831,6 @@ impl ScreenshotEditorWindow {
     #[cfg(not(target_os = "macos"))]
     pub(crate) fn share_output(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-
     pub(crate) fn prepare_drag_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let revision = self.revision;
         if self
@@ -1786,9 +1849,7 @@ impl ScreenshotEditorWindow {
             this.canvas.output.drag_task = Some(cx.spawn_in(window, async move |this, cx| {
                 let written = cx
                     .background_executor()
-                    .spawn(async move {
-                        write_temp_png(&image, &bundle, &name, "drag")
-                    })
+                    .spawn(async move { write_temp_png(&image, &bundle, &name, "drag") })
                     .await;
                 this.update(cx, |this, cx| {
                     if let Ok(path) = written {
@@ -1831,7 +1892,6 @@ impl ScreenshotEditorWindow {
             None => self.prepare_drag_file(window, cx),
         }
     }
-
 
     pub(crate) fn escape_to_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.menu.is_some() || self.canvas.menu.is_some() {
@@ -1986,7 +2046,8 @@ async fn save_with_panel(
 ) -> Result<bool, String> {
     let extension = format.extension();
     let Some(dest) =
-        crate::platform::save_file_panel_async(&format!("{name}.{extension}"), &[extension], cx).await
+        crate::platform::save_file_panel_async(&format!("{name}.{extension}"), &[extension], cx)
+            .await
     else {
         return Ok(false);
     };
@@ -2017,7 +2078,13 @@ fn write_temp_png(
     let meta = file_meta(bundle);
     let safe: String = name
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let path = dir.join(format!("{safe}.png"));
     write_image(image, SaveFormat::Png, &path, &meta)?;
@@ -2055,7 +2122,13 @@ fn write_temp_png_in(
     let bytes = image_meta::tag_png(png, &meta);
     let safe: String = name
         .chars()
-        .map(|c| if matches!(c, '/' | '\\' | ':') { '-' } else { c })
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':') {
+                '-'
+            } else {
+                c
+            }
+        })
         .collect();
     let (path, mut file) = crate::linux_private_temp::create_file_in(root, &format!("{safe}.png"))
         .map_err(|error| error.to_string())?;
@@ -2082,12 +2155,30 @@ mod tests {
     fn a_linux_save_dialog_answer_takes_the_picked_format() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
-        assert_eq!(dialog_destination(&at("Shot"), Some("jpg")), (SaveFormat::Jpeg, at("Shot.jpg")));
-        assert_eq!(dialog_destination(&at("Shot.png"), Some("webp")), (SaveFormat::WebP, at("Shot.webp")));
-        assert_eq!(dialog_destination(&at("Shot"), Some("cap")), (SaveFormat::Project, at("Shot.cap")));
-        assert_eq!(dialog_destination(&at("Shot.jpg"), None), (SaveFormat::Jpeg, at("Shot.jpg")));
-        assert_eq!(dialog_destination(&at("Shot.jpeg"), Some("jpg")), (SaveFormat::Jpeg, at("Shot.jpeg")));
-        assert_eq!(dialog_destination(&at("Shot"), None), (SaveFormat::Png, at("Shot.png")));
+        assert_eq!(
+            dialog_destination(&at("Shot"), Some("jpg")),
+            (SaveFormat::Jpeg, at("Shot.jpg"))
+        );
+        assert_eq!(
+            dialog_destination(&at("Shot.png"), Some("webp")),
+            (SaveFormat::WebP, at("Shot.webp"))
+        );
+        assert_eq!(
+            dialog_destination(&at("Shot"), Some("cap")),
+            (SaveFormat::Project, at("Shot.cap"))
+        );
+        assert_eq!(
+            dialog_destination(&at("Shot.jpg"), None),
+            (SaveFormat::Jpeg, at("Shot.jpg"))
+        );
+        assert_eq!(
+            dialog_destination(&at("Shot.jpeg"), Some("jpg")),
+            (SaveFormat::Jpeg, at("Shot.jpeg"))
+        );
+        assert_eq!(
+            dialog_destination(&at("Shot"), None),
+            (SaveFormat::Png, at("Shot.png"))
+        );
         assert_eq!(
             dialog_destination(&at("Display 1 07.47 PM"), Some("png")),
             (SaveFormat::Png, at("Display 1 07.47 PM.png"))
@@ -2212,10 +2303,11 @@ mod tests {
             .detach();
 
         let path = bundle.clone();
-        let (config_tx, config_rx) = tokio::sync::watch::channel(crate::screenshot_editor::ConfigUpdate {
-            revision: 0,
-            config: cap_project::ProjectConfiguration::default(),
-        });
+        let (config_tx, config_rx) =
+            tokio::sync::watch::channel(crate::screenshot_editor::ConfigUpdate {
+                revision: 0,
+                config: cap_project::ProjectConfiguration::default(),
+            });
         editor.update(cx, |editor, _| {
             editor.config_tx = Some(config_tx);
             editor.project.background.padding = 0.;
@@ -2300,7 +2392,12 @@ mod tests {
         assert_pixels_within(a, b, 1.1, what);
     }
 
-    fn assert_pixels_within(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), within: f64, what: &str) {
+    fn assert_pixels_within(
+        a: (f64, f64, f64, f64),
+        b: (f64, f64, f64, f64),
+        within: f64,
+        what: &str,
+    ) {
         let close = |x: f64, y: f64| (x - y).abs() < within;
         assert!(
             close(a.0, b.0) && close(a.1, b.1) && close(a.2, b.2) && close(a.3, b.3),
@@ -2311,7 +2408,9 @@ mod tests {
     /// A shown frame for a fixture editor (its pixels are never read).
     fn blank_frame(size: (f32, f32)) -> std::sync::Arc<gpui::RenderImage> {
         let buffer = RgbaImage::new(size.0 as u32, size.1 as u32);
-        std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(buffer)]))
+        std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![
+            image::Frame::new(buffer)
+        ]))
     }
 
     /// The editor showing the fixture's capture with one redaction, its frame
@@ -2324,7 +2423,8 @@ mod tests {
             let layout = crate::screenshot_editor::laid_out((200, 100), &editor.project);
             editor.frame_size = layout.0;
             editor.previous_transform = Some(layout);
-            editor.render_gate = crate::screenshot_editor::RenderInputGate::published(&mut editor.project);
+            editor.render_gate =
+                crate::screenshot_editor::RenderInputGate::published(&mut editor.project);
             editor.history = crate::editor_edits::ProjectHistory::new(editor.project.clone());
             editor.schedule_save(window, cx);
             editor.pending_save().borrow_mut().flush();
@@ -2359,7 +2459,10 @@ mod tests {
                 window,
                 cx,
             );
-            assert!(editor.project.background.padding > 0., "a picked background pads the capture");
+            assert!(
+                editor.project.background.padding > 0.,
+                "a picked background pads the capture"
+            );
             // Pointer input, clamps and canvas edits map through the new
             // layout's frame at once, not the one still shown.
             assert_eq!(
@@ -2385,7 +2488,13 @@ mod tests {
         fixture.editor.update_in(cx, |editor, window, cx| {
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         let after = fixture.editor.read_with(cx, |editor, _| {
             image_rect_of(&editor.project, &editor.project.annotations[0])
@@ -2424,14 +2533,24 @@ mod tests {
             );
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
             editor.pending_save().borrow_mut().flush();
         });
         let shown = fixture.editor.read_with(cx, |editor, _| {
             image_rect_of(&editor.project, &editor.project.annotations[0])
         });
         let on_disk = cap_project::ProjectConfiguration::load(&fixture.bundle).unwrap();
-        assert_same_pixels(image_rect_of(&on_disk, &on_disk.annotations[0]), shown, "the reopened project");
+        assert_same_pixels(
+            image_rect_of(&on_disk, &on_disk.annotations[0]),
+            shown,
+            "the reopened project",
+        );
         crate::store::set_test_tauri_store_path(None);
     }
 
@@ -2457,7 +2576,13 @@ mod tests {
             );
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
 
@@ -2467,13 +2592,29 @@ mod tests {
             editor.write_edit(false, window, cx, |_, _, _, _| {});
         });
         cx.run_until_parked();
-        let drawn = fixture.drawn.lock().unwrap().last().cloned().expect("the write rendered");
-        assert_same_pixels(image_rect_of(&drawn, &drawn.annotations[0]), before, "the write after undo");
+        let drawn = fixture
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the write rendered");
+        assert_same_pixels(
+            image_rect_of(&drawn, &drawn.annotations[0]),
+            before,
+            "the write after undo",
+        );
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         let after = fixture.editor.read_with(cx, |editor, _| {
             image_rect_of(&editor.project, &editor.project.annotations[0])
@@ -2491,10 +2632,18 @@ mod tests {
         fixture.editor.update_in(cx, |editor, window, cx| {
             let frame = editor.frame_size;
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
-        let shown = fixture.editor.read_with(cx, |editor, _| editor.mask_overlay_count());
+        let shown = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.mask_overlay_count());
         assert_eq!(shown, 1, "the redaction has its overlay");
 
         fixture.editor.update_in(cx, |editor, window, cx| {
@@ -2509,16 +2658,29 @@ mod tests {
             );
         });
         cx.run_until_parked();
-        let pending = fixture.editor.read_with(cx, |editor, _| editor.mask_overlay_count());
-        assert_eq!(pending, 1, "the overlay stays while the frame is on its way");
+        let pending = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.mask_overlay_count());
+        assert_eq!(
+            pending, 1,
+            "the overlay stays while the frame is on its way"
+        );
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
-        let after = fixture.editor.read_with(cx, |editor, _| editor.mask_overlay_count());
+        let after = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.mask_overlay_count());
         assert_eq!(after, 1, "the matching frame redraws it");
         crate::store::set_test_tauri_store_path(None);
     }
@@ -2527,7 +2689,13 @@ mod tests {
         fixture.editor.update_in(cx, |editor, window, cx| {
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
         });
         cx.run_until_parked();
     }
@@ -2552,14 +2720,24 @@ mod tests {
             editor.write_edit(false, window, cx, |_, _, _, _| {});
         });
         cx.run_until_parked();
-        let drawn = fixture.drawn.lock().unwrap().last().cloned().expect("the write rendered");
+        let drawn = fixture
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the write rendered");
         assert_on_pixels(
             image_rect_of(&drawn, &drawn.annotations[0]),
             before,
             &format!("{step}, written before its frame"),
         );
         frame_in(fixture, cx);
-        assert_on_pixels(shown_rect(fixture, cx), before, &format!("{step}, once its frame is in"));
+        assert_on_pixels(
+            shown_rect(fixture, cx),
+            before,
+            &format!("{step}, once its frame is in"),
+        );
     }
 
     fn preset(
@@ -2631,7 +2809,10 @@ mod tests {
             editor.canvas.panel.alignment = alignment;
             editor.realign_background(window, cx);
             let shift = crate::screenshot_editor::display_shift(&editor.project, editor.frame_size);
-            assert!(shift.0.abs() + shift.1.abs() > 1., "aligned off centre: {shift:?}");
+            assert!(
+                shift.0.abs() + shift.1.abs() > 1.,
+                "aligned off centre: {shift:?}"
+            );
         });
         assert_step_keeps_pixels(&fixture, cx, before, "the alignment");
 
@@ -2662,18 +2843,29 @@ mod tests {
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             editor.apply_preset(
-                &preset(super::super::background::Alignment::CENTER, 30., cap_project::PaddingMode::Even, None),
+                &preset(
+                    super::super::background::Alignment::CENTER,
+                    30.,
+                    cap_project::PaddingMode::Even,
+                    None,
+                ),
                 window,
                 cx,
             );
-            assert!(editor.project.background.display_position.is_none(), "the preset centres it");
+            assert!(
+                editor.project.background.display_position.is_none(),
+                "the preset centres it"
+            );
         });
         assert_step_keeps_pixels(&fixture, cx, before, "a centred preset");
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             editor.apply_preset(&preset(alignment, 40., mode, aspect), window, cx);
             let shift = crate::screenshot_editor::display_shift(&editor.project, editor.frame_size);
-            assert!(shift.0.abs() + shift.1.abs() > 1., "the preset aligns it: {shift:?}");
+            assert!(
+                shift.0.abs() + shift.1.abs() > 1.,
+                "the preset aligns it: {shift:?}"
+            );
         });
         assert_step_keeps_pixels(&fixture, cx, before, "an aligned preset");
 
@@ -2685,7 +2877,9 @@ mod tests {
             "undo the alignment",
             "undo the room to align",
         ] {
-            fixture.editor.update_in(cx, |editor, window, cx| editor.undo(window, cx));
+            fixture
+                .editor
+                .update_in(cx, |editor, window, cx| editor.undo(window, cx));
             assert_step_keeps_pixels(&fixture, cx, before, step);
         }
         crate::store::set_test_tauri_store_path(None);
@@ -2733,8 +2927,17 @@ mod tests {
             editor.save_and_close(window, cx);
         });
         cx.run_until_parked();
-        assert!(edited_path(&fixture.bundle).is_file(), "Done wrote the edit");
-        let drawn = fixture.drawn.lock().unwrap().last().cloned().expect("Done rendered");
+        assert!(
+            edited_path(&fixture.bundle).is_file(),
+            "Done wrote the edit"
+        );
+        let drawn = fixture
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("Done rendered");
         assert!(drawn.background.padding > 0.);
         assert_on_pixels(image_rect_of(&drawn, &drawn.annotations[0]), before, "Done");
         crate::store::set_test_tauri_store_path(None);
@@ -3201,7 +3404,9 @@ mod tests {
             );
         });
         frame_in(&fixture, cx);
-        let (sampled, _) = fixture.editor.read_with(cx, |editor, _| editor.mask_overlay_rects());
+        let (sampled, _) = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.mask_overlay_rects());
         assert_eq!(sampled.len(), 1, "the redaction has its overlay");
 
         fixture.editor.update_in(cx, |editor, window, cx| {
@@ -3217,8 +3422,9 @@ mod tests {
         cx.run_until_parked();
         fixture.editor.read_with(cx, |editor, _| {
             let shown = editor.frame.as_ref().expect("a frame is shown").size(0);
-            let (scale, offset) = crate::screenshot_annotations::contained_fit(shown, editor.frame_size)
-                .expect("the older frame is letterboxed inside the new one");
+            let (scale, offset) =
+                crate::screenshot_annotations::contained_fit(shown, editor.frame_size)
+                    .expect("the older frame is letterboxed inside the new one");
             let image = (
                 offset.0,
                 offset.1,
@@ -3226,7 +3432,10 @@ mod tests {
                 f64::from(shown.height.0) * scale,
             );
             let (retained, painted) = editor.mask_overlay_rects();
-            assert_eq!(retained, sampled, "the overlay sampled from the shown frame is kept");
+            assert_eq!(
+                retained, sampled,
+                "the overlay sampled from the shown frame is kept"
+            );
             let (sampled, painted) = (sampled[0], painted[0]);
             let want = (
                 sampled.x * scale + offset.0,
@@ -3248,7 +3457,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_pending_square_aspect_keeps_the_overlay_on_the_letterboxed_frame(cx: &mut gpui::TestAppContext) {
+    fn a_pending_square_aspect_keeps_the_overlay_on_the_letterboxed_frame(
+        cx: &mut gpui::TestAppContext,
+    ) {
         a_pending_aspect_change_keeps_the_overlay_on_the_letterboxed_frame(
             cx,
             None,
@@ -3275,14 +3486,21 @@ mod tests {
     fn painted_overlay(editor: &ScreenshotEditorWindow) -> (f64, f64, f64, f64) {
         let (_, painted) = editor.mask_overlay_rects();
         assert_eq!(painted.len(), 1, "the redaction has its overlay");
-        (painted[0].x, painted[0].y, painted[0].width, painted[0].height)
+        (
+            painted[0].x,
+            painted[0].y,
+            painted[0].width,
+            painted[0].height,
+        )
     }
 
     /// A layout edit that keeps the frame's size (an alignment click): until
     /// the renderer's frame for it arrives, the shown frame still has the
     /// capture where it was, and the overlay stays over those pixels.
     #[gpui::test]
-    fn a_same_size_layout_edit_keeps_the_overlay_over_the_shown_frame(cx: &mut gpui::TestAppContext) {
+    fn a_same_size_layout_edit_keeps_the_overlay_over_the_shown_frame(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let (fixture, cx) = save_fixture(cx, false);
         redacted_on_screen(&fixture, cx);
         fixture.editor.update_in(cx, |editor, window, cx| {
@@ -3297,21 +3515,30 @@ mod tests {
             );
         });
         frame_in(&fixture, cx);
-        let (shown_mask, frame) = fixture.editor.read_with(cx, |editor, _| (mask_rect(editor), editor.frame_size));
+        let (shown_mask, frame) = fixture
+            .editor
+            .read_with(cx, |editor, _| (mask_rect(editor), editor.frame_size));
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             editor.canvas.panel.alignment = super::super::background::Alignment { col: 0, row: 1 };
             editor.realign_background(window, cx);
             assert_eq!(editor.frame_size, frame, "the frame keeps its size");
             let moved = mask_rect(editor);
-            assert!((moved.0 - shown_mask.0).abs() > 2., "the mask moved with the capture: {moved:?}");
+            assert!(
+                (moved.0 - shown_mask.0).abs() > 2.,
+                "the mask moved with the capture: {moved:?}"
+            );
         });
         cx.run_until_parked();
-        let painted = fixture.editor.read_with(cx, |editor, _| painted_overlay(editor));
+        let painted = fixture
+            .editor
+            .read_with(cx, |editor, _| painted_overlay(editor));
         assert_on_pixels(painted, shown_mask, "the overlay over the shown frame");
 
         frame_in(&fixture, cx);
-        let (painted, mask) = fixture.editor.read_with(cx, |editor, _| (painted_overlay(editor), mask_rect(editor)));
+        let (painted, mask) = fixture
+            .editor
+            .read_with(cx, |editor, _| (painted_overlay(editor), mask_rect(editor)));
         assert_on_pixels(painted, mask, "the overlay once the aligned frame is in");
         crate::store::set_test_tauri_store_path(None);
     }
@@ -3348,7 +3575,13 @@ mod tests {
         let (painted, mask) = fixture.editor.update_in(cx, |editor, window, cx| {
             let (frame, _) = super::super::apply::frame_layout((200, 100), &editor.project);
             let revision = editor.revision;
-            editor.frame_arrived(blank_frame(frame), (frame.0 as u32, frame.1 as u32), revision, window, cx);
+            editor.frame_arrived(
+                blank_frame(frame),
+                (frame.0 as u32, frame.1 as u32),
+                revision,
+                window,
+                cx,
+            );
             (painted_overlay(editor), mask_rect(editor))
         });
         assert_on_pixels(painted, mask, "the older overlay over the new frame");
@@ -3385,7 +3618,9 @@ mod tests {
             serde_json::to_value(&project).unwrap(),
             "the render drew the project as it is"
         );
-        let written = image::open(edited_path(&fixture.bundle)).unwrap().to_rgba8();
+        let written = image::open(edited_path(&fixture.bundle))
+            .unwrap()
+            .to_rgba8();
         assert_eq!(written.as_raw(), &fixture.expected(&project));
         crate::store::set_test_tauri_store_path(None);
     }
@@ -3415,7 +3650,9 @@ mod tests {
 
         let edited = edited_path(&fixture.bundle);
         assert_eq!(*shown.borrow(), Some(Some(edited.clone())));
-        let project = fixture.editor.read_with(cx, |editor, _| editor.project.clone());
+        let project = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.project.clone());
         let written = image::open(&edited).unwrap().to_rgba8();
         assert_eq!(written.as_raw(), &fixture.expected(&project));
         crate::store::set_test_tauri_store_path(None);
@@ -3436,33 +3673,52 @@ mod tests {
         let (first, second) = (heard.clone(), heard.clone());
         fixture.editor.update_in(cx, |editor, window, cx| {
             editor.project.annotations.push(redaction("first", 10.));
-            editor.write_edit(false, window, cx, move |_, _, _, _| first.set(first.get() + 1));
+            editor.write_edit(false, window, cx, move |_, _, _, _| {
+                first.set(first.get() + 1)
+            });
         });
         cx.run_until_parked();
         assert_eq!(fixture.renders(), 1, "the first save is rendering");
 
         fixture.editor.update_in(cx, |editor, window, cx| {
             editor.project.annotations.push(redaction("second", 120.));
-            editor.write_edit(false, window, cx, move |_, _, _, _| second.set(second.get() + 1));
+            editor.write_edit(false, window, cx, move |_, _, _, _| {
+                second.set(second.get() + 1)
+            });
             assert!(editor.write_pending(), "the second save waits");
         });
         cx.run_until_parked();
-        assert_eq!(fixture.renders(), 1, "no second render while the first is on its way");
+        assert_eq!(
+            fixture.renders(),
+            1,
+            "no second render while the first is on its way"
+        );
 
         fixture.release.send(()).unwrap();
         cx.run_until_parked();
 
         assert_eq!(fixture.renders(), 2);
         assert_eq!(heard.get(), 2, "both saves report back");
-        let newest = fixture.editor.read_with(cx, |editor, _| editor.project.clone());
+        let newest = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.project.clone());
         assert_eq!(newest.annotations.len(), 2);
-        let written = image::open(edited_path(&fixture.bundle)).unwrap().to_rgba8();
-        assert_eq!(written.as_raw(), &fixture.expected(&newest), "edited.png is the newest edit");
+        let written = image::open(edited_path(&fixture.bundle))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(
+            written.as_raw(),
+            &fixture.expected(&newest),
+            "edited.png is the newest edit"
+        );
         fixture.editor.read_with(cx, |editor, _| {
             assert!(!editor.write_pending());
             assert_eq!(
                 editor.written_edit,
-                edit_key(&editor.project, editor.canvas.info.as_ref().map(|info| &info.edit))
+                edit_key(
+                    &editor.project,
+                    editor.canvas.info.as_ref().map(|info| &info.edit)
+                )
             );
         });
         crate::store::set_test_tauri_store_path(None);
@@ -3485,7 +3741,9 @@ mod tests {
             assert!(!editor.write_pending());
             editor.project.clone()
         });
-        let written = image::open(edited_path(&fixture.bundle)).unwrap().to_rgba8();
+        let written = image::open(edited_path(&fixture.bundle))
+            .unwrap()
+            .to_rgba8();
         assert_eq!(written.as_raw(), &fixture.expected(&project));
         crate::store::set_test_tauri_store_path(None);
     }
@@ -3553,7 +3811,8 @@ mod tests {
     #[gpui::test]
     fn get_link_during_an_export_uploads_the_newest_edit_once(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = save_fixture(cx, true);
-        crate::screenshot_editor::TEST_UPLOADS.with(|uploads| *uploads.borrow_mut() = Some(Vec::new()));
+        crate::screenshot_editor::TEST_UPLOADS
+            .with(|uploads| *uploads.borrow_mut() = Some(Vec::new()));
         let harness = fixture.bundle.join("export.png");
         let dest = harness.clone();
         fixture.editor.update_in(cx, |editor, window, cx| {
@@ -3568,8 +3827,13 @@ mod tests {
             editor.share_screenshot(window, cx);
         });
         cx.run_until_parked();
-        assert!(edited_path(&fixture.bundle).is_file(), "the edit is written during the export");
-        let uploads = || crate::screenshot_editor::TEST_UPLOADS.with(|uploads| uploads.borrow().clone().unwrap());
+        assert!(
+            edited_path(&fixture.bundle).is_file(),
+            "the edit is written during the export"
+        );
+        let uploads = || {
+            crate::screenshot_editor::TEST_UPLOADS.with(|uploads| uploads.borrow().clone().unwrap())
+        };
         assert!(uploads().is_empty(), "the upload waits for the export");
 
         fixture.release.send(()).unwrap();
@@ -3578,9 +3842,15 @@ mod tests {
         assert!(harness.is_file(), "the export finished");
         let uploaded = uploads();
         assert_eq!(uploaded.len(), 1, "one upload");
-        let newest = fixture.editor.read_with(cx, |editor, _| editor.project.clone());
+        let newest = fixture
+            .editor
+            .read_with(cx, |editor, _| editor.project.clone());
         let decoded = image::load_from_memory(&uploaded[0]).unwrap().to_rgba8();
-        assert_eq!(decoded.as_raw(), &fixture.expected(&newest), "of the newest edit");
+        assert_eq!(
+            decoded.as_raw(),
+            &fixture.expected(&newest),
+            "of the newest edit"
+        );
         crate::screenshot_editor::TEST_UPLOADS.with(|uploads| *uploads.borrow_mut() = None);
         crate::store::set_test_tauri_store_path(None);
     }
@@ -3603,7 +3873,10 @@ mod tests {
             editor.save_and_close(window, cx);
         });
         cx.run_until_parked();
-        assert!(edited_path(&fixture.bundle).is_file(), "the edit is written");
+        assert!(
+            edited_path(&fixture.bundle).is_file(),
+            "the edit is written"
+        );
         assert!(!harness.is_file(), "the export is still running");
         assert_eq!(cx.windows().len(), 1, "so the window stays");
 
@@ -4542,11 +4815,18 @@ mod tests {
             editor.export_tx = Some(export_tx);
             editor.begin_test_stroke(Tool::Arrow, (20., 50.), (180., 50.), cx);
             editor.copy_output(window, cx);
-            assert!(!editor.annotation_state.gesture_active(), "the copy committed the arrow");
+            assert!(
+                !editor.annotation_state.gesture_active(),
+                "the copy committed the arrow"
+            );
         });
         cx.run_until_parked();
         let saved = cap_project::ProjectConfiguration::load(&bundle).unwrap();
-        assert_eq!(saved.annotations.len(), 1, "the arrow is in the project file");
+        assert_eq!(
+            saved.annotations.len(),
+            1,
+            "the arrow is in the project file"
+        );
 
         // The copy went through; the close that follows it.
         editor.update_in(cx, |editor, window, cx| {
@@ -4561,16 +4841,32 @@ mod tests {
             .expect("the copy-close wrote edited.png")
             .to_rgba8();
         assert_eq!(written.dimensions(), (200, 100));
-        assert_ne!(written.as_raw(), original.as_raw(), "edited.png carries the arrow");
+        assert_ne!(
+            written.as_raw(),
+            original.as_raw(),
+            "edited.png carries the arrow"
+        );
         crate::store::set_test_tauri_store_path(None);
     }
 
     #[test]
     fn canvas_files_are_never_the_capture() {
-        for name in ["edited.png", "layer.png", "layer-1.png", "layer-12.png", "flattened-1.png"] {
+        for name in [
+            "edited.png",
+            "layer.png",
+            "layer-1.png",
+            "layer-12.png",
+            "flattened-1.png",
+        ] {
             assert!(is_canvas_file(Path::new(name)), "{name}");
         }
-        for name in ["original.png", "Shot 2026.png", "layer-.png", "layer-a.png", "layers.png"] {
+        for name in [
+            "original.png",
+            "Shot 2026.png",
+            "layer-.png",
+            "layer-a.png",
+            "layers.png",
+        ] {
             assert!(!is_canvas_file(Path::new(name)), "{name}");
         }
     }
@@ -4579,7 +4875,10 @@ mod tests {
     fn a_sheet_answer_takes_the_format_extension_without_overwriting() {
         let dir = tempfile::tempdir().unwrap();
         let typed = dir.path().join("Shot");
-        assert_eq!(sheet_destination(&typed, SaveFormat::Png), dir.path().join("Shot.png"));
+        assert_eq!(
+            sheet_destination(&typed, SaveFormat::Png),
+            dir.path().join("Shot.png")
+        );
         assert_eq!(
             sheet_destination(&dir.path().join("Shot.png"), SaveFormat::Jpeg),
             dir.path().join("Shot.jpg")
@@ -4588,7 +4887,10 @@ mod tests {
         std::fs::write(&confirmed, b"x").unwrap();
         assert_eq!(sheet_destination(&confirmed, SaveFormat::Png), confirmed);
         std::fs::write(dir.path().join("Shot.webp"), b"x").unwrap();
-        assert_eq!(sheet_destination(&typed, SaveFormat::WebP), dir.path().join("Shot 2.webp"));
+        assert_eq!(
+            sheet_destination(&typed, SaveFormat::WebP),
+            dir.path().join("Shot 2.webp")
+        );
     }
 
     #[test]
@@ -4675,8 +4977,13 @@ mod tests {
         let jpeg = image::open(&clear_path).unwrap().to_rgb8();
         assert!(jpeg.pixels().all(|p| p.0.iter().all(|c| *c > 245)));
         assert!(
-            write_image(&image, SaveFormat::Project, &dir.path().join("x"), &ImageMeta::default())
-                .is_err()
+            write_image(
+                &image,
+                SaveFormat::Project,
+                &dir.path().join("x"),
+                &ImageMeta::default()
+            )
+            .is_err()
         );
     }
 
@@ -4783,7 +5090,11 @@ mod tests {
             editor.save_to(SaveFormat::Project, target, window, cx);
         });
         cx.run_until_parked();
-        assert_eq!(fixture.renders(), 1, "the copy waits for the render on its way");
+        assert_eq!(
+            fixture.renders(),
+            1,
+            "the copy waits for the render on its way"
+        );
         assert!(!dest.exists());
 
         fixture.release.send(()).unwrap();
@@ -5368,7 +5679,10 @@ mod tests {
         let t95 = (0..400).map(f64::from).find(|ms| at(*ms) >= 0.95).unwrap();
         // Reference: about 108 ms from 5% to 95%, settled by about 120-150 ms.
         assert!((t95 - t5 - 108.).abs() <= 16., "{t5} {t95}");
-        let end = (0..400).map(f64::from).find(|ms| at(*ms) >= CLOSE_FADE_END).unwrap();
+        let end = (0..400)
+            .map(f64::from)
+            .find(|ms| at(*ms) >= CLOSE_FADE_END)
+            .unwrap();
         assert!(end <= 170., "{end}");
         assert!((1..400).all(|ms| at(f64::from(ms)) >= at(f64::from(ms - 1))));
     }
@@ -5379,7 +5693,10 @@ mod tests {
         let first = unique_path(dir.path(), "Shot", "png");
         assert_eq!(first.file_name().unwrap(), "Shot.png");
         std::fs::write(&first, b"").unwrap();
-        assert_eq!(unique_path(dir.path(), "Shot", "png").file_name().unwrap(), "Shot 2.png");
+        assert_eq!(
+            unique_path(dir.path(), "Shot", "png").file_name().unwrap(),
+            "Shot 2.png"
+        );
     }
 
     #[test]
@@ -5502,7 +5819,9 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.windows().is_empty());
         assert!(edited_path(&fixture.bundle).is_file());
-        let saved = image::open(edited_path(&fixture.bundle)).unwrap().to_rgba8();
+        let saved = image::open(edited_path(&fixture.bundle))
+            .unwrap()
+            .to_rgba8();
         assert_eq!(saved.as_raw(), &expected);
         crate::store::set_test_tauri_store_path(None);
     }

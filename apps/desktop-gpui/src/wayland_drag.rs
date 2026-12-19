@@ -145,7 +145,11 @@ mod tests {
             }
             for size in [(1000, 333), (333, 1000), (1, 1), (3840, 2160)] {
                 let (w, h) = icon_pixels(size, None, scale);
-                assert_eq!((w % scale, h % scale), (0, 0), "{size:?} at {scale}: {w}x{h}");
+                assert_eq!(
+                    (w % scale, h % scale),
+                    (0, 0),
+                    "{size:?} at {scale}: {w}x{h}"
+                );
             }
         }
         assert_eq!(icon_pixels((1000, 333), None, 2), (320, 106));

@@ -125,7 +125,8 @@ pub const KEPT_FROM_KEY: &str = "keptAudioFrom";
 /// this recording kept. An earlier recording's kept audio stays. Returns
 /// whether `meta` changed.
 pub fn settle_audio_in(library: &Library, root: &Path, meta: &mut DocMeta, keep: bool) -> bool {
-    let (Ok(audio_dir), Some(meeting)) = (library.audio_dir(&meta.id), meta.meeting.as_mut()) else {
+    let (Ok(audio_dir), Some(meeting)) = (library.audio_dir(&meta.id), meta.meeting.as_mut())
+    else {
         return false;
     };
     let Some(base) = audio_dir.parent() else {
@@ -187,10 +188,14 @@ pub fn settle_audio_in(library: &Library, root: &Path, meta: &mut DocMeta, keep:
         }
     }
     if files_changed {
-        meeting.extra.insert(AUDIO_PARTS_KEY.into(), serde_json::Value::Array(kept));
+        meeting
+            .extra
+            .insert(AUDIO_PARTS_KEY.into(), serde_json::Value::Array(kept));
     }
     if !left.is_empty() {
-        meeting.extra.insert(SCRATCH_PARTS_KEY.into(), serde_json::Value::Array(left));
+        meeting
+            .extra
+            .insert(SCRATCH_PARTS_KEY.into(), serde_json::Value::Array(left));
     } else if had_scratch {
         drop_scratch_in(root, meta);
     }
@@ -206,7 +211,12 @@ pub fn settle_audio_in(library: &Library, root: &Path, meta: &mut DocMeta, keep:
 /// Meetings an earlier run finished without applying Keep audio (it quit or
 /// crashed while their notes were being written): settled now, before the
 /// sweep of old scratch copies. Returns the ids settled.
-pub fn settle_finished(library: &Library, root: &Path, keep: bool, opened: &OpenedHere) -> Vec<String> {
+pub fn settle_finished(
+    library: &Library,
+    root: &Path,
+    keep: bool,
+    opened: &OpenedHere,
+) -> Vec<String> {
     let Ok(listing) = library.list(&ListFilter {
         kind: Some(DocKind::Meeting),
         trash: TrashFilter::Include,
@@ -217,7 +227,8 @@ pub fn settle_finished(library: &Library, root: &Path, keep: bool, opened: &Open
     let mut settled = Vec::new();
     for listed in listing.docs {
         let waiting = listed.meeting.as_ref().is_some_and(|m| {
-            m.ended_at.is_some() && (m.extra.contains_key(KEPT_FROM_KEY) || flag(&listed, SCRATCH_KEY))
+            m.ended_at.is_some()
+                && (m.extra.contains_key(KEPT_FROM_KEY) || flag(&listed, SCRATCH_KEY))
         });
         if !waiting || flag(&listed, REPAIR_KEY) {
             continue;
@@ -240,7 +251,10 @@ pub fn settle_finished(library: &Library, root: &Path, keep: bool, opened: &Open
     settled
 }
 
-fn parts_list(meeting: &cap_meetings::library::MeetingDetails, key: &str) -> Vec<serde_json::Value> {
+fn parts_list(
+    meeting: &cap_meetings::library::MeetingDetails,
+    key: &str,
+) -> Vec<serde_json::Value> {
     meeting
         .extra
         .get(key)
@@ -867,7 +881,11 @@ pub fn settle_and_sweep_at_launch(
 ) -> (Vec<String>, Vec<String>) {
     let settled = settle_finished(library, root, keep, opened);
     if !settled.is_empty() {
-        tracing::info!(count = settled.len(), keep, "earlier meetings' audio follows Keep audio");
+        tracing::info!(
+            count = settled.len(),
+            keep,
+            "earlier meetings' audio follows Keep audio"
+        );
     }
     let pending = pending_repairs(library);
     // A list that could not be read says nothing about what is still
@@ -886,7 +904,10 @@ pub fn settle_and_sweep_at_launch(
         among(&pending) || among(&needed) || (!among(&done) && unsure())
     });
     if !removed.is_empty() {
-        tracing::info!(count = removed.len(), "deleted scratch audio nothing needs any more");
+        tracing::info!(
+            count = removed.len(),
+            "deleted scratch audio nothing needs any more"
+        );
     }
     (settled, pending)
 }
@@ -1303,7 +1324,9 @@ pub struct OpenedHere(Arc<Mutex<std::collections::HashSet<String>>>);
 
 impl OpenedHere {
     pub(super) fn lock(&self) -> MutexGuard<'_, std::collections::HashSet<String>> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn mark(&self, doc_id: &str) {

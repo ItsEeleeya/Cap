@@ -383,7 +383,8 @@ impl OnboardingWindow {
         };
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             this.animated = window.is_window_active();
-            this.screenshot_tool_status.on_window_activation(this.animated);
+            this.screenshot_tool_status
+                .on_window_activation(this.animated);
             if this.animated {
                 if this.permissions_visible() {
                     this.refresh_permissions(window, cx);
@@ -1080,10 +1081,11 @@ fn welcome_script(written: f32, opacity: f32) -> impl IntoElement {
                 (edge, Hsla::from(rgba(0x5f7fae73))),
                 (fill.clone(), Hsla::from(rgba(0xfffffff2))),
             ];
-            let left = f32::from(fill.bounds.left()) - EDGE;
-            let width = f32::from(fill.bounds.size.width) + 2. * EDGE;
-            let top = fill.bounds.top() - px(EDGE);
-            let height = fill.bounds.size.height + px(2. * EDGE + SHADOW_DROP);
+            let fill_bounds = script.bounds_at(origin, scale);
+            let left = f32::from(fill_bounds.left()) - EDGE;
+            let width = f32::from(fill_bounds.size.width) + 2. * EDGE;
+            let top = fill_bounds.top() - px(EDGE);
+            let height = fill_bounds.size.height + px(2. * EDGE + SHADOW_DROP);
             let mask = |from: f32, to: f32| gpui::ContentMask {
                 bounds: gpui::Bounds {
                     origin: gpui::point(px(left + from * width), top),
@@ -2224,7 +2226,10 @@ const fn demo_recording_bar_max_width(live_draw_supported: bool) -> f32 {
     }
 }
 
-fn demo_recording_action_icons(studio: bool, live_draw_supported: bool) -> Vec<(&'static str, f32)> {
+fn demo_recording_action_icons(
+    studio: bool,
+    live_draw_supported: bool,
+) -> Vec<(&'static str, f32)> {
     let mut icons = vec![
         ("icons/pause-circle.svg", 20.),
         ("icons/restart.svg", 20.),
@@ -2397,7 +2402,9 @@ impl OnboardingWindow {
             .h(px(40.))
             .flex_shrink_0()
             .w_full()
-            .max_w(px(demo_recording_bar_max_width(crate::live_draw::SUPPORTED)))
+            .max_w(px(demo_recording_bar_max_width(
+                crate::live_draw::SUPPORTED,
+            )))
             .flex()
             .flex_row()
             .items_stretch()
@@ -3305,7 +3312,10 @@ mod tests {
             driver_info: String::new(),
         };
         assert!(draws_on_cpu(&specs(false, "Microsoft Basic Render Driver")));
-        assert!(draws_on_cpu(&specs(true, "llvmpipe (LLVM 20.1.2, 256 bits)")));
+        assert!(draws_on_cpu(&specs(
+            true,
+            "llvmpipe (LLVM 20.1.2, 256 bits)"
+        )));
         assert!(!draws_on_cpu(&specs(false, "NVIDIA GeForce RTX 4090")));
         assert!(!draws_on_cpu(&specs(false, "Intel(R) UHD Graphics 620")));
     }
@@ -3629,7 +3639,12 @@ mod tests {
                     checked += 1;
                 }
             }
-            assert_eq!(checked, sections.len(), "missing mode titles in {}", locale.code());
+            assert_eq!(
+                checked,
+                sections.len(),
+                "missing mode titles in {}",
+                locale.code()
+            );
         }
     }
 }

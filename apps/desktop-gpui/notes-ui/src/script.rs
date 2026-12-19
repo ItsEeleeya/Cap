@@ -265,7 +265,9 @@ pub fn run(
                 }
                 Step::Key(chords) => {
                     for chord in chords {
-                        if let Ok(keystroke) = Keystroke::parse(chord) {
+                        if let Ok(keystroke) =
+                            Keystroke::parse_with_os(chord, cx.platform_info().os)
+                        {
                             window.dispatch_keystroke(keystroke, cx);
                         } else {
                             eprintln!("bad keystroke {chord}");

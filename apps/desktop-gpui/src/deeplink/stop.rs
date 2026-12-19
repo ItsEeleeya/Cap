@@ -155,7 +155,7 @@ impl Request {
                     anyhow::bail!("The Stop confirmation could appear in the recording");
                 }
                 let bounds = Bounds::centered(None, size(px(460.), px(320.)), cx);
-                cx.open_window(
+                cx.open_window_sync(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: Some(gpui::TitlebarOptions {

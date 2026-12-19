@@ -256,7 +256,9 @@ impl TrackReader {
         while self.position + (self.buffer.len() as u64) < end && !self.ended {
             self.decode_more()?;
             // Keep only what a later read can still ask for.
-            let behind = start.saturating_sub(self.position).min(self.buffer.len() as u64);
+            let behind = start
+                .saturating_sub(self.position)
+                .min(self.buffer.len() as u64);
             if behind > 0 {
                 self.buffer.drain(..behind as usize);
                 self.position += behind;
@@ -264,7 +266,11 @@ impl TrackReader {
         }
         let from = start.saturating_sub(self.position) as usize;
         let to = (end.saturating_sub(self.position) as usize).min(self.buffer.len());
-        Ok(self.buffer.get(from..to).map(<[f32]>::to_vec).unwrap_or_default())
+        Ok(self
+            .buffer
+            .get(from..to)
+            .map(<[f32]>::to_vec)
+            .unwrap_or_default())
     }
 
     fn decode_more(&mut self) -> Result<(), String> {
@@ -305,7 +311,11 @@ impl TrackReader {
             let data = self.frame.data(0);
             match self.frame.format() {
                 Sample::F32(_) => self.mono.extend(
-                    data.as_chunks::<4>().0.iter().take(samples).map(|b| f32::from_ne_bytes(*b)),
+                    data.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .take(samples)
+                        .map(|b| f32::from_ne_bytes(*b)),
                 ),
                 Sample::I16(_) => self.mono.extend(
                     data.as_chunks::<2>()

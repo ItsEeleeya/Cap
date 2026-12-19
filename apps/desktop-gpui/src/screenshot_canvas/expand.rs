@@ -1,4 +1,3 @@
-
 use std::hash::{Hash, Hasher};
 
 use cap_project::{Annotation, AnnotationType};
@@ -14,7 +13,12 @@ pub fn signature(list: &[Annotation]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     list.len().hash(&mut hasher);
     for annotation in list {
-        for value in [annotation.x, annotation.y, annotation.width, annotation.height] {
+        for value in [
+            annotation.x,
+            annotation.y,
+            annotation.width,
+            annotation.height,
+        ] {
             value.to_bits().hash(&mut hasher);
         }
     }
@@ -41,7 +45,10 @@ pub fn annotations_bounds(list: &[Annotation]) -> Option<(f64, f64, f64, f64)> {
     bounds
 }
 
-pub fn overflow(content: (f64, f64, f64, f64), bounds: (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+pub fn overflow(
+    content: (f64, f64, f64, f64),
+    bounds: (f64, f64, f64, f64),
+) -> (f64, f64, f64, f64) {
     (
         (content.0 - bounds.0).max(0.),
         (content.1 - bounds.1).max(0.),
@@ -110,7 +117,12 @@ impl ScreenshotEditorWindow {
         // image, which a canvas past the texture limit shows scaled down.
         let scale = crop_width / rect.width.max(1.) / canvas_scale(&info.transform);
         let to_source = |value: f64| (value * scale).ceil() as u32;
-        let by = (to_source(over.0), to_source(over.1), to_source(over.2), to_source(over.3));
+        let by = (
+            to_source(over.0),
+            to_source(over.1),
+            to_source(over.2),
+            to_source(over.3),
+        );
 
         let oriented = super::model::turned_size(
             {
@@ -141,7 +153,8 @@ impl ScreenshotEditorWindow {
             })
             .unwrap_or_else(|| IRect::of_size(oriented));
         let next_crop = grown(base, by);
-        if next_crop.width > super::model::MAX_CANVAS || next_crop.height > super::model::MAX_CANVAS {
+        if next_crop.width > super::model::MAX_CANVAS || next_crop.height > super::model::MAX_CANVAS
+        {
             return;
         }
         let mut next = info.edit.clone();
@@ -182,7 +195,10 @@ mod tests {
         assert_eq!(bounds, (78., 8., 122., 32.));
         let over = overflow((0., 0., 100., 50.), bounds);
         assert_eq!(over, (0., 0., 22., 0.));
-        assert_eq!(grown(IRect::of_size((100, 50)), (0, 0, 22, 0)), IRect::new(0, 0, 122, 50));
+        assert_eq!(
+            grown(IRect::of_size((100, 50)), (0, 0, 22, 0)),
+            IRect::new(0, 0, 122, 50)
+        );
     }
 
     #[test]

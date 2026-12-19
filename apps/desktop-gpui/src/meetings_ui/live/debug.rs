@@ -12,8 +12,8 @@ use gpui::App;
 
 use super::Live;
 use crate::meetings::{
-    ActiveMeeting, ActiveState, CalendarEvent, EngineStatus, MeetingWarning,
-    SourceHealth, SourceState, StartSource, StopReason,
+    ActiveMeeting, ActiveState, CalendarEvent, EngineStatus, MeetingWarning, SourceHealth,
+    SourceState, StartSource, StopReason,
 };
 
 #[derive(Clone, Debug, Default)]

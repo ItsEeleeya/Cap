@@ -344,7 +344,10 @@ mod tests {
         assert_eq!(tween.sample(start), (0., true));
         let (mid, moving) = tween.sample(start + Duration::from_millis(100));
         assert!(close(mid, 0.5) && moving);
-        assert_eq!(tween.sample(start + Duration::from_millis(250)), (1., false));
+        assert_eq!(
+            tween.sample(start + Duration::from_millis(250)),
+            (1., false)
+        );
     }
 
     #[test]
@@ -415,7 +418,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_first_frame_after_the_old_deadline_keeps_the_view_redrawing(cx: &mut gpui::TestAppContext) {
+    fn a_first_frame_after_the_old_deadline_keeps_the_view_redrawing(
+        cx: &mut gpui::TestAppContext,
+    ) {
         use gpui::AppContext as _;
         struct View;
         cx.update(|cx| {
@@ -449,7 +454,10 @@ mod tests {
         tween.set(1., Curve::new(100, Easing::Linear), set_at);
         tween.start_on_next_frame();
         let later = set_at + Duration::from_millis(300);
-        assert_eq!(tween.settles_at(later), Some(later + Duration::from_millis(100)));
+        assert_eq!(
+            tween.settles_at(later),
+            Some(later + Duration::from_millis(100))
+        );
     }
 
     #[test]

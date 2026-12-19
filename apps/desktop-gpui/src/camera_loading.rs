@@ -211,8 +211,9 @@ fn paint_script(area: Bounds<Pixels>, elapsed: f32, opacity: f32, window: &mut W
     let Some(center) = sweep_center(elapsed) else {
         return;
     };
-    let left = f32::from(path.bounds.left());
-    let width = f32::from(path.bounds.size.width).max(1.);
+    let path_bounds = LOADING.bounds_at(origin, scale);
+    let left = f32::from(path_bounds.left());
+    let width = f32::from(path_bounds.size.width).max(1.);
     let band = |position: f32| -> Hsla {
         hsla(
             0.,
@@ -230,8 +231,8 @@ fn paint_script(area: Bounds<Pixels>, elapsed: f32, opacity: f32, window: &mut W
             continue;
         }
         let mask = Bounds {
-            origin: point(px(left + start * width), path.bounds.top()),
-            size: size(px((end - start) * width), path.bounds.size.height),
+            origin: point(px(left + start * width), path_bounds.top()),
+            size: size(px((end - start) * width), path_bounds.size.height),
         };
         // Path gradients are measured against the path's bounds clipped to the
         // content mask, so each half's stops span its own mask, 0 to 1.

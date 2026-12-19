@@ -1,0 +1,872 @@
+diff --git a/crates/gpui/src/atlas.rs b/crates/gpui/src/atlas.rs
+index 4480d2e..819771d 100644
+--- a/crates/gpui/src/atlas.rs
++++ b/crates/gpui/src/atlas.rs
+@@ -14,6 +14,23 @@ pub struct AtlasTile {
+     pub bounds: Bounds<DevicePixels>,
+ }
+ 
++impl AtlasTile {
++    pub fn for_stream(index: u32, size: crate::Size<DevicePixels>) -> Self {
++        Self {
++            texture_id: AtlasTextureId {
++                index,
++                kind: AtlasTextureKind::Stream,
++            },
++            tile_id: TileId(0),
++            padding: 0,
++            bounds: Bounds {
++                origin: crate::Point::default(),
++                size,
++            },
++        }
++    }
++}
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+ #[repr(C)]
+ #[expect(missing_docs)]
+@@ -32,6 +49,7 @@ pub enum AtlasTextureKind {
+     Monochrome = 0,
+     Polychrome = 1,
+     Subpixel = 2,
++    Stream = 3,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index d9d843e..9133538 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -60,6 +60,7 @@ mod platform_scheduler;
+ mod scene;
+ mod shared_uri;
+ mod spring;
++mod streaming_image;
+ mod style;
+ mod styled;
+ mod subscription;
+@@ -330,6 +331,9 @@ pub use view::{AnyView, AnyWeakView, EmptyView, View};
+ #[cfg(debug_assertions)]
+ pub use window::DebugBelow;
+ pub use window::MirroredText;
++pub use streaming_image::{
++    StreamFrame, StreamingImage, StreamingImageFormat, StreamingImageId,
++};
+ pub use window::{
+     A11ySubtreeBuilder, AnyWindowHandle, ArenaClearNeeded, DEFAULT_ADDITIONAL_WINDOW_SIZE,
+     DEFAULT_WINDOW_SIZE, DismissEvent, DispatchEventResult, DispatchPhase, ElementId,
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 8f48c19..f611548 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -2043,6 +2043,16 @@ pub trait PlatformAtlas {
+ 
+     fn remove(&self, key: &AtlasKey);
+ 
++    fn get_or_update_stream(
++        &self,
++        _id: crate::StreamingImageId,
++        _frame: &crate::StreamFrame,
++    ) -> Result<Option<AtlasTile>> {
++        Ok(None)
++    }
++
++    fn remove_stream(&self, _id: crate::StreamingImageId) {}
++
+     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool);
+ 
+     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize;
+@@ -2242,7 +2252,7 @@ impl AtlasBackend for HeadlessAtlasBackend {
+         let tile_id = self.next_id;
+         let bytes_per_pixel = match kind {
+             AtlasTextureKind::Monochrome => 1,
+-            AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel => 4,
++            AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => 4,
+         };
+         let bytes = (size.width.0.max(0) as usize)
+             .saturating_mul(size.height.0.max(0) as usize)
+diff --git a/crates/gpui/src/streaming_image.rs b/crates/gpui/src/streaming_image.rs
+new file mode 100644
+index 0000000..3cb3416
+--- /dev/null
++++ b/crates/gpui/src/streaming_image.rs
+@@ -0,0 +1,363 @@
++use crate::{DevicePixels, Size};
++use anyhow::{Context as _, Result};
++use parking_lot::Mutex;
++use std::{
++    fmt,
++    sync::{
++        Arc, Weak,
++        atomic::{AtomicU64, Ordering},
++    },
++};
++
++/// Identifies a [`StreamingImage`] for the lifetime of the process.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub struct StreamingImageId(pub u64);
++
++/// The byte order of a [`StreamingImage`]'s pixels.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub enum StreamingImageFormat {
++    /// Blue, green, red, alpha, the order [`RenderImage`](crate::RenderImage) uses.
++    Bgra8,
++    /// Red, green, blue, alpha.
++    Rgba8,
++}
++
++/// One frame of a [`StreamingImage`], as returned by [`StreamingImage::current`].
++#[derive(Clone)]
++pub struct StreamFrame {
++    generation: u64,
++    size: Size<DevicePixels>,
++    stride: usize,
++    format: StreamingImageFormat,
++    bytes: Arc<Vec<u8>>,
++}
++
++impl StreamFrame {
++    /// Increases every time the image receives a new frame.
++    pub fn generation(&self) -> u64 {
++        self.generation
++    }
++
++    /// The frame's size in pixels.
++    pub fn size(&self) -> Size<DevicePixels> {
++        self.size
++    }
++
++    /// The number of bytes from the start of one row to the start of the next.
++    pub fn stride(&self) -> usize {
++        self.stride
++    }
++
++    /// The byte order of the frame's pixels.
++    pub fn format(&self) -> StreamingImageFormat {
++        self.format
++    }
++
++    /// The frame's rows, [`Self::stride`] bytes apart. Holds at least
++    /// `stride * height` bytes.
++    pub fn bytes(&self) -> &[u8] {
++        &self.bytes
++    }
++}
++
++impl fmt::Debug for StreamFrame {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("StreamFrame")
++            .field("generation", &self.generation)
++            .field("size", &self.size)
++            .field("stride", &self.stride)
++            .field("format", &self.format)
++            .field("len", &self.bytes.len())
++            .finish()
++    }
++}
++
++/// An image whose pixels are replaced frame after frame, such as a video or a
++/// camera preview.
++///
++/// Each window that paints the image keeps one texture for it and uploads into
++/// that texture only when the frame has changed, instead of packing every frame
++/// into the sprite atlas as a new image. The texture is released once every
++/// handle is dropped or the image is [cleared](Self::clear).
++///
++/// Handles are cheap to clone and frames can be set from any thread.
++#[derive(Clone)]
++pub struct StreamingImage(Arc<Shared>);
++
++struct Shared {
++    id: StreamingImageId,
++    format: StreamingImageFormat,
++    state: Mutex<State>,
++}
++
++#[derive(Default)]
++struct State {
++    generation: u64,
++    frame: Option<StreamFrame>,
++    spare: Option<Vec<u8>>,
++}
++
++impl StreamingImage {
++    /// Creates an image with no frame, whose frames are in the given byte order.
++    pub fn new(format: StreamingImageFormat) -> Self {
++        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
++        Self(Arc::new(Shared {
++            id: StreamingImageId(NEXT_ID.fetch_add(1, Ordering::Relaxed)),
++            format,
++            state: Mutex::default(),
++        }))
++    }
++
++    /// The image's process-wide identifier.
++    pub fn id(&self) -> StreamingImageId {
++        self.0.id
++    }
++
++    /// The byte order of the image's frames.
++    pub fn format(&self) -> StreamingImageFormat {
++        self.0.format
++    }
++
++    /// Replaces the current frame with `bytes`, whose rows are `stride` bytes
++    /// apart.
++    ///
++    /// Returns the previous frame's buffer when nothing else holds it any more,
++    /// so the producer can write the next frame into it instead of allocating.
++    pub fn set_frame(
++        &self,
++        size: Size<DevicePixels>,
++        stride: usize,
++        bytes: Vec<u8>,
++    ) -> Result<Option<Vec<u8>>> {
++        validate_frame(size, stride, bytes.len())?;
++        let previous = self.replace_frame(size, stride, bytes);
++        Ok(previous.and_then(|frame| Arc::try_unwrap(frame.bytes).ok()))
++    }
++
++    /// Copies `bytes`, whose rows are `stride` bytes apart, into a new current
++    /// frame. The copy reuses the buffer of an earlier frame once nothing else
++    /// holds it, so a steady stream of same-sized frames does not allocate.
++    pub fn copy_frame(&self, size: Size<DevicePixels>, stride: usize, bytes: &[u8]) -> Result<()> {
++        validate_frame(size, stride, bytes.len())?;
++        let len = stride * size.height.0 as usize;
++        let mut buffer = self.0.state.lock().spare.take().unwrap_or_default();
++        buffer.clear();
++        buffer.extend_from_slice(&bytes[..len]);
++        let previous = self.replace_frame(size, stride, buffer);
++        if let Some(previous) = previous.and_then(|frame| Arc::try_unwrap(frame.bytes).ok()) {
++            let mut state = self.0.state.lock();
++            if state.frame.is_some() {
++                state.spare = Some(previous);
++            }
++        }
++        Ok(())
++    }
++
++    /// The current frame, if any.
++    pub fn current(&self) -> Option<StreamFrame> {
++        self.0.state.lock().frame.clone()
++    }
++
++    /// Drops the current frame. Windows stop painting the image and release
++    /// its texture on their next draw.
++    pub fn clear(&self) {
++        let mut state = self.0.state.lock();
++        state.frame = None;
++        state.spare = None;
++    }
++
++    pub(crate) fn downgrade(&self) -> WeakStreamingImage {
++        WeakStreamingImage(Arc::downgrade(&self.0))
++    }
++
++    fn replace_frame(
++        &self,
++        size: Size<DevicePixels>,
++        stride: usize,
++        bytes: Vec<u8>,
++    ) -> Option<StreamFrame> {
++        let mut state = self.0.state.lock();
++        state.generation += 1;
++        let frame = StreamFrame {
++            generation: state.generation,
++            size,
++            stride,
++            format: self.0.format,
++            bytes: Arc::new(bytes),
++        };
++        state.frame.replace(frame)
++    }
++}
++
++impl fmt::Debug for StreamingImage {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("StreamingImage")
++            .field("id", &self.0.id)
++            .field("format", &self.0.format)
++            .finish_non_exhaustive()
++    }
++}
++
++pub(crate) struct WeakStreamingImage(Weak<Shared>);
++
++impl WeakStreamingImage {
++    pub(crate) fn has_frame(&self) -> bool {
++        self.0
++            .upgrade()
++            .is_some_and(|shared| shared.state.lock().frame.is_some())
++    }
++}
++
++fn validate_frame(size: Size<DevicePixels>, stride: usize, len: usize) -> Result<()> {
++    anyhow::ensure!(
++        size.width.0 > 0 && size.height.0 > 0,
++        "streaming image frames must not be empty, got {}x{}",
++        size.width.0,
++        size.height.0
++    );
++    let row_bytes = size.width.0 as usize * 4;
++    anyhow::ensure!(
++        stride >= row_bytes && stride.is_multiple_of(4),
++        "stride {stride} must be a multiple of 4 and at least {row_bytes} for a frame {} pixels wide",
++        size.width.0
++    );
++    let required = stride
++        .checked_mul(size.height.0 as usize)
++        .context("streaming image frame is too large")?;
++    anyhow::ensure!(
++        len >= required,
++        "a {}x{} frame with stride {stride} needs {required} bytes, got {len}",
++        size.width.0,
++        size.height.0
++    );
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::size;
++
++    fn frame_size(width: i32, height: i32) -> Size<DevicePixels> {
++        size(DevicePixels(width), DevicePixels(height))
++    }
++
++    #[test]
++    fn handles_are_send_and_sync() {
++        fn assert_send_sync<T: Send + Sync>() {}
++        assert_send_sync::<StreamingImage>();
++        assert_send_sync::<StreamFrame>();
++    }
++
++    #[test]
++    fn ids_are_unique() {
++        let first = StreamingImage::new(StreamingImageFormat::Bgra8);
++        let second = StreamingImage::new(StreamingImageFormat::Bgra8);
++        assert_ne!(first.id(), second.id());
++        assert_eq!(first.clone().id(), first.id());
++    }
++
++    #[test]
++    fn each_frame_advances_the_generation() {
++        let image = StreamingImage::new(StreamingImageFormat::Rgba8);
++        assert!(image.current().is_none());
++
++        image.set_frame(frame_size(2, 1), 8, vec![1; 8]).unwrap();
++        let first = image.current().unwrap();
++        assert_eq!(first.generation(), 1);
++        assert_eq!(first.size(), frame_size(2, 1));
++        assert_eq!(first.stride(), 8);
++        assert_eq!(first.format(), StreamingImageFormat::Rgba8);
++        assert_eq!(first.bytes(), &[1; 8]);
++
++        image.copy_frame(frame_size(1, 2), 4, &[2; 8]).unwrap();
++        let second = image.current().unwrap();
++        assert_eq!(second.generation(), 2);
++        assert_eq!(second.size(), frame_size(1, 2));
++        assert_eq!(second.bytes(), &[2; 8]);
++        assert_eq!(first.bytes(), &[1; 8]);
++    }
++
++    #[test]
++    fn set_frame_returns_the_previous_buffer_once_nothing_holds_it() {
++        let image = StreamingImage::new(StreamingImageFormat::Bgra8);
++        assert_eq!(
++            image.set_frame(frame_size(1, 1), 4, vec![1; 4]).unwrap(),
++            None
++        );
++
++        let returned = image.set_frame(frame_size(1, 1), 4, vec![2; 4]).unwrap();
++        assert_eq!(returned, Some(vec![1; 4]));
++
++        let held = image.current().unwrap();
++        let returned = image.set_frame(frame_size(1, 1), 4, vec![3; 4]).unwrap();
++        assert_eq!(returned, None);
++        assert_eq!(held.bytes(), &[2; 4]);
++    }
++
++    #[test]
++    fn copy_frame_reuses_earlier_buffers() {
++        let image = StreamingImage::new(StreamingImageFormat::Bgra8);
++        let pixels = vec![7u8; 64 * 64 * 4];
++        image.copy_frame(frame_size(64, 64), 256, &pixels).unwrap();
++        let first = image.current().unwrap().bytes().as_ptr();
++        image.copy_frame(frame_size(64, 64), 256, &pixels).unwrap();
++        let second = image.current().unwrap().bytes().as_ptr();
++        image.copy_frame(frame_size(64, 64), 256, &pixels).unwrap();
++        let third = image.current().unwrap().bytes().as_ptr();
++
++        assert_ne!(first, second);
++        assert_eq!(first, third);
++    }
++
++    #[test]
++    fn copy_frame_copies_whole_padded_rows() {
++        let image = StreamingImage::new(StreamingImageFormat::Rgba8);
++        let bytes: Vec<u8> = (0..40).collect();
++        image.copy_frame(frame_size(1, 2), 16, &bytes).unwrap();
++        assert_eq!(image.current().unwrap().bytes(), &bytes[..32]);
++    }
++
++    #[test]
++    fn invalid_frames_are_rejected_without_changing_the_image() {
++        let image = StreamingImage::new(StreamingImageFormat::Bgra8);
++        image.set_frame(frame_size(2, 2), 8, vec![0; 16]).unwrap();
++
++        assert!(image.set_frame(frame_size(0, 2), 8, vec![0; 16]).is_err());
++        assert!(image.set_frame(frame_size(2, 0), 8, vec![0; 16]).is_err());
++        assert!(image.set_frame(frame_size(2, 2), 4, vec![0; 16]).is_err());
++        assert!(image.set_frame(frame_size(2, 2), 10, vec![0; 20]).is_err());
++        assert!(image.set_frame(frame_size(2, 2), 8, vec![0; 15]).is_err());
++        assert!(image.copy_frame(frame_size(2, 2), 12, &[0; 20]).is_err());
++        assert!(
++            image
++                .copy_frame(frame_size(i32::MAX, i32::MAX), usize::MAX - 3, &[])
++                .is_err()
++        );
++
++        let current = image.current().unwrap();
++        assert_eq!(current.generation(), 1);
++        assert_eq!(current.size(), frame_size(2, 2));
++    }
++
++    #[test]
++    fn clear_drops_the_frame_and_later_frames_keep_counting() {
++        let image = StreamingImage::new(StreamingImageFormat::Bgra8);
++        let weak = image.downgrade();
++        assert!(!weak.has_frame());
++
++        image.set_frame(frame_size(1, 1), 4, vec![0; 4]).unwrap();
++        assert!(weak.has_frame());
++
++        image.clear();
++        assert!(image.current().is_none());
++        assert!(!weak.has_frame());
++
++        image.copy_frame(frame_size(1, 1), 4, &[0; 4]).unwrap();
++        assert_eq!(image.current().unwrap().generation(), 2);
++        assert!(weak.has_frame());
++
++        drop(image);
++        assert!(!weak.has_frame());
++    }
++}
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 4229fac..5ea7a27 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1282,6 +1282,7 @@ pub struct Window {
+     is_resizable: bool,
+     is_minimizable: bool,
+     sprite_atlas: Rc<dyn PlatformAtlas>,
++    painted_streams: FxHashMap<crate::StreamingImageId, crate::streaming_image::WeakStreamingImage>,
+     image_atlas_cache: WindowImageAtlasCache,
+     last_atlas_scale_factor: f32,
+     text_system: Rc<WindowTextSystem>,
+@@ -2518,6 +2519,7 @@ impl Window {
+             is_resizable,
+             is_minimizable,
+             sprite_atlas,
++            painted_streams: FxHashMap::default(),
+             image_atlas_cache: WindowImageAtlasCache::new(MAX_INACTIVE_IMAGE_ATLAS_BYTES),
+             last_atlas_scale_factor: scale_factor,
+             text_system,
+@@ -4110,6 +4112,7 @@ impl Window {
+     }
+ 
+     fn invalidate_entities(&mut self) {
++        self.release_unpainted_streams();
+         let mut views = self.invalidator.take_views();
+         for entity in views.drain() {
+             self.mark_view_dirty(entity);
+@@ -4117,6 +4120,17 @@ impl Window {
+         self.invalidator.replace_views(views);
+     }
+ 
++    fn release_unpainted_streams(&mut self) {
++        let sprite_atlas = &self.sprite_atlas;
++        self.painted_streams.retain(|id, image| {
++            let keep = image.has_frame();
++            if !keep {
++                sprite_atlas.remove_stream(*id);
++            }
++            keep
++        });
++    }
++
+     #[profiling::function]
+     fn present(&mut self) -> crate::DrawOutcome {
+         #[cfg(feature = "profiler")]
+@@ -5836,6 +5850,114 @@ impl Window {
+         Ok(())
+     }
+ 
++    pub fn paint_streaming_image(
++        &mut self,
++        bounds: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        image: &crate::StreamingImage,
++        grayscale: bool,
++    ) -> Result<()> {
++        self.paint_streaming_image_fitted(bounds, bounds, corner_radii, image, grayscale)
++    }
++
++    pub fn paint_streaming_image_fitted(
++        &mut self,
++        visible: Bounds<Pixels>,
++        fitted: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        image: &crate::StreamingImage,
++        grayscale: bool,
++    ) -> Result<()> {
++        self.invalidator.debug_assert_paint();
++
++        let Some(frame) = image.current() else {
++            return Ok(());
++        };
++        let visible_bounds = visible.intersect(&fitted);
++        if visible_bounds.size.width <= Pixels::ZERO
++            || visible_bounds.size.height <= Pixels::ZERO
++            || fitted.size.width <= Pixels::ZERO
++            || fitted.size.height <= Pixels::ZERO
++        {
++            return Ok(());
++        }
++        let visible_bounds_snapped = self.snap_bounds(visible_bounds);
++        let content_mask = self.snapped_content_mask();
++        if visible_bounds_snapped
++            .intersect(&content_mask.bounds)
++            .is_empty()
++        {
++            return Ok(());
++        }
++
++        let Some(tile) = self
++            .sprite_atlas
++            .get_or_update_stream(image.id(), &frame)?
++        else {
++            return Ok(());
++        };
++        self.painted_streams
++            .entry(image.id())
++            .or_insert_with(|| image.downgrade());
++
++        let sub_tile = if visible_bounds == fitted {
++            tile
++        } else {
++            let x_offset_ratio =
++                (visible_bounds.origin.x - fitted.origin.x) / fitted.size.width;
++            let y_offset_ratio =
++                (visible_bounds.origin.y - fitted.origin.y) / fitted.size.height;
++            let width_ratio = visible_bounds.size.width / fitted.size.width;
++            let height_ratio = visible_bounds.size.height / fitted.size.height;
++
++            let tile_origin_x = tile.bounds.origin.x.0;
++            let tile_origin_y = tile.bounds.origin.y.0;
++            let tile_width = tile.bounds.size.width.0;
++            let tile_height = tile.bounds.size.height.0;
++
++            let sub_origin_x = tile_origin_x + (x_offset_ratio * tile_width as f32).round() as i32;
++            let sub_origin_y = tile_origin_y + (y_offset_ratio * tile_height as f32).round() as i32;
++            let sub_width = (width_ratio * tile_width as f32).round() as i32;
++            let sub_height = (height_ratio * tile_height as f32).round() as i32;
++
++            let max_x = tile_origin_x + tile_width;
++            let max_y = tile_origin_y + tile_height;
++
++            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x - 1);
++            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y - 1);
++            let clamped_width = sub_width.clamp(1, max_x - clamped_origin_x);
++            let clamped_height = sub_height.clamp(1, max_y - clamped_origin_y);
++
++            AtlasTile {
++                bounds: Bounds {
++                    origin: point(
++                        DevicePixels(clamped_origin_x),
++                        DevicePixels(clamped_origin_y),
++                    ),
++                    size: size(DevicePixels(clamped_width), DevicePixels(clamped_height)),
++                },
++                ..tile
++            }
++        };
++
++        let corner_radii = corner_radii
++            .scale(self.scale_factor())
++            .clamp_radii_for_quad_size(visible_bounds_snapped.size);
++        let opacity = self.element_opacity();
++
++        self.next_frame.scene.insert_primitive(PolychromeSprite {
++            order: 0,
++            pad: 0,
++            grayscale: grayscale.into(),
++            bounds: visible_bounds_snapped,
++            content_mask,
++            corner_radii,
++            tile: sub_tile,
++            opacity,
++        });
++        Ok(())
++    }
++
+     /// Paint a surface into the scene for the next frame at the current z-index.
+     ///
+     /// This method should only be called as part of the paint phase of element drawing.
+diff --git a/crates/gpui_renderer_metal/src/metal_atlas.rs b/crates/gpui_renderer_metal/src/metal_atlas.rs
+index 0660484..52c50c1 100644
+--- a/crates/gpui_renderer_metal/src/metal_atlas.rs
++++ b/crates/gpui_renderer_metal/src/metal_atlas.rs
+@@ -2,7 +2,8 @@ use anyhow::{Context as _, Result, ensure};
+ use etagere::AtlasAllocator;
+ use gpui::{
+     AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind,
+-    AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, TileId,
++    AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, StreamFrame,
++    StreamingImageFormat, StreamingImageId, TileId,
+ };
+ use objc2::{rc::Retained, runtime::ProtocolObject};
+ use objc2_metal::{
+@@ -10,7 +11,7 @@ use objc2_metal::{
+     MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+ };
+ use parking_lot::Mutex;
+-use std::{borrow::Cow, cell::RefCell, ptr::NonNull, sync::Arc};
++use std::{borrow::Cow, cell::RefCell, collections::HashMap, ptr::NonNull, sync::Arc};
+ 
+ const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+     width: DevicePixels(1024),
+@@ -58,6 +59,8 @@ impl MetalAtlas {
+             supports_shared_storage,
+             monochrome_textures: AtlasTextureList::default(),
+             polychrome_textures: AtlasTextureList::default(),
++            stream_textures: Vec::new(),
++            stream_slots: HashMap::new(),
+             next_texture_generation: 0,
+             next_frame_id: 0,
+             in_flight_frames: Arc::default(),
+@@ -98,14 +101,16 @@ impl MetalAtlas {
+         &self,
+         id: AtlasTextureId,
+     ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+-        Some(
+-            self.state
+-                .borrow()
++        let state = self.state.borrow();
++        if id.kind == AtlasTextureKind::Stream {
++            return state
+                 .backend
+-                .texture(id)?
+-                .metal_texture
+-                .clone(),
+-        )
++                .stream_textures
++                .get(id.index as usize)?
++                .as_ref()
++                .map(|stream| stream.metal_texture.clone());
++        }
++        Some(state.backend.texture(id)?.metal_texture.clone())
+     }
+ }
+ 
+@@ -116,11 +121,20 @@ struct PendingTileDeallocation {
+     tile_id: TileId,
+ }
+ 
++struct MetalStreamTexture {
++    generation: u64,
++    size: Size<DevicePixels>,
++    format: StreamingImageFormat,
++    metal_texture: Retained<ProtocolObject<dyn MTLTexture>>,
++}
++
+ struct MetalAtlasTextures {
+     device: Retained<ProtocolObject<dyn MTLDevice>>,
+     supports_shared_storage: bool,
+     monochrome_textures: AtlasTextureList<MetalAtlasTexture>,
+     polychrome_textures: AtlasTextureList<MetalAtlasTexture>,
++    stream_textures: Vec<Option<MetalStreamTexture>>,
++    stream_slots: HashMap<StreamingImageId, u32>,
+     next_texture_generation: u64,
+     next_frame_id: u64,
+     in_flight_frames: Arc<Mutex<Vec<u64>>>,
+@@ -153,6 +167,113 @@ impl PlatformAtlas for MetalAtlas {
+         self.state.borrow_mut().remove(key);
+     }
+ 
++    fn get_or_update_stream(
++        &self,
++        id: StreamingImageId,
++        frame: &StreamFrame,
++    ) -> Result<Option<AtlasTile>> {
++        let size = frame.size();
++        if size.width.0 <= 0 || size.height.0 <= 0 {
++            return Ok(None);
++        }
++        ensure!(
++            size.width <= MAX_TEXTURE_SIZE.width && size.height <= MAX_TEXTURE_SIZE.height,
++            "stream frame size {:?} exceeds Metal texture limit {:?}",
++            size,
++            MAX_TEXTURE_SIZE
++        );
++        let mut state = self.state.borrow_mut();
++        let backend = &mut state.backend;
++        let slot = if let Some(&slot) = backend.stream_slots.get(&id) {
++            slot
++        } else {
++            let slot = backend
++                .stream_textures
++                .iter()
++                .position(|entry| entry.is_none())
++                .unwrap_or_else(|| {
++                    backend.stream_textures.push(None);
++                    backend.stream_textures.len() - 1
++                }) as u32;
++            backend.stream_slots.insert(id, slot);
++            slot
++        };
++
++        let needs_recreate = match backend.stream_textures[slot as usize].as_ref() {
++            Some(existing)
++                if existing.generation == frame.generation()
++                    && existing.size == size
++                    && existing.format == frame.format() =>
++            {
++                return Ok(Some(AtlasTile::for_stream(slot, size)));
++            }
++            Some(existing) => existing.size != size || existing.format != frame.format(),
++            None => true,
++        };
++
++        if needs_recreate {
++            let pixel_format = match frame.format() {
++                StreamingImageFormat::Rgba8 => MTLPixelFormat::RGBA8Unorm,
++                StreamingImageFormat::Bgra8 => MTLPixelFormat::BGRA8Unorm,
++            };
++            let descriptor = MTLTextureDescriptor::new();
++            descriptor.setPixelFormat(pixel_format);
++            unsafe {
++                descriptor.setWidth(size.width.0 as usize);
++                descriptor.setHeight(size.height.0 as usize);
++            }
++            descriptor.setUsage(MTLTextureUsage::ShaderRead);
++            descriptor.setStorageMode(if backend.supports_shared_storage {
++                MTLStorageMode::Shared
++            } else {
++                MTLStorageMode::Managed
++            });
++            let metal_texture = backend
++                .device
++                .newTextureWithDescriptor(&descriptor)
++                .context("allocating Metal texture for streaming image")?;
++            backend.stream_textures[slot as usize] = Some(MetalStreamTexture {
++                generation: 0,
++                size,
++                format: frame.format(),
++                metal_texture,
++            });
++        }
++
++        let entry = backend.stream_textures[slot as usize]
++            .as_mut()
++            .expect("stream texture slot populated");
++        let region = MTLRegion {
++            origin: MTLOrigin { x: 0, y: 0, z: 0 },
++            size: MTLSize {
++                width: size.width.0 as usize,
++                height: size.height.0 as usize,
++                depth: 1,
++            },
++        };
++        unsafe {
++            entry
++                .metal_texture
++                .replaceRegion_mipmapLevel_withBytes_bytesPerRow(
++                    region,
++                    0,
++                    NonNull::new(frame.bytes().as_ptr() as *mut _).context("empty stream frame")?,
++                    frame.stride(),
++                );
++        }
++        entry.generation = frame.generation();
++        Ok(Some(AtlasTile::for_stream(slot, size)))
++    }
++
++    fn remove_stream(&self, id: StreamingImageId) {
++        let mut state = self.state.borrow_mut();
++        if let Some(slot) = state.backend.stream_slots.remove(&id)
++            && let Some(entry) = state.backend.stream_textures.get_mut(slot as usize)
++        {
++            *entry = None;
++        }
++    }
++
+     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+         self.state.borrow_mut().remove_where(predicate);
+     }
+@@ -193,7 +314,7 @@ impl AtlasBackend for MetalAtlasTextures {
+         let textures = match id.kind {
+             AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+             AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+-            AtlasTextureKind::Subpixel => unreachable!(),
++            AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+         };
+ 
+         let Some(texture_slot) = textures.textures.get_mut(id.index as usize) else {
+@@ -254,7 +375,7 @@ impl MetalAtlasTextures {
+             let textures = match entry.texture_id.kind {
+                 AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+                 AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+-                AtlasTextureKind::Subpixel => unreachable!(),
++                AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+             };
+             if let Some(texture) = textures
+                 .textures
+@@ -285,7 +406,7 @@ impl MetalAtlasTextures {
+             let textures = match texture_kind {
+                 AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+                 AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+-                AtlasTextureKind::Subpixel => unreachable!(),
++                AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+             };
+ 
+             if let Some(tile) = textures
+@@ -334,7 +455,7 @@ impl MetalAtlasTextures {
+                 usage = MTLTextureUsage::ShaderRead;
+                 bytes_per_pixel = 4usize;
+             }
+-            AtlasTextureKind::Subpixel => unreachable!(),
++            AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+         }
+         let pixel_bytes = (size.width.0 as usize)
+             .saturating_mul(size.height.0 as usize)
+@@ -357,7 +478,7 @@ impl MetalAtlasTextures {
+         let texture_list = match kind {
+             AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+             AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+-            AtlasTextureKind::Subpixel => unreachable!(),
++            AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+         };
+ 
+         let index = texture_list.free_list.pop().unwrap_or_else(|| {
+@@ -391,7 +512,7 @@ impl MetalAtlasTextures {
+         let textures = match id.kind {
+             AtlasTextureKind::Monochrome => &self.monochrome_textures,
+             AtlasTextureKind::Polychrome => &self.polychrome_textures,
+-            AtlasTextureKind::Subpixel => unreachable!(),
++            AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+         };
+         textures.textures.get(id.index as usize)?.as_ref()
+     }
+@@ -501,7 +622,7 @@ impl<'a> AtlasUpload<'a> {
+         let bytes_per_pixel = match kind {
+             AtlasTextureKind::Monochrome => 1,
+             AtlasTextureKind::Polychrome => 4,
+-            AtlasTextureKind::Subpixel => unreachable!(),
++            AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => unreachable!(),
+         };
+         let bytes_per_row = (size.width.0 as usize)
+             .checked_mul(bytes_per_pixel)

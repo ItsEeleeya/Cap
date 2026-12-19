@@ -150,7 +150,12 @@ fn prepare(image: &image::RgbaImage) -> Result<(Vec<u8>, f32), String> {
         image::codecs::png::CompressionType::Fast,
         image::codecs::png::FilterType::NoFilter,
     )
-    .write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+    .write_image(
+        rgb.as_raw(),
+        rgb.width(),
+        rgb.height(),
+        image::ExtendedColorType::Rgb8,
+    )
     .map_err(|error| format!("Could not prepare the image: {error}"))?;
     Ok((png, scale))
 }
@@ -168,7 +173,10 @@ fn run(png: &[u8], language: &str) -> Result<String, String> {
             std::io::ErrorKind::NotFound => missing(),
             _ => format!("Could not start text recognition: {error}"),
         })?;
-    let mut stdin = child.stdin.take().ok_or("Could not start text recognition")?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("Could not start text recognition")?;
     let png = png.to_vec();
     let writer = std::thread::spawn(move || stdin.write_all(&png));
     let (done, finished) = std::sync::mpsc::channel();
@@ -343,10 +351,16 @@ mod tests {
         assert_eq!(found.lines.len(), 2, "{found:?}");
         let first = &found.lines[0];
         assert_eq!(first.text, "Screenshots are saved.");
-        assert_eq!((first.x, first.y, first.width, first.height), (20., 8., 300., 26.));
+        assert_eq!(
+            (first.x, first.y, first.width, first.height),
+            (20., 8., 300., 26.)
+        );
         let second = &found.lines[1];
         assert_eq!(second.text, "Visit https://cap.so");
-        assert_eq!((second.x, second.y, second.width, second.height), (20., 50., 300., 24.));
+        assert_eq!(
+            (second.x, second.y, second.width, second.height),
+            (20., 50., 300., 24.)
+        );
         assert!(found.codes.is_empty());
     }
 

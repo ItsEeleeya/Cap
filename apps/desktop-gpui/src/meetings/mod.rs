@@ -2632,7 +2632,8 @@ impl Meetings {
         {
             // CAP_GPUI_MEETING_NO_FALLBACK: a cloud meeting with no local
             // words to stand in (CAP_GPUI_MEETING_STUB_MODEL answers clips).
-            let fallback = local.filter(|_| std::env::var_os("CAP_GPUI_MEETING_NO_FALLBACK").is_none());
+            let fallback =
+                local.filter(|_| std::env::var_os("CAP_GPUI_MEETING_NO_FALLBACK").is_none());
             return (EngineMode::Cloud { language }, fallback, false);
         }
         let auth = crate::store::auth_snapshot();
@@ -5166,10 +5167,14 @@ impl Meetings {
         // (the UI) thread once, as a hung window would.
         if cfg!(debug_assertions) {
             static HUNG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if let Some((start, secs)) = std::env::var("CAP_GPUI_MEETING_HANG_UI").ok().and_then(|v| {
-                let (start, secs) = v.split_once(':')?;
-                Some((start.parse::<u64>().ok()?, secs.parse::<u64>().ok()?))
-            }) && elapsed >= start * 1000
+            if let Some((start, secs)) =
+                std::env::var("CAP_GPUI_MEETING_HANG_UI")
+                    .ok()
+                    .and_then(|v| {
+                        let (start, secs) = v.split_once(':')?;
+                        Some((start.parse::<u64>().ok()?, secs.parse::<u64>().ok()?))
+                    })
+                && elapsed >= start * 1000
                 && !HUNG.swap(true, std::sync::atomic::Ordering::Relaxed)
             {
                 tracing::warn!(secs, "debug: blocking the UI thread");
@@ -5196,9 +5201,10 @@ impl Meetings {
             since_sound: stats.system.map(|s| since(s.sound_at_ms)),
             remote_speaking,
             gave_up: stats.tap.is_some_and(|t| t.gave_up),
-            playing_elsewhere: stats.system.is_some_and(|s| {
-                since(s.real_at_ms) >= health::NO_AUDIO_RESTART
-            }) && system_audio_grant() == health::AudioGrant::Granted
+            playing_elsewhere: stats
+                .system
+                .is_some_and(|s| since(s.real_at_ms) >= health::NO_AUDIO_RESTART)
+                && system_audio_grant() == health::AudioGrant::Granted
                 && others_playing(),
         };
         let verdict = recording.watchdog.check(now, view);
@@ -5217,7 +5223,11 @@ impl Meetings {
             let jump = track.padded_ms.saturating_sub(recording.padded_ms[slot]);
             recording.padded_ms[slot] = track.padded_ms;
             if jump >= health::MISSED_AUDIO.as_millis() as u64 {
-                tracing::warn!(slot, jump_ms = jump, "meeting audio went missing (the app was held up)");
+                tracing::warn!(
+                    slot,
+                    jump_ms = jump,
+                    "meeting audio went missing (the app was held up)"
+                );
                 recording.missed_until = Some(now + health::MISSED_SHOWN);
                 recording.missed_ms[slot] += jump;
             }
@@ -5233,7 +5243,11 @@ impl Meetings {
         } else {
             None
         };
-        let Some(active) = self.active.as_mut().filter(|a| a.doc_id == recording.doc_id) else {
+        let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|a| a.doc_id == recording.doc_id)
+        else {
             return;
         };
         active.not_hearing = verdict.not_hearing;
@@ -5522,18 +5536,30 @@ impl Meetings {
             // Audio still waiting for its words is tried again next launch;
             // gaps with no saved audio can't be, so they don't keep it waiting.
             if finishing.unrepairable > 0 {
-                tracing::warn!(doc_id, gaps = finishing.unrepairable, "meeting words missing with no saved audio to repair them");
+                tracing::warn!(
+                    doc_id,
+                    gaps = finishing.unrepairable,
+                    "meeting words missing with no saved audio to repair them"
+                );
             }
             if finishing.repair
                 && meeting.has_enhanced
                 && chars >= finishing.chars_before + persist::NOTES_STALE_CHARS
             {
-                tracing::info!(doc_id, added = chars - finishing.chars_before, "a repair added words after the notes were written");
+                tracing::info!(
+                    doc_id,
+                    added = chars - finishing.chars_before,
+                    "a repair added words after the notes were written"
+                );
                 persist::set_flag(&mut meta, persist::NOTES_STALE_KEY, true);
             }
             match persist::after_drain(&mut meta, &attempts, !written, wait) {
                 (true, _) => {
-                    tracing::warn!(doc_id, gaps = finishing.open_gaps, "meeting audio left to repair at the next launch");
+                    tracing::warn!(
+                        doc_id,
+                        gaps = finishing.open_gaps,
+                        "meeting audio left to repair at the next launch"
+                    );
                 }
                 (false, true) => tracing::warn!(
                     doc_id,
@@ -5688,15 +5714,28 @@ impl Meetings {
                 (EngineMode::Unavailable("nothing to repair".into()), None)
             }
             (false, None) => {
-                tracing::info!(doc_id, "no way to transcribe this meeting's saved audio yet");
+                tracing::info!(
+                    doc_id,
+                    "no way to transcribe this meeting's saved audio yet"
+                );
                 return false;
             }
         };
         let gaps = repairable.len();
-        tracing::info!(doc_id, gaps, ledger = transcript.gaps().len(), ?mode, "finishing a meeting from its saved audio");
+        tracing::info!(
+            doc_id,
+            gaps,
+            ledger = transcript.gaps().len(),
+            ?mode,
+            "finishing a meeting from its saved audio"
+        );
         // Repaired lines get voices like live ones: new voices numbered after
         // the note's, the user keeping theirs (as when a meeting resumes).
-        let voices = if gaps > 0 { self.voices_config(&transcript, cx) } else { None };
+        let voices = if gaps > 0 {
+            self.voices_config(&transcript, cx)
+        } else {
+            None
+        };
         let (engine_tx, engine_rx) = flume::unbounded::<EngineEvent>();
         let engine = EngineHandle::spawn(EngineConfig {
             doc_id: doc_id.to_string(),
@@ -5718,7 +5757,10 @@ impl Meetings {
         let _ = engine.send(EngineCommand::Finish);
         let engine_pump = cx.spawn(async move |this, cx| {
             while let Ok(event) = engine_rx.recv_async().await {
-                if this.update(cx, |this, cx| this.on_engine_event(event, cx)).is_err() {
+                if this
+                    .update(cx, |this, cx| this.on_engine_event(event, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
@@ -6649,10 +6691,18 @@ impl Meetings {
     /// Nemotron's after-Stop correction. The meeting is finished (and maybe summarised) by now, so only
     /// lines still on the voice the final pass gave them move, renames stay,
     /// and nobody is renumbered.
-    fn apply_late_voices(&mut self, doc_id: &str, late: voices::LateResult, cx: &mut Context<Self>) {
+    fn apply_late_voices(
+        &mut self,
+        doc_id: &str,
+        late: voices::LateResult,
+        cx: &mut Context<Self>,
+    ) {
         // a meeting resumed in the meantime: its own final pass decides
         if self.live_transcript(doc_id).is_some() {
-            tracing::info!(doc_id, "Nemotron after Stop: the meeting resumed, its own final pass decides");
+            tracing::info!(
+                doc_id,
+                "Nemotron after Stop: the meeting resumed, its own final pass decides"
+            );
             return;
         }
         let Some(library) = self.library().cloned() else {
@@ -6949,7 +6999,10 @@ impl Meetings {
                     _ => return,
                 }
             }
-            tracing::info!(app_id, "the meeting's call was not on the microphone after the wake");
+            tracing::info!(
+                app_id,
+                "the meeting's call was not on the microphone after the wake"
+            );
         }));
     }
 
@@ -6976,7 +7029,10 @@ impl Meetings {
         if !snapshot.attributed || !self.detector.holds_mic(app_id, &clients) {
             return false;
         }
-        tracing::info!(app_id, "the call went on through the sleep: resuming the meeting");
+        tracing::info!(
+            app_id,
+            "the call went on through the sleep: resuming the meeting"
+        );
         self.resuming_after_sleep = true;
         let actions = self.session.call_still_on_after_wake(self.now());
         self.apply_session_actions(actions, cx);
@@ -7013,7 +7069,11 @@ impl Meetings {
                     )
                     .is_empty();
                 if open {
-                    tracing::warn!(doc_id = finishing.doc_id, finished, "quitting before a meeting's transcript was finished");
+                    tracing::warn!(
+                        doc_id = finishing.doc_id,
+                        finished,
+                        "quitting before a meeting's transcript was finished"
+                    );
                 }
                 persist::set_flag(&mut meta, persist::FINISH_KEY, !finished);
                 persist::set_flag(&mut meta, persist::REPAIR_KEY, open);
@@ -7040,7 +7100,12 @@ impl Meetings {
         // Next launch sweeps away scratch audio, so Keep audio as it is now
         // decides here. One still to repair decides after its repair.
         drained.extend(self.auto_notes.keys().cloned());
-        drained.extend(self.notes.iter().filter(|(_, s)| s.running).map(|(id, _)| id.clone()));
+        drained.extend(
+            self.notes
+                .iter()
+                .filter(|(_, s)| s.running)
+                .map(|(id, _)| id.clone()),
+        );
         for doc_id in drained {
             self.settle_audio(&doc_id, cx);
         }
@@ -7066,23 +7131,29 @@ impl Meetings {
                     CleanupPlan::Run { audio_days, busy } => {
                         let dir = persist::documents_dir();
                         let opened = opened.clone();
-                        let changed = crate::meetings_ui::documents::after_queued_saves(move || {
-                            if !dir.is_dir() {
-                                return (Vec::new(), Vec::new());
-                            }
-                            let Ok(library) = Library::open(dir) else {
-                                return (Vec::new(), Vec::new());
-                            };
-                            let now = Utc::now();
-                            let mut busy = busy;
-                            busy.extend(access::unwritten_ids());
-                            let purged = persist::purge_old_trash(&library, now, &busy, &opened);
-                            let swept = audio_days
-                                .map(|days| persist::sweep_old_audio(&library, now, days, &busy, &opened))
-                                .unwrap_or_default();
-                            (purged, swept)
-                        })
-                        .await;
+                        let changed =
+                            crate::meetings_ui::documents::after_queued_saves(move || {
+                                if !dir.is_dir() {
+                                    return (Vec::new(), Vec::new());
+                                }
+                                let Ok(library) = Library::open(dir) else {
+                                    return (Vec::new(), Vec::new());
+                                };
+                                let now = Utc::now();
+                                let mut busy = busy;
+                                busy.extend(access::unwritten_ids());
+                                let purged =
+                                    persist::purge_old_trash(&library, now, &busy, &opened);
+                                let swept = audio_days
+                                    .map(|days| {
+                                        persist::sweep_old_audio(
+                                            &library, now, days, &busy, &opened,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                (purged, swept)
+                            })
+                            .await;
                         let (purged, swept) = changed.unwrap_or_default();
                         if !purged.is_empty() {
                             tracing::info!(
@@ -7152,8 +7223,12 @@ impl Meetings {
                     Library::open(dir)
                         .map(|library| {
                             let recovered = persist::recover_unfinished(&library, &opened);
-                            let (settled, pending) =
-                                persist::settle_and_sweep_at_launch(&library, &persist::scratch_root(), keep, &opened);
+                            let (settled, pending) = persist::settle_and_sweep_at_launch(
+                                &library,
+                                &persist::scratch_root(),
+                                keep,
+                                &opened,
+                            );
                             (recovered, pending, !settled.is_empty())
                         })
                         .unwrap_or_default()
@@ -7619,7 +7694,12 @@ impl Meetings {
                 };
                 match retry {
                     Some(wait) if started.elapsed() + wait < NOTES_RETRY_FOR => {
-                        tracing::info!(attempt, ?result, wait_secs = wait.as_secs(), "notes could not reach Cap, trying again");
+                        tracing::info!(
+                            attempt,
+                            ?result,
+                            wait_secs = wait.as_secs(),
+                            "notes could not reach Cap, trying again"
+                        );
                         attempt += 1;
                         let offline = result.as_ref().err().is_some_and(waits_on_connection);
                         this.update(cx, |this, cx| this.notes_waiting(&doc, true, offline, cx))
@@ -7883,7 +7963,11 @@ impl Meetings {
         }
         // Written, or refused for good: nothing to resume at the next launch.
         if outcome.as_ref().is_err_and(notes_retryable) {
-            tracing::warn!(doc_id, ?outcome, "notes not written yet; they resume at the next launch");
+            tracing::warn!(
+                doc_id,
+                ?outcome,
+                "notes not written yet; they resume at the next launch"
+            );
         } else {
             self.forget_unwritten(doc_id);
         }
@@ -8155,7 +8239,10 @@ fn late_labels(
         }
     };
     let voices::LateResult { voices, expect } = late;
-    let voices::FinalVoices { mut assign, mut pass } = voices;
+    let voices::FinalVoices {
+        mut assign,
+        mut pass,
+    } = voices;
     let now: HashMap<&str, Option<u32>> = transcript
         .utterances()
         .iter()
@@ -8203,10 +8290,12 @@ fn late_labels(
         .load(doc_id)
         .ok()
         .and_then(|meta| Meetings::self_name(&meta));
-    let renames =
-        late_summary_renames(&transcript, &after, &pass.merged, self_name.as_deref());
+    let renames = late_summary_renames(&transcript, &after, &pass.merged, self_name.as_deref());
     let speakers = after.speaker_count();
-    let lines = vec![LogLine::Speakers { assign }, LogLine::SpeakerNames { names }];
+    let lines = vec![
+        LogLine::Speakers { assign },
+        LogLine::SpeakerNames { names },
+    ];
     if let Err(error) = append_jsonl(&path, &lines) {
         tracing::warn!(%error, "could not add Nemotron's labels to the meeting transcript");
         return None;
@@ -8247,8 +8336,12 @@ fn late_summary_renames(
                 None => break,
             }
         }
-        let was = before.speaker(Source::System, None, Some(from.0)).english(self_name);
-        let now = after.speaker(Source::System, None, Some(target.0)).english(self_name);
+        let was = before
+            .speaker(Source::System, None, Some(from.0))
+            .english(self_name);
+        let now = after
+            .speaker(Source::System, None, Some(target.0))
+            .english(self_name);
         if was != now && !out.iter().any(|(w, _)| *w == was) {
             out.push((was, now));
         }

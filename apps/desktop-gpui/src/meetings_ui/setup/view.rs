@@ -542,7 +542,6 @@ impl SetupWindow {
             .role(gpui::Role::Group)
             .aria_label(shared::local_label())
             .aria_description(format!("{} {} {}", rows[0].1, rows[1].1, rows[2].1))
-            .aria_live(gpui::Live::Polite)
             .w_full()
             .flex()
             .flex_col()

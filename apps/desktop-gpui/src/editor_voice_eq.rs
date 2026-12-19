@@ -1354,12 +1354,13 @@ fn paint_plot(
         }
     }
 
-    let mut stroke = PathBuilder::stroke(px(2.)).with_style(PathStyle::Stroke(
-        StrokeOptions::default()
-            .with_line_width(2.)
-            .with_line_cap(LineCap::Round)
-            .with_line_join(LineJoin::Round),
-    ));
+    let mut stroke =
+        PathBuilder::stroke(px(2.)).with_style(PathStyle::Stroke(gpui::StrokeOptions {
+            line_width: 2.,
+            line_cap: gpui::LineCap::Round,
+            line_join: gpui::LineJoin::Round,
+            ..Default::default()
+        }));
     stroke.move_to(at(curve[0].0, curve[0].1));
     for (x, y, _) in &curve[1..] {
         stroke.line_to(at(*x, *y));

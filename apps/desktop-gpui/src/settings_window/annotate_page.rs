@@ -64,15 +64,14 @@ impl SettingsWindow {
             .into_any_element(),
         ];
         sections.extend(crate::screenshot_canvas::settings::section(self, cx));
-        sections.extend([
-            self.section(
+        sections.extend([self
+            .section(
                 tr::screenshot_tools::settings::accessibility(),
                 None,
                 None,
                 vec![self.rows(accessibility).into_any_element()],
             )
-            .into_any_element(),
-        ]);
+            .into_any_element()]);
         sections
     }
 

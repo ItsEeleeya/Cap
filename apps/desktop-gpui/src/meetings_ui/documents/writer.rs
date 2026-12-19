@@ -59,7 +59,9 @@ pub fn hold() {
 /// Tests: run the held jobs in order and stop holding.
 #[cfg(test)]
 pub fn release() {
-    let jobs = HELD.with(|held| held.borrow_mut().take()).unwrap_or_default();
+    let jobs = HELD
+        .with(|held| held.borrow_mut().take())
+        .unwrap_or_default();
     for job in jobs {
         job();
     }

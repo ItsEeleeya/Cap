@@ -211,7 +211,9 @@ fn start_typist(cx: &mut App) {
                     .update(cx, |_, window, cx| {
                         let id = window.window_handle().window_id().as_u64();
                         PENDING.with(|p| p.borrow_mut().push((now(), key.clone(), id)));
-                        if let Ok(stroke) = gpui::Keystroke::parse(&key) {
+                        if let Ok(stroke) =
+                            gpui::Keystroke::parse_with_os(&key, cx.platform_info().os)
+                        {
                             window.dispatch_keystroke(stroke, cx);
                         }
                     })

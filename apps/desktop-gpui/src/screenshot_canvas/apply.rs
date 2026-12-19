@@ -1,4 +1,3 @@
-
 use cap_project::{Annotation, AnnotationType, ProjectConfiguration, XY};
 use cap_rendering::{ProjectUniforms, RenderOptions};
 use gpui::{Context, Window};
@@ -15,8 +14,16 @@ pub fn remap_annotations(list: &mut [Annotation], map: &Affine) {
             annotation.y + annotation.height,
         ));
         let absolute_points: Option<Vec<(f64, f64)>> = annotation.points.as_ref().map(|points| {
-            let width = if annotation.width == 0. { 1. } else { annotation.width };
-            let height = if annotation.height == 0. { 1. } else { annotation.height };
+            let width = if annotation.width == 0. {
+                1.
+            } else {
+                annotation.width
+            };
+            let height = if annotation.height == 0. {
+                1.
+            } else {
+                annotation.height
+            };
             points
                 .iter()
                 .map(|p| map.apply((annotation.x + p[0] * width, annotation.y + p[1] * height)))
@@ -39,8 +46,16 @@ pub fn remap_annotations(list: &mut [Annotation], map: &Affine) {
         }
 
         if let Some(points) = absolute_points {
-            let width = if annotation.width == 0. { 1. } else { annotation.width };
-            let height = if annotation.height == 0. { 1. } else { annotation.height };
+            let width = if annotation.width == 0. {
+                1.
+            } else {
+                annotation.width
+            };
+            let height = if annotation.height == 0. {
+                1.
+            } else {
+                annotation.height
+            };
             annotation.points = Some(
                 points
                     .into_iter()
@@ -289,7 +304,8 @@ impl ScreenshotEditorWindow {
         if self.project.annotations.is_empty() || self.canvas.reloading {
             return;
         }
-        let (Some(export_tx), Some(info)) = (self.export_tx.clone(), self.canvas.info.clone()) else {
+        let (Some(export_tx), Some(info)) = (self.export_tx.clone(), self.canvas.info.clone())
+        else {
             return;
         };
         let mut config = self.project.clone();
@@ -347,7 +363,7 @@ impl ScreenshotEditorWindow {
                                 &bundle.join(&name),
                                 &super::output::file_meta(&bundle),
                             )
-                                .map(|()| name)
+                            .map(|()| name)
                         })
                         .await
                 }
@@ -417,7 +433,12 @@ impl ScreenshotEditorWindow {
         .detach();
     }
 
-    pub(crate) fn apply_canvas_inset(&mut self, inset: u32, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn apply_canvas_inset(
+        &mut self,
+        inset: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(info) = self.canvas.info.clone() else {
             return;
         };
@@ -478,7 +499,11 @@ impl ScreenshotEditorWindow {
         .cloned() else {
             return;
         };
-        let inset = self.project.background.inset.min(super::background::MAX_INSET);
+        let inset = self
+            .project
+            .background
+            .inset
+            .min(super::background::MAX_INSET);
         if edit == info.edit && inset == info.inset {
             return;
         }
@@ -523,7 +548,8 @@ impl ScreenshotEditorWindow {
                     save_edit
                         .save(&bundle)
                         .map_err(|error| format!("Could not save the canvas edit: {error}"))?;
-                    let source = crate::screenshot_editor::load_source_with_inset(&bundle, Some(inset))?;
+                    let source =
+                        crate::screenshot_editor::load_source_with_inset(&bundle, Some(inset))?;
                     let info = super::canvas_info(&bundle)
                         .ok_or_else(|| "The canvas edit did not load".to_string())?;
                     Ok::<_, String>((source, info))
@@ -577,9 +603,9 @@ impl ScreenshotEditorWindow {
             self.end_slider(cx);
             self.finish_annotation_history_edit(window, cx);
             drop_display_position(&mut self.project, self.frame_size);
-            let old_frame_to_original = self
-                .image_size
-                .and_then(|old_size| frame_to_original(&self.project, old_size, self.frame_size, &old));
+            let old_frame_to_original = self.image_size.and_then(|old_size| {
+                frame_to_original(&self.project, old_size, self.frame_size, &old)
+            });
             if clear_project_crop {
                 self.project.background.crop = None;
             }
@@ -592,7 +618,13 @@ impl ScreenshotEditorWindow {
             self.project.background.inset = new.inset;
             let (frame, transform) = frame_layout(image_size, &self.project);
             if let Some(to_original) = old_frame_to_original {
-                remap_onto(&mut self.project, image_size, &transform, &new, &to_original);
+                remap_onto(
+                    &mut self.project,
+                    image_size,
+                    &transform,
+                    &new,
+                    &to_original,
+                );
             }
             // The alignment was dropped above: the plain layout is where the
             // capture sits.
@@ -680,9 +712,15 @@ mod tests {
         ];
         remap_annotations(&mut list, &turn);
         let rect = &list[0];
-        assert_eq!((rect.x, rect.y, rect.width, rect.height), (35., 10., 10., 20.));
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (35., 10., 10., 20.)
+        );
         let arrow = &list[1];
-        assert_eq!((arrow.x, arrow.y, arrow.width, arrow.height), (50., 0., 0., 10.));
+        assert_eq!(
+            (arrow.x, arrow.y, arrow.width, arrow.height),
+            (50., 0., 0., 10.)
+        );
     }
 
     #[test]

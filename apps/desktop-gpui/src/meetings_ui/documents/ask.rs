@@ -7,12 +7,12 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AppContext as _, ClipboardItem, Context,
-    CursorStyle, DispatchPhase, Div, Entity, EventEmitter, FocusHandle, FontWeight,
-    HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
-    Task, TextLayout, WeakEntity, Window, div, ease_out_quint, prelude::FluentBuilder, px, svg,
+    Animation, AnimationExt, AnyElement, App, AppContext as _, ClipboardItem, Context, CursorStyle,
+    DispatchPhase, Div, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, StyledText, Subscription, Task, TextLayout, WeakEntity,
+    Window, div, ease_out_quint, prelude::FluentBuilder, px, svg,
 };
 
 mod select;
@@ -1252,7 +1252,10 @@ impl AskPanel {
             (None, true) => thinking::render(
                 &palette,
                 i,
-                exchange.started_at.map(|at| at.elapsed()).unwrap_or_default(),
+                exchange
+                    .started_at
+                    .map(|at| at.elapsed())
+                    .unwrap_or_default(),
                 still || !exchange.thinking(),
             ),
             (None, false) => {

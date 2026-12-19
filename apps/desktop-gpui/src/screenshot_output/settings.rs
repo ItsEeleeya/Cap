@@ -114,7 +114,11 @@ impl ClipboardFormat {
     /// Every desktop Cap runs on can put a file and an image on the
     /// clipboard together (Linux through gpui's X11 and Wayland clipboards).
     pub fn choosable() -> bool {
-        cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+        cfg!(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux"
+        ))
     }
 }
 

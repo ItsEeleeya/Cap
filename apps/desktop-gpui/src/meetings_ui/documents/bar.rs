@@ -59,7 +59,9 @@ pub fn issues(active: &ActiveMeeting) -> Vec<Issue> {
 pub enum Banner {
     Ending(u64),
     Inactive(u64),
-    ResumeOffer { slept: bool },
+    ResumeOffer {
+        slept: bool,
+    },
     /// The call went on through a sleep and so did the meeting.
     ResumedAfterSleep,
     Issue(Issue),
@@ -563,11 +565,7 @@ impl RecordingBar {
                     false,
                 ),
                 Banner::Permission(line) => (line.to_string(), Vec::new(), true),
-                Banner::Issue(issue) => (
-                    issue.message(),
-                    issue_actions(issue),
-                    true,
-                ),
+                Banner::Issue(issue) => (issue.message(), issue_actions(issue), true),
             };
         let dismiss_banner = banner.clone();
         Some(

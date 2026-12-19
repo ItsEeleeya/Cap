@@ -10,9 +10,8 @@ use std::{
 
 use gpui::{
     App, AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled,
-    StyledImage as _, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img,
-    point, px, size,
+    ParentElement as _, Pixels, Render, StatefulInteractiveElement as _, Styled, StyledImage as _,
+    Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, point, px, size,
 };
 
 use super::{anim, settings::Side};
@@ -180,7 +179,7 @@ pub fn open(
 ) -> Option<WindowHandle<PreviewView>> {
     let arrow_y = f32::from(card_center_y - bounds.origin.y);
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some(crate::app_windows::app_id().into()),

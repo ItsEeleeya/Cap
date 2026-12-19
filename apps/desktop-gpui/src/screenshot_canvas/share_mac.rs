@@ -1,4 +1,3 @@
-
 use std::path::Path;
 
 use gpui::{Bounds, Pixels, Window};
@@ -52,7 +51,10 @@ pub(crate) fn show_share_picker(
         let rect = if flipped {
             NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
         } else {
-            NSRect::new(NSPoint::new(x, bounds.size.height - y - h), NSSize::new(w, h))
+            NSRect::new(
+                NSPoint::new(x, bounds.size.height - y - h),
+                NSSize::new(w, h),
+            )
         };
         let edge = if flipped { MIN_Y_EDGE } else { MAX_Y_EDGE };
         let _: () = msg_send![picker, showRelativeToRect: rect, ofView: view, preferredEdge: edge];
@@ -127,14 +129,14 @@ pub(super) fn begin_save_sheet(
         let _: () = msg_send![&*panel, setCanCreateDirectories: true];
         let _: () = msg_send![&*panel, setNameFieldStringValue: &*NSString::from_str(name)];
         let dir = NSString::from_str(&directory.to_string_lossy());
-        let url: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: &*dir, isDirectory: true];
+        let url: *mut AnyObject =
+            msg_send![class!(NSURL), fileURLWithPath: &*dir, isDirectory: true];
         if !url.is_null() {
             let _: () = msg_send![&*panel, setDirectoryURL: url];
         }
 
         let accessory: *mut AnyObject = msg_send![class!(NSView), alloc];
-        let accessory: *mut AnyObject =
-            msg_send![accessory, initWithFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(420., 92.))];
+        let accessory: *mut AnyObject = msg_send![accessory, initWithFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(420., 92.))];
         let accessory = Retained::from_raw(accessory)?;
 
         let label: *mut AnyObject =
@@ -270,7 +272,10 @@ pub(super) fn begin_image_drag(ns: &objc2_app_kit::NSWindow, path: &Path) -> boo
         let point: NSPoint =
             msg_send![view, convertPoint: location, fromView: std::ptr::null_mut::<AnyObject>()];
         let frame = NSRect::new(
-            NSPoint::new(point.x - canvas_size.width / 2., point.y - canvas_size.height / 2.),
+            NSPoint::new(
+                point.x - canvas_size.width / 2.,
+                point.y - canvas_size.height / 2.,
+            ),
             canvas_size,
         );
         let _: () = msg_send![&*item, setDraggingFrame: frame, contents: &*contents];
@@ -285,7 +290,10 @@ pub(super) fn begin_image_drag(ns: &objc2_app_kit::NSWindow, path: &Path) -> boo
             return false;
         }
         let _: () = msg_send![session, setAnimatesToStartingPositionsOnCancelOrFail: false];
-        DRAGGING_WINDOW.store(ns as *const objc2_app_kit::NSWindow as usize, std::sync::atomic::Ordering::SeqCst);
+        DRAGGING_WINDOW.store(
+            ns as *const objc2_app_kit::NSWindow as usize,
+            std::sync::atomic::Ordering::SeqCst,
+        );
         let _: () = msg_send![ns, setAlphaValue: 0f64];
         true
     }
@@ -310,7 +318,11 @@ fn image_drag_source() -> *mut AnyObject {
     ) -> usize {
         const OUTSIDE_APPLICATION: isize = 0;
         const COPY_LINK_GENERIC: usize = 1 | 2 | 4;
-        if context == OUTSIDE_APPLICATION { COPY_LINK_GENERIC } else { 0 }
+        if context == OUTSIDE_APPLICATION {
+            COPY_LINK_GENERIC
+        } else {
+            0
+        }
     }
 
     unsafe extern "C" fn ended(
@@ -336,7 +348,8 @@ fn image_drag_source() -> *mut AnyObject {
         unsafe {
             builder.add_method(
                 sel!(draggingSession:sourceOperationMaskForDraggingContext:),
-                operation_mask as unsafe extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, isize) -> usize,
+                operation_mask
+                    as unsafe extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, isize) -> usize,
             );
             builder.add_method(
                 sel!(draggingSession:endedAtPoint:operation:),
@@ -361,10 +374,10 @@ pub(super) fn prompt_text(message: &str, default: &str, ok: &str, cancel: &str) 
         let alert = Retained::from_raw(alert)?;
         let _: () = msg_send![&*alert, setMessageText: &*NSString::from_str(message)];
         let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(ok)];
-        let _: *mut AnyObject = msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(cancel)];
+        let _: *mut AnyObject =
+            msg_send![&*alert, addButtonWithTitle: &*NSString::from_str(cancel)];
         let field: *mut AnyObject = msg_send![class!(NSTextField), alloc];
-        let field: *mut AnyObject =
-            msg_send![field, initWithFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(240., 24.))];
+        let field: *mut AnyObject = msg_send![field, initWithFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(240., 24.))];
         let field = Retained::from_raw(field)?;
         let _: () = msg_send![&*field, setStringValue: &*NSString::from_str(default)];
         let _: () = msg_send![&*alert, setAccessoryView: &*field];
@@ -385,4 +398,3 @@ pub(super) fn prompt_text(message: &str, default: &str, ok: &str, cancel: &str) 
         (!name.is_empty()).then_some(name)
     }
 }
-

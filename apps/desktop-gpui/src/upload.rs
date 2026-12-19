@@ -3276,9 +3276,16 @@ pub async fn upload_rendered_screenshot(
     video_id: Option<String>,
     organization_id: Option<String>,
 ) -> Result<ScreenshotShareOutcome, String> {
-    rendered_screenshot(image_bytes, content_type, video_id, organization_id, None, false)
-        .await?
-        .ok_or_else(|| "The screenshot's record no longer exists.".to_string())
+    rendered_screenshot(
+        image_bytes,
+        content_type,
+        video_id,
+        organization_id,
+        None,
+        false,
+    )
+    .await?
+    .ok_or_else(|| "The screenshot's record no longer exists.".to_string())
 }
 
 /// Tells the server the existing screenshot record `video_id` now holds a
@@ -3722,11 +3729,31 @@ mod tests {
     async fn signed_uploads_send_one_content_type_on_the_wire() {
         let (url, requests) = strict_put_server().await;
         for (subpath, signed_type, sent_type) in [
-            ("segments/manifest.json", Some("application/json"), "application/json"),
-            ("segments/recording.json", Some("application/json"), "application/json"),
-            ("screenshot/screen-capture.jpg", Some("image/jpeg"), "image/jpeg"),
-            ("screenshot/screen-capture.png", Some("image/png"), "image/png"),
-            ("segments/video/segment_001.m4s", Some("video/mp4"), "video/mp4"),
+            (
+                "segments/manifest.json",
+                Some("application/json"),
+                "application/json",
+            ),
+            (
+                "segments/recording.json",
+                Some("application/json"),
+                "application/json",
+            ),
+            (
+                "screenshot/screen-capture.jpg",
+                Some("image/jpeg"),
+                "image/jpeg",
+            ),
+            (
+                "screenshot/screen-capture.png",
+                Some("image/png"),
+                "image/png",
+            ),
+            (
+                "segments/video/segment_001.m4s",
+                Some("video/mp4"),
+                "video/mp4",
+            ),
             ("segments/video/segment_001.m4s", None, "video/mp4"),
             ("segments/manifest.json", None, "application/json"),
         ] {

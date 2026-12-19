@@ -7,8 +7,8 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Corners, CursorStyle, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, Font, GlobalElementId, Hitbox, HitboxBehavior,
     Hsla, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Path, PathBuilder, Pixels, Point, ScrollWheelEvent, SharedString, Size, Style,
-    TextAlign, TextRun, Window, fill, point, px, quad, relative, size, transparent_black,
+    PaintQuad, Path, PathBuilder, Pixels, Point, ScrollEvent, SharedString, Size, Style, TextAlign,
+    TextRun, Window, fill, point, px, quad, relative, size, transparent_black,
 };
 
 use crate::editor::NotesEditor;
@@ -49,24 +49,16 @@ pub(crate) struct NotesElement {
     pub popovers: Vec<Popover>,
 }
 
-impl IntoElement for NotesElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 pub(crate) struct Frame {
     hitbox: Hitbox,
     under: Vec<PaintQuad>,
-    selection: Vec<Path<Pixels>>,
+    selection: Vec<Path>,
     selection_color: Hsla,
     lines: Vec<(usize, usize, Point<Pixels>, Pixels)>,
     numbers: Vec<(u32, Point<Pixels>, Pixels)>,
     labels: Vec<(SharedString, Point<Pixels>, Pixels)>,
     over: Vec<PaintQuad>,
-    strokes: Vec<(Path<Pixels>, Hsla)>,
+    strokes: Vec<(Path, Hsla)>,
     veils: Vec<PaintQuad>,
     writer: Option<crate::writing::Scene>,
     caret: Option<PaintQuad>,
@@ -105,7 +97,7 @@ fn with_alpha(color: Hsla, alpha: f32) -> Hsla {
     }
 }
 
-fn build_path(segments: &[Segment]) -> Option<Path<Pixels>> {
+fn build_path(segments: &[Segment]) -> Option<Path> {
     let mut builder = PathBuilder::fill();
     for segment in segments {
         match *segment {
@@ -127,7 +119,7 @@ fn stroke_polyline(
     points: &[(f32, f32)],
     width: f32,
     color: Hsla,
-    strokes: &mut Vec<(Path<Pixels>, Hsla)>,
+    strokes: &mut Vec<(Path, Hsla)>,
     dots: &mut Vec<PaintQuad>,
 ) {
     if points.len() < 2 {
@@ -1492,7 +1484,7 @@ impl Element for NotesElement {
         });
         window.on_mouse_event({
             let view = view.clone();
-            move |event: &ScrollWheelEvent, phase, window, cx| {
+            move |event: &ScrollEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble
                     && hitbox.should_handle_scroll(window)
                     && !view.read(cx).fit

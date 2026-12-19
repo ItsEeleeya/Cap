@@ -170,7 +170,10 @@ pub struct Voices {
     /// was heard on the microphone in each (see `echo_periods`).
     echo_stretches: Vec<(u64, bool)>,
     #[cfg(test)]
-    test_nemotron: Option<(Box<dyn cap_diarize::nemotron::NemoModel>, cap_diarize::nemotron::Schedule)>,
+    test_nemotron: Option<(
+        Box<dyn cap_diarize::nemotron::NemoModel>,
+        cap_diarize::nemotron::Schedule,
+    )>,
 }
 
 fn track(source: Source) -> Track {
@@ -233,7 +236,9 @@ impl Voices {
     pub fn farm_word(&mut self, source: Source, start_ms: u64, end_ms: u64, voice: usize) {
         let turns = &mut self.farm[index(track(source))];
         match turns.last_mut() {
-            Some(last) if last.2 == voice && start_ms <= last.1 + 300 => last.1 = last.1.max(end_ms),
+            Some(last) if last.2 == voice && start_ms <= last.1 + 300 => {
+                last.1 = last.1.max(end_ms)
+            }
             _ => turns.push((start_ms, end_ms, voice)),
         }
     }
@@ -255,8 +260,13 @@ impl Voices {
                 *entry.entry(voice).or_default() += b.saturating_sub(a).max(1);
             }
         }
-        let dominant = |v: &HashMap<u32, u64>| v.iter().max_by_key(|(id, ms)| (**ms, std::cmp::Reverse(**id))).map(|(id, _)| *id);
-        let mut order: Vec<(usize, u64)> = votes.iter().map(|(l, v)| (*l, v.values().sum())).collect();
+        let dominant = |v: &HashMap<u32, u64>| {
+            v.iter()
+                .max_by_key(|(id, ms)| (**ms, std::cmp::Reverse(**id)))
+                .map(|(id, _)| *id)
+        };
+        let mut order: Vec<(usize, u64)> =
+            votes.iter().map(|(l, v)| (*l, v.values().sum())).collect();
         order.sort_by_key(|(l, ms)| (std::cmp::Reverse(*ms), *l));
         let mut claimed: HashSet<usize> = HashSet::new();
         let mut mapping: HashMap<usize, usize> = HashMap::new();
@@ -270,13 +280,17 @@ impl Voices {
             let orphan = |c: usize| !letters.values().any(|&x| x == c);
             let kept = before.filter(free);
             let pick = match (kept, mine) {
-                (Some(p), Some(m)) if heard(p, &self.farm_voices[t]).is_none_or(|h| h == m) => Some(p),
+                (Some(p), Some(m)) if heard(p, &self.farm_voices[t]).is_none_or(|h| h == m) => {
+                    Some(p)
+                }
                 (Some(p), None) => Some(p),
                 // The letter now names someone else (a restart, or backup
                 // letters): the farm voice that heard this person, if any.
                 (_, Some(m)) => (0..self.farm_voices[t].len())
                     .filter(free)
-                    .find(|&c| heard(c, &self.farm_voices[t]) == Some(m) && (before.is_some() || orphan(c)))
+                    .find(|&c| {
+                        heard(c, &self.farm_voices[t]) == Some(m) && (before.is_some() || orphan(c))
+                    })
                     .or(kept),
                 (None, None) => None,
             };
@@ -315,7 +329,10 @@ impl Voices {
                 continue;
             }
             for span in labels.spans.iter().filter(|s| !s.echo) {
-                let overlap = b.max(a + 1).min(span.end_ms).saturating_sub(a.max(span.start_ms));
+                let overlap = b
+                    .max(a + 1)
+                    .min(span.end_ms)
+                    .saturating_sub(a.max(span.start_ms));
                 if overlap > 0 && best.is_none_or(|(ms, _)| overlap > ms) {
                     best = Some((overlap, span.speaker.0));
                 }
@@ -331,7 +348,8 @@ impl Voices {
             };
             match load() {
                 Ok(embedder) => {
-                    let mut diarizer = MeetingDiarizer::new(Config::default(), embedder, self.profile.take());
+                    let mut diarizer =
+                        MeetingDiarizer::new(Config::default(), embedder, self.profile.take());
                     // the end-of-meeting pass also asks Nemotron when it is downloaded:
                     // once, after Stop (see Schedule::for_this_machine)
                     if let Some(model) = super::speakers::load_nemotron() {
@@ -600,7 +618,11 @@ impl Voices {
                 cap_diarize::nemotron::TrackVoices::from_turns(end(&self.farm[1]), &self.farm[1]),
             ];
             let h = cap_diarize::hybrid::apply(&mut pass, &voices);
-            tracing::info!(relabelled_ms = h.relabelled_ms, new_voices = h.new_voices, "farm speaker labels final pass");
+            tracing::info!(
+                relabelled_ms = h.relabelled_ms,
+                new_voices = h.new_voices,
+                "farm speaker labels final pass"
+            );
         }
         if let Some(error) = diarizer.nemotron_error() {
             tracing::warn!(%error, "Nemotron failed, kept the speaker model's labels");

@@ -722,7 +722,10 @@ mod tests {
             Some(LiveLine::Unavailable)
         );
         assert_eq!(live_line(AiAccess::Ready, true, false), None);
-        assert_eq!(live_line(AiAccess::Trial { remaining: 1 }, true, false), None);
+        assert_eq!(
+            live_line(AiAccess::Trial { remaining: 1 }, true, false),
+            None
+        );
         assert_eq!(live_line(AiAccess::NeedsSignIn, false, false), None);
         assert_eq!(live_line(AiAccess::NeedsSignIn, true, true), None);
         for line in [LiveLine::SignIn, LiveLine::Upgrade] {

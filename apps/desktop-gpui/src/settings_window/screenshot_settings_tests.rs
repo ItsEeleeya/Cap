@@ -68,7 +68,11 @@ fn screenshots_tab_settings_button_opens_general_at_screenshots_group(cx: &mut T
         assert!(settings.page_scroll.bounds_for_item(0).is_some());
         assert!(settings.page_scroll.bounds_for_item(1).is_none());
     });
-    assert!(visual.debug_bounds("settings-screenshots-section").is_none());
+    assert!(
+        visual
+            .debug_bounds("settings-screenshots-section")
+            .is_none()
+    );
     assert!(visual.debug_bounds("settings-after-capture").is_none());
 
     let button = visual
@@ -269,7 +273,11 @@ fn direct_screenshots_page_and_scroll_guards_stay_scoped(cx: &mut TestAppContext
         assert_eq!(settings.page_scroll.offset().y, px(0.));
     });
     assert!(visual.debug_bounds("screenshots-settings").is_some());
-    assert!(visual.debug_bounds("settings-screenshots-section").is_none());
+    assert!(
+        visual
+            .debug_bounds("settings-screenshots-section")
+            .is_none()
+    );
 
     settings.update_in(&mut visual, |settings, window, cx| {
         settings.set_page(Page::General, window, cx);
@@ -288,10 +296,9 @@ fn open_at_width(
 ) -> (Entity<SettingsWindow>, VisualTestContext) {
     cx.update(SignIn::init);
     let page = Page::Screenshots;
-    let window = cx.open_window(
-        size(px(width), px(SETTINGS_HEIGHT)),
-        |window, cx| SettingsWindow::new_with_theme(page, Theme::light(), window, cx),
-    );
+    let window = cx.open_window(size(px(width), px(SETTINGS_HEIGHT)), |window, cx| {
+        SettingsWindow::new_with_theme(page, Theme::light(), window, cx)
+    });
     let settings = window.entity(cx).unwrap();
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     settings.update(&mut visual, |settings, _| {

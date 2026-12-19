@@ -287,7 +287,6 @@ impl SetupWindow {
                     )))
                     .debug_selector(move || format!("meeting-perm-status-{}", perm.slug()))
                     .role(gpui::Role::Status)
-                    .aria_live(gpui::Live::Polite)
                     .aria_label(label)
                     .flex()
                     .flex_none()

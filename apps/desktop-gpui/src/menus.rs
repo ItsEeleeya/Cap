@@ -184,17 +184,14 @@ pub const EDITOR_KEY_CONTEXT: &str = "CapEditor";
 /// binding is matched before a text field ever sees it, so I, O, Q and W stay
 /// in the editor's own key handler.
 pub(crate) fn timeline_bindings() -> Vec<KeyBinding> {
+    let (split_k, split_b) = if cfg!(target_os = "macos") {
+        ("cmd-k", "cmd-b")
+    } else {
+        ("ctrl-k", "ctrl-b")
+    };
     vec![
-        KeyBinding::new(
-            "secondary-k",
-            timeline::SplitAtPlayhead,
-            Some(EDITOR_KEY_CONTEXT),
-        ),
-        KeyBinding::new(
-            "secondary-b",
-            timeline::SplitAtPlayhead,
-            Some(EDITOR_KEY_CONTEXT),
-        ),
+        KeyBinding::new(split_k, timeline::SplitAtPlayhead, Some(EDITOR_KEY_CONTEXT)),
+        KeyBinding::new(split_b, timeline::SplitAtPlayhead, Some(EDITOR_KEY_CONTEXT)),
     ]
 }
 
@@ -383,7 +380,15 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-,"
+            } else {
+                "ctrl-,"
+            },
+            OpenSettings,
+            None,
+        ),
     ]
 }
 

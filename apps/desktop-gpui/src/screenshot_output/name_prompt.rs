@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled, Task, Window, WindowBounds, WindowKind, WindowOptions,
-    div, px, size,
+    ParentElement as _, Render, Styled, Task, Window, WindowBounds, WindowKind, WindowOptions, div,
+    px, size,
 };
 
 use super::{CaptureInfo, OutputSettings};
@@ -40,7 +40,7 @@ pub fn ask(png: PathBuf, cx: &mut App) -> Task<Option<PathBuf>> {
     let (sender, receiver) = flume::bounded::<Answer>(1);
 
     let bounds = gpui::Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),
@@ -219,11 +219,11 @@ impl Render for NamePrompt {
                             .font_weight(FontWeight::MEDIUM)
                             .child(tr::screenshot_output::name_prompt::label()),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(ui::TextInput::settings(&theme, "name-prompt-input", &self.input)),
-                    ),
+                    .child(div().flex_1().child(ui::TextInput::settings(
+                        &theme,
+                        "name-prompt-input",
+                        &self.input,
+                    ))),
             )
             .child(
                 div()
@@ -232,16 +232,28 @@ impl Render for NamePrompt {
                     .justify_end()
                     .gap(px(11.))
                     .child(
-                        ui::Button::settings(&theme, "name-prompt-discard", ui::ButtonVariant::Gray, ui::ButtonSize::Sm)
-                            .label(tr::screenshot_output::name_prompt::discard())
-                            .height(px(24.))
-                            .on_click(cx.listener(|this, _, window, cx| this.answer(false, window, cx))),
+                        ui::Button::settings(
+                            &theme,
+                            "name-prompt-discard",
+                            ui::ButtonVariant::Gray,
+                            ui::ButtonSize::Sm,
+                        )
+                        .label(tr::screenshot_output::name_prompt::discard())
+                        .height(px(24.))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.answer(false, window, cx)),
+                        ),
                     )
                     .child(
-                        ui::Button::settings(&theme, "name-prompt-ok", ui::ButtonVariant::Blue, ui::ButtonSize::Sm)
-                            .label(tr::common::ok())
-                            .height(px(24.))
-                            .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx))),
+                        ui::Button::settings(
+                            &theme,
+                            "name-prompt-ok",
+                            ui::ButtonVariant::Blue,
+                            ui::ButtonSize::Sm,
+                        )
+                        .label(tr::common::ok())
+                        .height(px(24.))
+                        .on_click(cx.listener(|this, _, window, cx| this.answer(true, window, cx))),
                     ),
             )
     }
@@ -256,7 +268,10 @@ mod tests {
         assert_eq!(kept_name("Shot 1", "Shot 1"), None);
         assert_eq!(kept_name("  Shot 1 ", "Shot 1"), None);
         assert_eq!(kept_name("", "Shot 1"), None);
-        assert_eq!(kept_name("Launch hero", "Shot 1"), Some("Launch hero".into()));
+        assert_eq!(
+            kept_name("Launch hero", "Shot 1"),
+            Some("Launch hero".into())
+        );
     }
 
     #[test]

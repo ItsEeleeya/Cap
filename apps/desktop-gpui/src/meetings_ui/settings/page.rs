@@ -1300,19 +1300,21 @@ impl SettingsWindow {
                 self.meetings_speakers_model(state, cx),
             ));
         }
-        rows.push(self.setting_row(
-            tr::settings::meetings::transcription::model_credits(),
-            Some(tr::settings::meetings::transcription::model_credits_description()),
-            self.button(
-                "meetings-model-licenses",
-                (ui::ButtonVariant::Gray, None),
-                tr::settings::meetings::transcription::licenses(),
-                false,
-                cx,
-                |_, _, cx| cx.open_url(MODEL_LICENSES_URL),
-            )
-            .into_any_element(),
-        ));
+        rows.push(
+            self.setting_row(
+                tr::settings::meetings::transcription::model_credits(),
+                Some(tr::settings::meetings::transcription::model_credits_description()),
+                self.button(
+                    "meetings-model-licenses",
+                    (ui::ButtonVariant::Gray, None),
+                    tr::settings::meetings::transcription::licenses(),
+                    false,
+                    cx,
+                    |_, _, cx| cx.open_url(MODEL_LICENSES_URL),
+                )
+                .into_any_element(),
+            ),
+        );
         if let Some(meetings) = self.pages.meetings.voice_meetings {
             rows.push(
                 ui::SettingRow::settings(
@@ -1367,7 +1369,7 @@ impl SettingsWindow {
                 .w(px(120.))
                 .child(div().text_size(px(11.)).text_color(palette.muted).child(
                     tr::settings::meetings::transcription::downloading(
-                        (share * 100.).round() as u32,
+                        (share * 100.).round() as u32
                     ),
                 ))
                 .child(shared::progress_bar(palette, share as f32))

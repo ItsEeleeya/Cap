@@ -330,7 +330,9 @@ mod tests {
         );
         let fade = OUTLINE_IN + OUTLINE_HOLD;
         assert_eq!(outline_hold_left(fade), None);
-        assert!(outline_changing(fade) && outline_changing((fade + OUTLINE_OUT).saturating_sub(ms(1))));
+        assert!(
+            outline_changing(fade) && outline_changing((fade + OUTLINE_OUT).saturating_sub(ms(1)))
+        );
         assert!(!outline_changing(fade + OUTLINE_OUT));
         // Steady: the same level all through the hold.
         assert_eq!(outline(OUTLINE_IN), outline(fade.saturating_sub(ms(1))));
@@ -394,7 +396,10 @@ mod tests {
         let mid = hover.level(half);
         assert!((mid - 0.8024).abs() < 0.01, "{mid}");
         hover.set(false, half);
-        assert!((hover.level(half) - mid).abs() < 1e-4, "no jump on reversal");
+        assert!(
+            (hover.level(half) - mid).abs() < 1e-4,
+            "no jump on reversal"
+        );
         assert_eq!(hover.level(half + HOVER_OUT), 0.);
         assert!(hover.settled(half + HOVER_OUT));
         assert!(!hover.settled(half + HOVER_OUT / 2));

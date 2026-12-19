@@ -724,10 +724,22 @@ mod tests {
 
     #[test]
     fn keys_without_a_known_name_are_offered_without_a_default() {
-        assert_eq!(portal_trigger(&binding("Numpad5", true, false, false, false)), None);
-        assert_eq!(portal_trigger(&binding("KeyAB", true, false, false, false)), None);
-        assert_eq!(portal_trigger(&binding("F25", true, false, false, false)), None);
-        assert_eq!(portal_trigger(&binding("", true, false, false, false)), None);
+        assert_eq!(
+            portal_trigger(&binding("Numpad5", true, false, false, false)),
+            None
+        );
+        assert_eq!(
+            portal_trigger(&binding("KeyAB", true, false, false, false)),
+            None
+        );
+        assert_eq!(
+            portal_trigger(&binding("F25", true, false, false, false)),
+            None
+        );
+        assert_eq!(
+            portal_trigger(&binding("", true, false, false, false)),
+            None
+        );
     }
 
     /// On macOS every Cap shortcut works from any app, so on Wayland the
@@ -735,9 +747,7 @@ mod tests {
     /// ones, in the same bind.
     #[test]
     fn recording_and_notes_shortcuts_are_registered_with_the_desktop() {
-        let combo = |code: &str| {
-            serde_json::json!({"code": code, "meta": false, "ctrl": true, "alt": true, "shift": false})
-        };
+        let combo = |code: &str| serde_json::json!({"code": code, "meta": false, "ctrl": true, "alt": true, "shift": false});
         let stored = serde_json::json!({
             "screenshotArea": combo("Digit4"),
             "startRecording": combo("KeyR"),
@@ -783,7 +793,11 @@ mod tests {
             .find(|request| request.id == "startRecording")
             .unwrap();
         assert_eq!(start.trigger.as_deref(), Some("CTRL+ALT+r"));
-        assert!(requested.iter().all(|request| !request.description.is_empty()));
+        assert!(
+            requested
+                .iter()
+                .all(|request| !request.description.is_empty())
+        );
     }
 
     /// The shortcuts a new install gets on its own (the marker and drawing
@@ -881,7 +895,10 @@ mod tests {
             "screenshotDisplay": {"code": "Digit3", "meta": false, "ctrl": true, "alt": false, "shift": true}
         });
         let requested = requests(stored.as_object().unwrap());
-        assert_eq!(granted(&requested, ["cap-recording-stop", "screenshotArea"]), 1);
+        assert_eq!(
+            granted(&requested, ["cap-recording-stop", "screenshotArea"]),
+            1
+        );
         assert_eq!(
             granted(
                 &requested,

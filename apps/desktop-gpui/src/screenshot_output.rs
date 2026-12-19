@@ -161,7 +161,10 @@ pub fn prepare_capture(
         && let Some(preset) = &chosen
         && !preset.apply(config, image)
     {
-        tracing::warn!(preset = preset.id(), "background preset unavailable; skipped");
+        tracing::warn!(
+            preset = preset.id(),
+            "background preset unavailable; skipped"
+        );
     }
     match serde_json::to_vec_pretty(info) {
         Ok(bytes) => {
@@ -187,7 +190,12 @@ pub fn name_time(info: &CaptureInfo, use_utc: bool) -> DateTime<FixedOffset> {
     }
 }
 
-pub fn file_name(settings: &OutputSettings, info: &CaptureInfo, increment: u64, random: &str) -> String {
+pub fn file_name(
+    settings: &OutputSettings,
+    info: &CaptureInfo,
+    increment: u64,
+    random: &str,
+) -> String {
     let inputs = naming::NameInputs {
         time: name_time(info, settings.use_utc),
         window_title: info.window_title.as_deref().unwrap_or(""),
@@ -431,11 +439,14 @@ fn unstyled_pixels(bundle: &Path, path: &Path, inset: u32) -> Result<RgbaImage, 
 }
 
 async fn render_bundle(bundle: PathBuf) -> Result<RgbaImage, String> {
-    use cap_rendering::{DecodedFrame, FrameRenderer, RenderOptions, RenderVideoConstants, RendererLayers};
+    use cap_rendering::{
+        DecodedFrame, FrameRenderer, RenderOptions, RenderVideoConstants, RendererLayers,
+    };
 
-    let source = tokio::task::spawn_blocking(move || crate::screenshot_editor::load_source(&bundle))
-        .await
-        .map_err(|error| error.to_string())??;
+    let source =
+        tokio::task::spawn_blocking(move || crate::screenshot_editor::load_source(&bundle))
+            .await
+            .map_err(|error| error.to_string())??;
     if source.project_lost || source.project_missing {
         return Err("The screenshot project did not load".into());
     }
@@ -452,7 +463,9 @@ async fn render_bundle(bundle: PathBuf) -> Result<RgbaImage, String> {
             source.meta,
             Arc::new(cap_rendering::BackgroundTextureCache::default()),
         )),
-        None => RenderVideoConstants::new_with_options(options, source.meta, source.studio_meta).await,
+        None => {
+            RenderVideoConstants::new_with_options(options, source.meta, source.studio_meta).await
+        }
     }
     .map_err(|error| format!("{error}"))?;
     let config = source.config;
@@ -555,7 +568,9 @@ pub fn pixel_meta(bundle: Option<&Path>, info: &CaptureInfo) -> ImageMeta {
         })
         .unwrap_or_default();
     ImageMeta {
-        dpi: source.dpi.or_else(|| info.scale.and_then(ImageMeta::dpi_for_scale)),
+        dpi: source
+            .dpi
+            .or_else(|| info.scale.and_then(ImageMeta::dpi_for_scale)),
         colour: if info.srgb {
             image_meta::Colour::Srgb
         } else {
@@ -582,7 +597,10 @@ fn finished_meta(
     srgb_failed: bool,
 ) -> ImageMeta {
     if settings.scale_retina_to_1x && info.scale() > 1.0 {
-        meta.dpi = Some(meta.dpi.map_or(image_meta::POINT_DPI, |dpi| dpi / info.scale()));
+        meta.dpi = Some(
+            meta.dpi
+                .map_or(image_meta::POINT_DPI, |dpi| dpi / info.scale()),
+        );
     }
     if settings.convert_to_srgb && !srgb_failed {
         meta.colour = image_meta::Colour::Srgb;
@@ -634,9 +652,15 @@ pub(crate) fn save_bundle_now(
 /// Save to a path the user chose, such as Save As: the same format, scale,
 /// sRGB and border settings as the export location, with the extension
 /// fixed to the format.
-pub fn save_bundle_to(bundle: PathBuf, path: PathBuf, cx: &mut App) -> Task<Result<PathBuf, String>> {
+pub fn save_bundle_to(
+    bundle: PathBuf,
+    path: PathBuf,
+    cx: &mut App,
+) -> Task<Result<PathBuf, String>> {
     let open = editor_open(&bundle, cx);
-    after_open_edits(open, bundle, cx, move |bundle, cx| save_bundle_to_now(bundle, path, cx))
+    after_open_edits(open, bundle, cx, move |bundle, cx| {
+        save_bundle_to_now(bundle, path, cx)
+    })
 }
 
 /// An editor open on the capture (`open`) saves a change a moment after it
@@ -910,7 +934,10 @@ fn with_extension(path: PathBuf, format: FileFormat) -> PathBuf {
     if matches {
         return path;
     }
-    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
     name.push(".");
     name.push(wanted);
     path.with_file_name(name)
@@ -946,11 +973,12 @@ fn save(source: Source, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
 
-        let increment = if naming::uses_token(&settings.file_name_template, naming::Token::Increment) {
-            settings::take_increment()
-        } else {
-            settings.increment_next
-        };
+        let increment =
+            if naming::uses_token(&settings.file_name_template, naming::Token::Increment) {
+                settings::take_increment()
+            } else {
+                settings.increment_next
+            };
         let name = file_name(&settings, &info, increment, &naming::random_characters());
 
         let encode_settings = settings.clone();
@@ -1176,7 +1204,12 @@ fn copy_capture_png(
         return None;
     }
     let format = settings.clipboard_format;
-    let name = file_name(settings, info, settings.increment_next, &naming::random_characters());
+    let name = file_name(
+        settings,
+        info,
+        settings.increment_next,
+        &naming::random_characters(),
+    );
     #[cfg(target_os = "linux")]
     let file = if format.includes_file() {
         match clipboard::write_clipboard_file(copy, &name, &png) {
@@ -1216,7 +1249,12 @@ async fn copy_pixels(
     cx: &mut gpui::AsyncApp,
 ) -> Result<bool, String> {
     let format = settings.clipboard_format;
-    let name = file_name(&settings, &info, settings.increment_next, &naming::random_characters());
+    let name = file_name(
+        &settings,
+        &info,
+        settings.increment_next,
+        &naming::random_characters(),
+    );
     let (png, file) = cx
         .background_executor()
         .spawn(async move {
@@ -1337,7 +1375,8 @@ mod tests {
             let bundle = PathBuf::from(format!("/nowhere/{name}.cap"));
             copies.push(cx.update(|cx| {
                 claimed_copy(open, bundle, cx, move |_, copy, _| {
-                    ran.borrow_mut().push((name, copy, clipboard::is_latest(copy)));
+                    ran.borrow_mut()
+                        .push((name, copy, clipboard::is_latest(copy)));
                     Task::ready(Ok(()))
                 })
             }));
@@ -1359,9 +1398,10 @@ mod tests {
 
         let bundle = PathBuf::from("/nowhere/Busy.cap");
         TEST_EDITORS.with(|editors| {
-            editors
-                .borrow_mut()
-                .insert(bundle.clone(), std::rc::Rc::new(|_| Err("busy".to_string())))
+            editors.borrow_mut().insert(
+                bundle.clone(),
+                std::rc::Rc::new(|_| Err("busy".to_string())),
+            )
         });
         let answers = Rc::new(RefCell::new(Vec::new()));
         cx.update(|cx| {
@@ -1402,7 +1442,9 @@ mod tests {
     #[test]
     fn only_an_untouched_readable_capture_copies_as_captured() {
         let dir = tempfile::tempdir().unwrap();
-        image::RgbaImage::new(4, 4).save(dir.path().join("original.png")).unwrap();
+        image::RgbaImage::new(4, 4)
+            .save(dir.path().join("original.png"))
+            .unwrap();
         assert!(copies_as_captured(dir.path()), "no project");
         capture_config().write(dir.path()).unwrap();
         assert!(copies_as_captured(dir.path()), "the capture's own project");
@@ -1412,7 +1454,9 @@ mod tests {
         // Lost once (the reader kept a copy aside), then written again as a
         // plain capture's project: still not trusted.
         let lost = tempfile::tempdir().unwrap();
-        image::RgbaImage::new(4, 4).save(lost.path().join("original.png")).unwrap();
+        image::RgbaImage::new(4, 4)
+            .save(lost.path().join("original.png"))
+            .unwrap();
         std::fs::write(lost.path().join("project-config.json.unreadable-1"), b"{").unwrap();
         capture_config().write(lost.path()).unwrap();
         assert!(!copies_as_captured(lost.path()), "a project that was lost");
@@ -1544,7 +1588,11 @@ mod tests {
         let older: CaptureInfo = serde_json::from_str(r#"{"scale":2.0}"#).unwrap();
         assert!(!older.srgb);
         assert!(!serde_json::to_string(&info()).unwrap().contains("srgb"));
-        assert!(serde_json::to_string(&srgb).unwrap().contains("\"srgb\":true"));
+        assert!(
+            serde_json::to_string(&srgb)
+                .unwrap()
+                .contains("\"srgb\":true")
+        );
     }
 
     /// Save As goes through the output settings: format and extension,
@@ -1557,7 +1605,11 @@ mod tests {
         let path = dir.path().join("original.png");
         let mut rgb = image::RgbImage::new(640, 360);
         for (x, y, pixel) in rgb.enumerate_pixels_mut() {
-            *pixel = image::Rgb([(x * 7 % 251) as u8, (y * 13 % 241) as u8, ((x ^ y) % 239) as u8]);
+            *pixel = image::Rgb([
+                (x * 7 % 251) as u8,
+                (y * 13 % 241) as u8,
+                ((x ^ y) % 239) as u8,
+            ]);
         }
         let captured = ImageMeta {
             dpi: ImageMeta::dpi_for_scale(2.),
@@ -1590,7 +1642,8 @@ mod tests {
     fn a_capture_keeps_its_saved_resolution_on_any_system() {
         let dir = tempfile::tempdir().unwrap();
         let rgb: Vec<u8> = vec![90; 8 * 4 * 3];
-        let png = cap_gpui_kernels::png::encode(&rgb, 8, 4, image::ExtendedColorType::Rgb8).unwrap();
+        let png =
+            cap_gpui_kernels::png::encode(&rgb, 8, 4, image::ExtendedColorType::Rgb8).unwrap();
         let from_a_mac = ImageMeta {
             dpi: Some(144.),
             colour: image_meta::Colour::Untagged,
@@ -1601,7 +1654,9 @@ mod tests {
         )
         .unwrap();
         let settings = OutputSettings::default();
-        let dpi = output_meta(&settings, &info(), Some(dir.path())).dpi.unwrap();
+        let dpi = output_meta(&settings, &info(), Some(dir.path()))
+            .dpi
+            .unwrap();
         assert!((dpi - 144.).abs() < 0.01, "{dpi}");
         let at_1x = OutputSettings {
             scale_retina_to_1x: true,
@@ -1627,7 +1682,10 @@ mod tests {
         assert_eq!(names[0], name);
         assert_eq!(names[1], "Display (Display) 2026-12-03 07.14 AM (1).cap");
         assert_eq!(names[50], "Display (Display) 2026-12-03 07.14 AM (50).cap");
-        assert_eq!(names[119], "Display (Display) 2026-12-03 07.14 AM (119).cap");
+        assert_eq!(
+            names[119],
+            "Display (Display) 2026-12-03 07.14 AM (119).cap"
+        );
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), 120);
         assert!(paths.iter().all(|path| path.is_dir()));
@@ -1729,7 +1787,10 @@ mod tests {
         let written = write_to(dir.path().join("Shot"), image, &settings, &info(), None).unwrap();
         assert_eq!(written, dir.path().join("Shot.jpg"));
         let bytes = std::fs::read(&written).unwrap();
-        assert_eq!(image::guess_format(&bytes).unwrap(), image::ImageFormat::Jpeg);
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Jpeg
+        );
         assert_eq!(
             (bytes[13], u16::from_be_bytes([bytes[14], bytes[15]])),
             (1, image_meta::POINT_DPI as u16)
@@ -1925,7 +1986,10 @@ mod tests {
             name: Some("Launch: hero shot".into()),
             ..info()
         };
-        assert_eq!(file_name(&settings, &named, 1, "r"), "Launch hero shot@2x.webp");
+        assert_eq!(
+            file_name(&settings, &named, 1, "r"),
+            "Launch hero shot@2x.webp"
+        );
         let blank = CaptureInfo {
             name: Some("   ".into()),
             ..info()
@@ -1987,17 +2051,26 @@ mod tests {
             use_utc: true,
             ..OutputSettings::default()
         };
-        assert_eq!(file_name(&settings, &info(), 12, "r"), "Mail - Inbox Mail #12@2x.jpg");
+        assert_eq!(
+            file_name(&settings, &info(), 12, "r"),
+            "Mail - Inbox Mail #12@2x.jpg"
+        );
         let scaled = OutputSettings {
             scale_retina_to_1x: true,
             ..settings.clone()
         };
-        assert_eq!(file_name(&scaled, &info(), 12, "r"), "Mail - Inbox Mail #12.jpg");
+        assert_eq!(
+            file_name(&scaled, &info(), 12, "r"),
+            "Mail - Inbox Mail #12.jpg"
+        );
         let keep = OutputSettings {
             remove_illegal: false,
             ..settings
         };
-        assert_eq!(file_name(&keep, &info(), 3, "r"), "Mail - Inbox: Mail #3@2x.jpg");
+        assert_eq!(
+            file_name(&keep, &info(), 3, "r"),
+            "Mail - Inbox: Mail #3@2x.jpg"
+        );
     }
 
     #[test]
@@ -2057,7 +2130,10 @@ mod tests {
             ..OutputSettings::default()
         };
         assert!(!leaves_pixels_alone(&both, &info()));
-        assert_eq!(finish_pixels(image.clone(), &both, &info()).dimensions(), (22, 12));
+        assert_eq!(
+            finish_pixels(image.clone(), &both, &info()).dimensions(),
+            (22, 12)
+        );
         let at_1x = CaptureInfo {
             scale: Some(1.0),
             ..info()

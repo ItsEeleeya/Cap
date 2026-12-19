@@ -327,9 +327,9 @@ impl Watchdog {
         }
         if !view.call {
             let restart = self.restarts < RESTARTS_MAX
-                && self
-                    .last
-                    .is_none_or(|at| now.saturating_duration_since(at) >= restart_gap(self.restarts));
+                && self.last.is_none_or(|at| {
+                    now.saturating_duration_since(at) >= restart_gap(self.restarts)
+                });
             if restart {
                 self.restarts += 1;
                 self.last = Some(now);
@@ -512,14 +512,24 @@ mod tests {
         let mut h = Hysteresis::default();
         let first = |v: Vec<Concern>| v.into_iter().next();
         assert_eq!(first(h.update(t0, &[Concern::MicNotWorking])), None);
-        assert_eq!(first(h.update(t0 + secs(2), &[])), None, "cleared before it was shown");
-        assert_eq!(first(h.update(t0 + secs(3), &[Concern::MicNotWorking])), None);
+        assert_eq!(
+            first(h.update(t0 + secs(2), &[])),
+            None,
+            "cleared before it was shown"
+        );
+        assert_eq!(
+            first(h.update(t0 + secs(3), &[Concern::MicNotWorking])),
+            None
+        );
         assert_eq!(
             first(h.update(t0 + secs(8), &[Concern::MicNotWorking])),
             Some(Concern::MicNotWorking)
         );
         // Lingers a moment after it clears, then goes.
-        assert_eq!(first(h.update(t0 + secs(9), &[])), Some(Concern::MicNotWorking));
+        assert_eq!(
+            first(h.update(t0 + secs(9), &[])),
+            Some(Concern::MicNotWorking)
+        );
         assert_eq!(first(h.update(t0 + secs(13), &[])), None);
     }
 
@@ -551,15 +561,24 @@ mod tests {
         assert_eq!(w.check(t0, calling(3, 3)), Verdict::default());
         assert_eq!(
             w.check(t0, calling(6, 6)),
-            Verdict { not_hearing: false, restart: true }
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
         );
         assert_eq!(
             w.check(t0 + secs(5), calling(11, 11)),
-            Verdict { not_hearing: true, restart: false },
+            Verdict {
+                not_hearing: true,
+                restart: false
+            },
             "the next restart waits 10 s"
         );
         assert!(w.check(t0 + secs(10), calling(16, 16)).restart);
-        assert!(!w.check(t0 + secs(25), calling(31, 31)).restart, "then 20 s");
+        assert!(
+            !w.check(t0 + secs(25), calling(31, 31)).restart,
+            "then 20 s"
+        );
         assert!(w.check(t0 + secs(30), calling(36, 36)).restart);
     }
 
@@ -567,10 +586,20 @@ mod tests {
     fn no_call_means_no_warning_and_restarts_are_capped() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let quiet = TapView { call: false, ..calling(600, 600) };
-        assert_eq!(w.check(t0, quiet), Verdict::default(), "silence without a call is normal");
+        let quiet = TapView {
+            call: false,
+            ..calling(600, 600)
+        };
+        assert_eq!(
+            w.check(t0, quiet),
+            Verdict::default(),
+            "silence without a call is normal"
+        );
         for n in 0..RESTARTS_MAX {
-            assert!(w.check(t0 + secs(121 * u64::from(n)), calling(600, 600)).restart);
+            assert!(
+                w.check(t0 + secs(121 * u64::from(n)), calling(600, 600))
+                    .restart
+            );
         }
         assert!(!w.check(t0 + secs(121 * 11), calling(600, 600)).restart);
     }
@@ -579,8 +608,18 @@ mod tests {
     fn a_capture_that_gave_up_restarts_even_without_a_call() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let dead = TapView { call: false, gave_up: true, ..calling(30, 30) };
-        assert_eq!(w.check(t0, dead), Verdict { not_hearing: false, restart: true });
+        let dead = TapView {
+            call: false,
+            gave_up: true,
+            ..calling(30, 30)
+        };
+        assert_eq!(
+            w.check(t0, dead),
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
+        );
         assert!(!w.check(t0 + secs(5), dead).restart, "not again at once");
     }
 
@@ -588,13 +627,37 @@ mod tests {
     fn a_capture_that_hears_nothing_while_another_app_plays_restarts_without_a_call() {
         let t0 = Instant::now();
         let mut w = Watchdog::default();
-        let tap = |real| TapView { call: false, playing_elsewhere: true, ..calling(real, real) };
-        assert_eq!(w.check(t0, tap(3)), Verdict::default(), "a moment's gap is fine");
-        assert_eq!(w.check(t0, tap(6)), Verdict { not_hearing: false, restart: true });
-        assert!(!w.check(t0 + secs(5), tap(11)).restart, "the next restart waits 10 s");
+        let tap = |real| TapView {
+            call: false,
+            playing_elsewhere: true,
+            ..calling(real, real)
+        };
+        assert_eq!(
+            w.check(t0, tap(3)),
+            Verdict::default(),
+            "a moment's gap is fine"
+        );
+        assert_eq!(
+            w.check(t0, tap(6)),
+            Verdict {
+                not_hearing: false,
+                restart: true
+            }
+        );
+        assert!(
+            !w.check(t0 + secs(5), tap(11)).restart,
+            "the next restart waits 10 s"
+        );
         assert!(w.check(t0 + secs(10), tap(16)).restart);
-        let quiet = TapView { call: false, ..calling(600, 600) };
-        assert_eq!(w.check(t0 + secs(600), quiet), Verdict::default(), "nothing playing is a quiet room");
+        let quiet = TapView {
+            call: false,
+            ..calling(600, 600)
+        };
+        assert_eq!(
+            w.check(t0 + secs(600), quiet),
+            Verdict::default(),
+            "nothing playing is a quiet room"
+        );
     }
 
     #[test]
@@ -603,12 +666,24 @@ mod tests {
         let mut w = Watchdog::default();
         assert_eq!(
             w.check(t0, calling(0, 61)),
-            Verdict { not_hearing: false, restart: true },
+            Verdict {
+                not_hearing: false,
+                restart: true
+            },
             "a silent call is not reported, only retried"
         );
         let mut w = Watchdog::default();
-        let speaking = TapView { remote_speaking: true, ..calling(0, 31) };
-        assert_eq!(w.check(t0, speaking), Verdict { not_hearing: true, restart: true });
+        let speaking = TapView {
+            remote_speaking: true,
+            ..calling(0, 31)
+        };
+        assert_eq!(
+            w.check(t0, speaking),
+            Verdict {
+                not_hearing: true,
+                restart: true
+            }
+        );
     }
 
     #[test]
@@ -619,10 +694,16 @@ mod tests {
         for s in 0..1800 {
             quiet += u32::from(w.check(t0 + secs(s), calling(0, s)).restart);
         }
-        assert_eq!(quiet, RESTARTS_MAX, "half an hour of silence is retried ten times, no more");
+        assert_eq!(
+            quiet, RESTARTS_MAX,
+            "half an hour of silence is retried ten times, no more"
+        );
         assert_eq!(
             w.check(t0 + secs(1800), calling(6, 1800)),
-            Verdict { not_hearing: false, restart: true },
+            Verdict {
+                not_hearing: false,
+                restart: true
+            },
             "a capture that dies after it still starts again"
         );
     }

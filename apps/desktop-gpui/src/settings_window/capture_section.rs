@@ -62,21 +62,23 @@ impl SettingsWindow {
         let settings = CaptureSettings::load();
         let mut capture_rows = Vec::new();
         if capture::freeze_supported() {
-            capture_rows.push(self.setting_row(
-                tr::capture_overlay::settings::freeze_label(),
-                Some(tr::capture_overlay::settings::freeze_description()),
-                self.toggle(
-                    "screenshot-freeze-screen",
+            capture_rows.push(
+                self.setting_row(
                     tr::capture_overlay::settings::freeze_label(),
-                    settings.freeze,
-                    cx,
-                    move |_, cx| {
-                        capture::set_freeze(!settings.freeze);
-                        cx.notify();
-                    },
-                )
-                .into_any_element(),
-            ));
+                    Some(tr::capture_overlay::settings::freeze_description()),
+                    self.toggle(
+                        "screenshot-freeze-screen",
+                        tr::capture_overlay::settings::freeze_label(),
+                        settings.freeze,
+                        cx,
+                        move |_, cx| {
+                            capture::set_freeze(!settings.freeze);
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                ),
+            );
         }
 
         let timer = self.select(
@@ -94,41 +96,45 @@ impl SettingsWindow {
         }
 
         if capture::cursor_supported() {
-            capture_rows.push(self.setting_row(
-                tr::capture_overlay::settings::cursor_label(),
-                Some(tr::capture_overlay::settings::cursor_description()),
-                self.toggle(
-                    "screenshot-show-cursor",
+            capture_rows.push(
+                self.setting_row(
                     tr::capture_overlay::settings::cursor_label(),
-                    settings.show_cursor,
+                    Some(tr::capture_overlay::settings::cursor_description()),
+                    self.toggle(
+                        "screenshot-show-cursor",
+                        tr::capture_overlay::settings::cursor_label(),
+                        settings.show_cursor,
+                        cx,
+                        move |_, cx| {
+                            capture::set_show_cursor(!settings.show_cursor);
+                            #[cfg(target_os = "linux")]
+                            if !settings.show_cursor {
+                                crate::wayland_cursor_grant::ask(cx);
+                            }
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                ),
+            );
+        }
+        capture_rows.push(
+            self.setting_row(
+                tr::capture_overlay::settings::coordinates_label(),
+                None,
+                self.toggle(
+                    "screenshot-show-coordinates",
+                    tr::capture_overlay::settings::coordinates_label(),
+                    settings.show_coordinates,
                     cx,
                     move |_, cx| {
-                        capture::set_show_cursor(!settings.show_cursor);
-                        #[cfg(target_os = "linux")]
-                        if !settings.show_cursor {
-                            crate::wayland_cursor_grant::ask(cx);
-                        }
+                        capture::set_show_coordinates(!settings.show_coordinates);
                         cx.notify();
                     },
                 )
                 .into_any_element(),
-            ));
-        }
-        capture_rows.push(self.setting_row(
-            tr::capture_overlay::settings::coordinates_label(),
-            None,
-            self.toggle(
-                "screenshot-show-coordinates",
-                tr::capture_overlay::settings::coordinates_label(),
-                settings.show_coordinates,
-                cx,
-                move |_, cx| {
-                    capture::set_show_coordinates(!settings.show_coordinates);
-                    cx.notify();
-                },
-            )
-            .into_any_element(),
-        ));
+            ),
+        );
 
         let crosshair = self.select(
             "screenshot-crosshair-mode",
@@ -143,21 +149,23 @@ impl SettingsWindow {
         )];
         if capture::magnifier_supported() {
             // The magnifier shows on its own setting, crosshair lines or not.
-            crosshair_rows.push(self.setting_row(
-                tr::capture_overlay::settings::magnifier_label(),
-                None,
-                self.toggle(
-                    "screenshot-show-magnifier",
+            crosshair_rows.push(
+                self.setting_row(
                     tr::capture_overlay::settings::magnifier_label(),
-                    settings.magnifier,
-                    cx,
-                    move |_, cx| {
-                        capture::set_magnifier(!settings.magnifier);
-                        cx.notify();
-                    },
-                )
-                .into_any_element(),
-            ));
+                    None,
+                    self.toggle(
+                        "screenshot-show-magnifier",
+                        tr::capture_overlay::settings::magnifier_label(),
+                        settings.magnifier,
+                        cx,
+                        move |_, cx| {
+                            capture::set_magnifier(!settings.magnifier);
+                            cx.notify();
+                        },
+                    )
+                    .into_any_element(),
+                ),
+            );
         }
 
         vec![

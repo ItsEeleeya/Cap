@@ -167,11 +167,7 @@ impl HoverKeys {
 
     /// Lets go of Space alone, for the rest of the hover.
     pub fn release_space(&mut self, cx: &mut gpui::App) {
-        if let Some(index) = self
-            .held
-            .iter()
-            .position(|(key, _)| *key == Key::QuickLook)
-        {
+        if let Some(index) = self.held.iter().position(|(key, _)| *key == Key::QuickLook) {
             let (_, space) = self.held.remove(index);
             crate::hotkeys::release(&[space], cx);
         }
@@ -293,8 +289,12 @@ mod layout {
         // SAFETY: both calls return a +1 input source or null; `key_in`
         // releases it.
         unsafe {
-            key_in(TISCopyCurrentKeyboardLayoutInputSource(), letter)
-                .or_else(|| key_in(TISCopyCurrentASCIICapableKeyboardLayoutInputSource(), letter))
+            key_in(TISCopyCurrentKeyboardLayoutInputSource(), letter).or_else(|| {
+                key_in(
+                    TISCopyCurrentASCIICapableKeyboardLayoutInputSource(),
+                    letter,
+                )
+            })
         }
     }
 

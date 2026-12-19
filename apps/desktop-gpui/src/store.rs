@@ -1783,12 +1783,16 @@ pub fn install_profiles() -> [(&'static str, Map<String, Value>, bool); 3] {
         ("fresh", Map::new(), false),
         (
             "onboarded",
-            section(serde_json::json!({ "hasCompletedStartup": true, "hasCompletedOnboarding": true })),
+            section(
+                serde_json::json!({ "hasCompletedStartup": true, "hasCompletedOnboarding": true }),
+            ),
             true,
         ),
         (
             "started, not onboarded",
-            section(serde_json::json!({ "hasCompletedStartup": true, "hasCompletedOnboarding": false })),
+            section(
+                serde_json::json!({ "hasCompletedStartup": true, "hasCompletedOnboarding": false }),
+            ),
             true,
         ),
     ]

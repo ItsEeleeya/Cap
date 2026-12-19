@@ -174,7 +174,7 @@ fn open_surface(frame: Frame, cx: &mut App) -> Option<WindowHandle<DrawInput>> {
         size: size(px(frame.width as f32), px(frame.height as f32)),
     };
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 app_id: Some(crate::app_windows::app_id().into()),

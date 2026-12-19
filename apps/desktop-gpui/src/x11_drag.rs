@@ -210,7 +210,10 @@ fn drag(
             // where the button came up, on that window's answer for there.
             tracking.settle(connection, source, position, time, atoms, uri)?;
             let target = tracking.target;
-            let dropped = match (release(target.map(|target| target.window), tracking.status), target) {
+            let dropped = match (
+                release(target.map(|target| target.window), tracking.status),
+                target,
+            ) {
                 (Release::Drop, Some(target)) => {
                     send(connection, target, atoms.drop, [source, 0, time, 0, 0])?;
                     finish(connection, target, atoms, uri)?
@@ -567,7 +570,10 @@ mod tests {
         assert_eq!(release(Some(files), None), Release::Leave);
         // Moved off Files onto another window that takes drops: Files'
         // earlier yes does not count there.
-        assert_eq!(release(Some(desktop_window), Some((files, true))), Release::Leave);
+        assert_eq!(
+            release(Some(desktop_window), Some((files, true))),
+            Release::Leave
+        );
         // Let go where nothing takes drops (the desktop): no drop at all.
         assert_eq!(release(None, Some((files, true))), Release::Nothing);
     }

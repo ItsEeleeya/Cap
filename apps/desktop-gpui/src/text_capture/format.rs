@@ -362,8 +362,8 @@ pub fn single_link(text: &str) -> Option<String> {
 fn without_trailing_punctuation(text: &str) -> &str {
     let mut end = text.len();
     while let Some(last) = text[..end].chars().next_back() {
-        let unbalanced_close = last == ')'
-            && text[..end].matches(')').count() > text[..end].matches('(').count();
+        let unbalanced_close =
+            last == ')' && text[..end].matches(')').count() > text[..end].matches('(').count();
         if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'') || unbalanced_close {
             end -= last.len_utf8();
         } else {
@@ -398,7 +398,10 @@ fn valid_host(host: &str, any_tld: bool) -> bool {
         return false;
     }
     let tld = labels[labels.len() - 1];
-    if labels.iter().all(|label| label.chars().all(|c| c.is_ascii_digit())) {
+    if labels
+        .iter()
+        .all(|label| label.chars().all(|c| c.is_ascii_digit()))
+    {
         return any_tld && labels.len() == 4;
     }
     if !tld.chars().all(char::is_alphabetic) || tld.chars().count() < 2 {

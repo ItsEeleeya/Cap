@@ -1,0 +1,2050 @@
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index 3611e84..e5cc67b 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -55,6 +55,7 @@ x11 = []
+ profiler = ["dep:hdrhistogram"]
+ stacker = ["dep:stacksafe"]
+ continuous-corners = []
++filters = []
+ hot-reload = [
+     "dep:async-io",
+     "dep:async-tungstenite",
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index 52a2d26..e6f638d 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -282,10 +282,13 @@ pub use profiler::{
+ };
+ pub use refineable::{Cascade, CascadeSlot, IsEmpty, Refineable};
+ pub use scene::{
+-    BorderStyle, ContentMask, DrawOrder, HitboxId, MonochromeSprite, NativeViewId, PaddedBool32,
+-    PaintNativeView, PaintSurface, PaintedPath, PathPaint, PolychromeSprite, Primitive,
+-    PrimitiveBatch, Quad, Scene, Shadow, SpriteAnimationId, SubpixelSprite, Underline, quad_depth,
+-    quad_depth_scale,
++    BorderStyle, ContentMask, DrawOrder, FILTER_MODE_UNIFORM, FILTER_MODE_VARIABLE_PYRAMID,
++    FILTER_MODE_VARIABLE_SEPARABLE, FilterColorMatrix, FilterDownsample, FilterEdge,
++    FilterGradientStop, FilterKind, HitboxId, LayerFilter, LayerFilterSpec,
++    MAX_FILTER_GRADIENT_STOPS, MonochromeSprite, NativeViewId, PaddedBool32, PaintNativeView,
++    PaintSurface, PaintedPath, PathPaint, PolychromeSprite, Primitive, PrimitiveBatch, Quad,
++    Scene, Shadow, SpriteAnimationId, SubpixelSprite, Underline, VariableBlurMode, quad_depth,
++    quad_depth_scale, resolve_filter_downsample,
+ };
+ pub use shared_uri::SharedUri;
+ pub use spring::{
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 80e4892..2f3bb32 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -93,6 +93,7 @@ pub struct Scene {
+     pub polychrome_sprites: Vec<PolychromeSprite>,
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
++    pub layer_filters: Vec<LayerFilter>,
+     animations: Vec<SpriteAnimation>,
+ }
+ 
+@@ -112,6 +113,7 @@ impl Scene {
+         self.polychrome_sprites.clear();
+         self.surfaces.clear();
+         self.native_views.clear();
++        self.layer_filters.clear();
+         self.animations.clear();
+     }
+ 
+@@ -266,6 +268,22 @@ impl Scene {
+         }
+     }
+ 
++    pub fn insert_layer_filter(&mut self, mut filter: LayerFilter) {
++        let clipped_bounds = filter.bounds.intersect(&filter.content_mask.bounds);
++        if clipped_bounds.is_empty() {
++            return;
++        }
++        let order = self.primitive_bounds.insert(
++            clipped_bounds,
++            PrimitiveKind::NativeView,
++            PrimitiveKind::NativeView,
++        );
++        filter.order = order;
++        self.layer_filters.push(filter);
++        self.paint_operations
++            .push(PaintOperation::LayerFilter(filter));
++    }
++
+     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+         self.try_insert_primitive(primitive.into());
+     }
+@@ -365,6 +383,10 @@ impl Scene {
+                     self.pop_layer();
+                     operations = rest;
+                 }
++                PaintOperation::LayerFilter(filter) => {
++                    self.insert_layer_filter(*filter);
++                    operations = rest;
++                }
+             }
+         }
+     }
+@@ -432,6 +454,7 @@ impl Scene {
+         self.surfaces.sort_by_key(|surface| surface.order);
+         self.native_views
+             .sort_by_key(|native_view| native_view.order);
++        self.layer_filters.sort_by_key(|filter| filter.order);
+         self.keep_first_painted_native_views();
+ 
+         // Sorting moved the sprites, so animations learn where theirs ended up.
+@@ -600,6 +623,7 @@ impl PrimitiveKind {
+ #[derive(Clone)]
+ pub(crate) enum PaintOperation {
+     Primitive(Primitive),
++    LayerFilter(LayerFilter),
+     /// Carries the layer's bounds once it's known to have no nested layers.
+     StartLayer(Option<LayerBounds>),
+     EndLayer,
+@@ -1192,6 +1216,235 @@ impl From<PaintSurface> for Primitive {
+     }
+ }
+ 
++#[derive(Debug, Copy, Clone, PartialEq, Eq)]
++#[repr(u32)]
++#[expect(missing_docs)]
++pub enum FilterEdge {
++    Top = 1,
++    Bottom = 2,
++    Left = 3,
++    Right = 4,
++}
++
++#[expect(missing_docs)]
++pub const MAX_FILTER_GRADIENT_STOPS: usize = 8;
++
++#[derive(Debug, Copy, Clone, PartialEq, Default)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct FilterGradientStop {
++    pub position: f32,
++    pub blur_weight: f32,
++    pub fade_alpha: f32,
++    #[doc(hidden)]
++    pub pad: f32,
++}
++
++impl FilterGradientStop {
++    #[expect(missing_docs)]
++    pub const fn new(position: f32, blur_weight: f32, fade_alpha: f32) -> Self {
++        Self {
++            position,
++            blur_weight,
++            fade_alpha,
++            pad: 0.0,
++        }
++    }
++}
++
++#[derive(Debug, Copy, Clone, PartialEq, Default)]
++#[expect(missing_docs)]
++pub enum FilterDownsample {
++    #[default]
++    Auto,
++    Fixed(f32),
++}
++
++impl FilterDownsample {
++    #[expect(missing_docs)]
++    pub const NONE: Self = Self::Fixed(1.0);
++    #[expect(missing_docs)]
++    pub const HALF: Self = Self::Fixed(2.0);
++    #[expect(missing_docs)]
++    pub const QUARTER: Self = Self::Fixed(4.0);
++    #[expect(missing_docs)]
++    pub const EIGHTH: Self = Self::Fixed(8.0);
++
++    #[expect(missing_docs)]
++    pub fn to_factor(self) -> f32 {
++        match self {
++            Self::Auto => 0.0,
++            Self::Fixed(f) => f.clamp(1.0, 8.0),
++        }
++    }
++}
++
++#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
++#[repr(u32)]
++#[expect(missing_docs)]
++pub enum VariableBlurMode {
++    #[default]
++    Separable = 0,
++    Pyramid = 1,
++}
++
++#[derive(Debug, Copy, Clone, PartialEq)]
++#[expect(missing_docs)]
++pub enum FilterKind {
++    Uniform {
++        corner_radii: Corners<crate::Pixels>,
++        sample_expansion: crate::Pixels,
++    },
++    Variable {
++        edge: FilterEdge,
++        mode: VariableBlurMode,
++        corner_radii: Corners<crate::Pixels>,
++        sample_expansion: crate::Pixels,
++        stops: [FilterGradientStop; MAX_FILTER_GRADIENT_STOPS],
++        stop_count: u8,
++    },
++}
++
++impl Default for FilterKind {
++    fn default() -> Self {
++        Self::Uniform {
++            corner_radii: Corners::default(),
++            sample_expansion: crate::Pixels::ZERO,
++        }
++    }
++}
++
++#[expect(missing_docs)]
++pub const FILTER_MODE_UNIFORM: u32 = 0;
++#[expect(missing_docs)]
++pub const FILTER_MODE_VARIABLE_SEPARABLE: u32 = 1;
++#[expect(missing_docs)]
++pub const FILTER_MODE_VARIABLE_PYRAMID: u32 = 2;
++
++#[expect(missing_docs)]
++pub fn resolve_filter_downsample(mode: u32, blur_radius_px: f32, downsample: f32) -> f32 {
++    if downsample >= 1.0 {
++        return downsample.clamp(1.0, 8.0);
++    }
++    match mode {
++        FILTER_MODE_UNIFORM => {
++            if blur_radius_px >= 24.0 {
++                8.0
++            } else if blur_radius_px >= 12.0 {
++                4.0
++            } else if blur_radius_px >= 6.0 {
++                2.0
++            } else {
++                1.0
++            }
++        }
++        FILTER_MODE_VARIABLE_SEPARABLE => {
++            if blur_radius_px >= 12.0 {
++                2.0
++            } else {
++                1.0
++            }
++        }
++        _ => 1.0,
++    }
++}
++
++#[derive(Debug, Copy, Clone, PartialEq)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct FilterColorMatrix {
++    pub rows: [[f32; 4]; 4],
++    pub offset: [f32; 4],
++}
++
++impl FilterColorMatrix {
++    #[expect(missing_docs)]
++    pub const fn identity() -> Self {
++        Self {
++            rows: [
++                [1.0, 0.0, 0.0, 0.0],
++                [0.0, 1.0, 0.0, 0.0],
++                [0.0, 0.0, 1.0, 0.0],
++                [0.0, 0.0, 0.0, 1.0],
++            ],
++            offset: [0.0; 4],
++        }
++    }
++
++    #[expect(missing_docs)]
++    pub fn from_adjustments(contrast: f32, exposure: f32, warmth: f32, tint: f32) -> Self {
++        let c = contrast.clamp(0.2, 2.5);
++        let bias = 0.5 * (1.0 - c) + exposure;
++        Self {
++            rows: [
++                [c * (1.0 + warmth * 0.14), 0.0, 0.0, 0.0],
++                [0.0, c * (1.0 - tint * 0.10), 0.0, 0.0],
++                [0.0, 0.0, c * (1.0 - warmth * 0.14), 0.0],
++                [0.0, 0.0, 0.0, 1.0],
++            ],
++            offset: [bias, bias, bias, 0.0],
++        }
++    }
++}
++
++impl Default for FilterColorMatrix {
++    fn default() -> Self {
++        Self::identity()
++    }
++}
++
++#[derive(Debug, Copy, Clone, Default)]
++#[repr(C)]
++#[expect(missing_docs)]
++pub struct LayerFilter {
++    pub order: DrawOrder,
++    pub downsample: f32,
++    pub bounds: Bounds<ScaledPixels>,
++    pub content_mask: ContentMask<ScaledPixels>,
++    pub corner_radii: Corners<ScaledPixels>,
++    pub blur_radius: f32,
++    pub sample_expansion: f32,
++    pub saturation: f32,
++    pub brightness: f32,
++    pub mode: u32,
++    pub edge: u32,
++    pub stop_count: u32,
++    pub content_scale: f32,
++    pub tint_color: [f32; 4],
++    pub gradient_stops: [FilterGradientStop; MAX_FILTER_GRADIENT_STOPS],
++    pub color_matrix: FilterColorMatrix,
++}
++
++#[derive(Debug, Copy, Clone)]
++#[expect(missing_docs)]
++pub struct LayerFilterSpec {
++    pub bounds: Bounds<crate::Pixels>,
++    pub kind: FilterKind,
++    pub blur_radius: crate::Pixels,
++    pub saturation: f32,
++    pub brightness: f32,
++    pub tint_color: [f32; 4],
++    pub downsample: FilterDownsample,
++    pub color_matrix: FilterColorMatrix,
++    pub content_scale: f32,
++}
++
++impl Default for LayerFilterSpec {
++    fn default() -> Self {
++        Self {
++            bounds: Bounds::default(),
++            kind: FilterKind::default(),
++            blur_radius: crate::Pixels::ZERO,
++            saturation: 1.0,
++            brightness: 0.0,
++            tint_color: [0.0; 4],
++            downsample: FilterDownsample::Auto,
++            color_matrix: FilterColorMatrix::identity(),
++            content_scale: 1.0,
++        }
++    }
++}
++
+ /// Identifies a [`crate::Hitbox`] within its window.
+ #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
+ pub struct HitboxId(u64);
+@@ -1273,8 +1526,8 @@ pub struct PathPaint {
+ #[cfg_attr(test, derive(PartialEq))]
+ #[expect(missing_docs)]
+ pub struct PaintedPath {
+-    order: DrawOrder,
+-    bounds: Bounds<ScaledPixels>,
++    pub order: DrawOrder,
++    pub bounds: Bounds<ScaledPixels>,
+     tiles: Rc<PathTiles>,
+     paint: PathPaint,
+ }
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 0041208..ee9a555 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -5280,6 +5280,86 @@ impl Window {
+         )
+     }
+ 
++    #[expect(missing_docs)]
++    pub fn paint_layer_filter(&mut self, spec: crate::LayerFilterSpec) {
++        self.invalidator.debug_assert_paint();
++        if spec.bounds.size.width <= Pixels::ZERO || spec.bounds.size.height <= Pixels::ZERO {
++            return;
++        }
++        let scale_factor = self.scale_factor();
++        let content_mask = self.content_mask().scale(scale_factor);
++        let scaled_bounds = spec.bounds.scale(scale_factor);
++        let (scaled_radii, sample_expansion, mode, edge, stops, stop_count) = match spec.kind {
++            crate::FilterKind::Uniform {
++                corner_radii,
++                sample_expansion,
++            } => (
++                corner_radii.scale(scale_factor),
++                (sample_expansion * scale_factor).0.max(0.0),
++                crate::FILTER_MODE_UNIFORM,
++                0,
++                [crate::FilterGradientStop::default(); crate::MAX_FILTER_GRADIENT_STOPS],
++                0,
++            ),
++            crate::FilterKind::Variable {
++                edge,
++                mode,
++                corner_radii,
++                sample_expansion,
++                stops,
++                stop_count,
++            } => (
++                corner_radii.scale(scale_factor),
++                (sample_expansion * scale_factor).0.max(0.0),
++                match mode {
++                    crate::VariableBlurMode::Separable => crate::FILTER_MODE_VARIABLE_SEPARABLE,
++                    crate::VariableBlurMode::Pyramid => crate::FILTER_MODE_VARIABLE_PYRAMID,
++                },
++                edge as u32,
++                stops,
++                (stop_count as u32).min(crate::MAX_FILTER_GRADIENT_STOPS as u32),
++            ),
++        };
++        self.next_frame.scene.push_layer();
++        self.next_frame.scene.insert_primitive(Shadow {
++            order: 0,
++            blur_radius: ScaledPixels(0.),
++            bounds: scaled_bounds,
++            corner_radii: scaled_radii,
++            content_mask,
++            color: crate::transparent_black(),
++            shape_bounds: scaled_bounds,
++            shape_corner_radii: scaled_radii,
++            inset: crate::PaddedBool32::from(false),
++            pad: 0,
++        });
++        self.next_frame
++            .scene
++            .insert_layer_filter(crate::LayerFilter {
++                order: 0,
++                downsample: spec.downsample.to_factor(),
++                bounds: scaled_bounds,
++                content_mask,
++                corner_radii: scaled_radii,
++                blur_radius: (spec.blur_radius * scale_factor).0.max(0.0),
++                sample_expansion,
++                saturation: spec.saturation,
++                brightness: spec.brightness,
++                mode,
++                edge,
++                stop_count,
++                content_scale: if spec.content_scale > 0.0 {
++                    spec.content_scale
++                } else {
++                    1.0
++                },
++                tint_color: spec.tint_color,
++                gradient_stops: stops,
++                color_matrix: spec.color_matrix,
++            });
++        self.next_frame.scene.pop_layer();
++    }
++
+     /// Paint one or more quads into the scene for the next frame at the current stacking context.
+     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
+     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
+@@ -12596,6 +12676,7 @@ impl MirroredText {
+             match op {
+                 PaintOperation::StartLayer(_) => scene.push_layer(),
+                 PaintOperation::EndLayer => scene.pop_layer(),
++                PaintOperation::LayerFilter(filter) => scene.insert_layer_filter(filter),
+                 PaintOperation::Primitive(mut primitive) => {
+                     match &mut primitive {
+                         Primitive::Quad(quad) => {
+diff --git a/crates/gpui_renderer_metal/build.rs b/crates/gpui_renderer_metal/build.rs
+index a7674a7..53184bc 100644
+--- a/crates/gpui_renderer_metal/build.rs
++++ b/crates/gpui_renderer_metal/build.rs
+@@ -253,6 +253,10 @@ fn generate_shader_bindings(crate_dir: &Path, out_dir: &Path) -> PathBuf {
+         "PathCurve".into(),
+         "PathPaint".into(),
+         "ShadowInputIndex".into(),
++        "LayerFilterInputIndex".into(),
++        "LayerFilter".into(),
++        "FilterGradientStop".into(),
++        "FilterColorMatrix".into(),
+         "Shadow".into(),
+         "QuadInputIndex".into(),
+         "Underline".into(),
+diff --git a/crates/gpui_renderer_metal/src/metal_renderer.rs b/crates/gpui_renderer_metal/src/metal_renderer.rs
+index c89bbf8..ca51672 100644
+--- a/crates/gpui_renderer_metal/src/metal_renderer.rs
++++ b/crates/gpui_renderer_metal/src/metal_renderer.rs
+@@ -4,8 +4,8 @@ use block2::RcBlock;
+ #[cfg(any(test, feature = "headless-renderer"))]
+ use gpui::BgraImage;
+ use gpui::{
+-    AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PrimitiveBatch,
+-    ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
++    AtlasTextureId, Bounds, ContentMask, DevicePixels, DrawOrder, LayerFilter, PaintSurface,
++    PaintedPath, PrimitiveBatch, ScaledPixels, Scene, Size, quad_depth, quad_depth_scale, size,
+ };
+ use objc2::{Message, rc::Retained, runtime::ProtocolObject};
+ use objc2_core_foundation::{CFRetained, CGSize};
+@@ -139,6 +139,14 @@ pub struct MetalRenderer {
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     bgra_surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    filter_copy_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    filter_gaussian_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    filter_composite_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    filter_variable_composite_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    filter_src: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    filter_temp: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++    filter_pyramid: [[Option<Retained<ProtocolObject<dyn MTLTexture>>>; 4]; 2],
++    filter_free_frames: u32,
+     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+@@ -368,6 +376,42 @@ impl MetalRenderer {
+             MTLPixelFormat::BGRA8Unorm,
+             false,
+         )?;
++        let filter_copy_pipeline_state = build_pipeline_state_no_depth(
++            &device,
++            &library,
++            "filter_copy",
++            "filter_pass_vertex",
++            "filter_copy_fragment",
++            MTLPixelFormat::RGBA16Float,
++            false,
++        )?;
++        let filter_gaussian_pipeline_state = build_pipeline_state_no_depth(
++            &device,
++            &library,
++            "filter_gaussian",
++            "filter_pass_vertex",
++            "filter_gaussian_fragment",
++            MTLPixelFormat::RGBA16Float,
++            false,
++        )?;
++        let filter_composite_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "filter_composite",
++            "filter_composite_vertex",
++            "filter_composite_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            true,
++        )?;
++        let filter_variable_composite_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "filter_variable_composite",
++            "filter_composite_vertex",
++            "filter_variable_composite_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            true,
++        )?;
+ 
+         let depth_write_state = build_depth_stencil_state(&device, true)?;
+         let depth_test_state = build_depth_stencil_state(&device, false)?;
+@@ -407,6 +451,14 @@ impl MetalRenderer {
+             surfaces_pipeline_state,
+             bgra_surfaces_pipeline_state,
+             native_views_pipeline_state,
++            filter_copy_pipeline_state,
++            filter_gaussian_pipeline_state,
++            filter_composite_pipeline_state,
++            filter_variable_composite_pipeline_state,
++            filter_src: None,
++            filter_temp: None,
++            filter_pyramid: [[None, None, None, None], [None, None, None, None]],
++            filter_free_frames: 0,
+             depth_write_state,
+             depth_test_state,
+             depth_texture: None,
+@@ -737,8 +789,17 @@ impl MetalRenderer {
+             .context("creating command buffer")?;
+         let alpha = if self.opaque { 1. } else { 0. };
+         let depth_texture = self.depth_texture_matching(texture)?;
++        let has_filters = !scene.layer_filters.is_empty();
++        if !has_filters {
++            self.filter_free_frames = self.filter_free_frames.saturating_add(1);
++            if self.filter_free_frames >= 60 {
++                self.release_filter_resources();
++            }
++        } else {
++            self.filter_free_frames = 0;
++        }
+ 
+-        let command_encoder = new_command_encoder_for_texture(
++        let mut command_encoder = new_command_encoder_for_texture(
+             &command_buffer,
+             texture,
+             &depth_texture,
+@@ -749,32 +810,49 @@ impl MetalRenderer {
+                 blue: 0.,
+                 alpha,
+             },
++            has_filters,
+         )?;
+         let depth_scale = quad_depth_scale(scene.quads.len());
+-        // SAFETY: Metal copies both values, which match every vertex shader's
+-        // `GlobalInputIndex_ViewportSize` and `GlobalInputIndex_DepthScale` arguments.
+-        unsafe {
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&viewport_size).cast(),
+-                mem::size_of_val(&viewport_size),
+-                GlobalInputIndex::ViewportSize as usize,
+-            );
+-            command_encoder.setVertexBytes_length_atIndex(
+-                ptr::NonNull::from(&depth_scale).cast(),
+-                mem::size_of_val(&depth_scale),
+-                GlobalInputIndex::DepthScale as usize,
+-            );
+-        }
++        bind_scene_globals(&command_encoder, viewport_size, depth_scale);
+ 
+         self.draw_opaque_quads(scene.quads.len(), instance_bindings, &command_encoder);
+         command_encoder.setDepthStencilState(Some(&self.depth_test_state));
+ 
+         let mut quad_cursor: u32 = 0;
+         let mut path_tile_cursor = 0;
+-        for batch in scene.batches() {
+-            // Quad shaders assign each quad its own depth.
+-            // In every other batch type, the depth is fixed to the position of the quad cursor.
+-            let (znear, zfar) = if matches!(&batch, PrimitiveBatch::Quads(_)) {
++        let batches: Vec<PrimitiveBatch> = scene.batches().collect();
++        let mut rendered_filters = vec![false; scene.layer_filters.len()];
++        let mut next_filter_idx = 0usize;
++        for (batch_idx, batch) in batches.iter().enumerate() {
++            if has_filters {
++                let batch_order = batch_first_order(scene, batch);
++                while next_filter_idx < scene.layer_filters.len() {
++                    if rendered_filters[next_filter_idx] {
++                        next_filter_idx += 1;
++                        continue;
++                    }
++                    if scene.layer_filters[next_filter_idx].order > batch_order {
++                        break;
++                    }
++                    let group = collect_filter_group(
++                        scene,
++                        &batches[batch_idx..],
++                        &mut rendered_filters,
++                        next_filter_idx,
++                    );
++                    next_filter_idx += 1;
++                    command_encoder = self.run_layer_filter_group(
++                        &group,
++                        &command_buffer,
++                        texture,
++                        &depth_texture,
++                        viewport_size,
++                        depth_scale,
++                        command_encoder,
++                    )?;
++                }
++            }
++            let (znear, zfar) = if matches!(batch, PrimitiveBatch::Quads(_)) {
+                 (0.0, 1.0)
+             } else {
+                 let depth = quad_depth(quad_cursor, depth_scale) as f64;
+@@ -791,15 +869,15 @@ impl MetalRenderer {
+ 
+             match batch {
+                 PrimitiveBatch::Shadows(range) => {
+-                    self.draw_shadows(range, instance_bindings, &command_encoder)
++                    self.draw_shadows(range.clone(), instance_bindings, &command_encoder)
+                 }
+                 PrimitiveBatch::Quads(range) => {
+                     quad_cursor += range.len() as u32;
+-                    self.draw_quads(range, instance_bindings, &command_encoder)
++                    self.draw_quads(range.clone(), instance_bindings, &command_encoder)
+                 }
+                 PrimitiveBatch::Paths(range) => {
+                     let tiles_start = path_tile_cursor;
+-                    path_tile_cursor += scene.paths[range]
++                    path_tile_cursor += scene.paths[range.clone()]
+                         .iter()
+                         .map(PaintedPath::tile_count)
+                         .sum::<usize>();
+@@ -810,19 +888,19 @@ impl MetalRenderer {
+                     )
+                 }
+                 PrimitiveBatch::Underlines(range) => {
+-                    self.draw_underlines(range, instance_bindings, &command_encoder)
++                    self.draw_underlines(range.clone(), instance_bindings, &command_encoder)
+                 }
+                 PrimitiveBatch::MonochromeSprites { texture_id, range } => self
+                     .draw_monochrome_sprites(
+-                        texture_id,
+-                        range,
++                        *texture_id,
++                        range.clone(),
+                         instance_bindings,
+                         &command_encoder,
+                     ),
+                 PrimitiveBatch::PolychromeSprites { texture_id, range } => self
+                     .draw_polychrome_sprites(
+-                        texture_id,
+-                        range,
++                        *texture_id,
++                        range.clone(),
+                         instance_bindings,
+                         &command_encoder,
+                     ),
+@@ -839,12 +917,30 @@ impl MetalRenderer {
+                     }
+                 }
+                 PrimitiveBatch::NativeViews(range) => {
+-                    self.draw_native_views(range, instance_bindings, &command_encoder)
++                    self.draw_native_views(range.clone(), instance_bindings, &command_encoder)
+                 }
+                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
+             }
+         }
+ 
++        while next_filter_idx < scene.layer_filters.len() {
++            if rendered_filters[next_filter_idx] {
++                next_filter_idx += 1;
++                continue;
++            }
++            let group = collect_filter_group(scene, &[], &mut rendered_filters, next_filter_idx);
++            next_filter_idx += 1;
++            command_encoder = self.run_layer_filter_group(
++                &group,
++                &command_buffer,
++                texture,
++                &depth_texture,
++                viewport_size,
++                depth_scale,
++                command_encoder,
++            )?;
++        }
++
+         command_encoder.endEncoding();
+ 
+         Ok(command_buffer)
+@@ -883,6 +979,579 @@ impl MetalRenderer {
+         Ok(depth_texture)
+     }
+ 
++    fn ensure_rgba16f(
++        device: &ProtocolObject<dyn MTLDevice>,
++        slot: &mut Option<Retained<ProtocolObject<dyn MTLTexture>>>,
++        needed_w: usize,
++        needed_h: usize,
++        max_w: usize,
++        max_h: usize,
++        quantum: usize,
++    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
++        let reusable = slot.as_ref().is_some_and(|tex| {
++            tex.pixelFormat() == MTLPixelFormat::RGBA16Float
++                && tex.width() >= needed_w
++                && tex.width() <= max_w
++                && tex.height() >= needed_h
++                && tex.height() <= max_h
++        });
++        if !reusable {
++            let descriptor = MTLTextureDescriptor::new();
++            descriptor.setPixelFormat(MTLPixelFormat::RGBA16Float);
++            unsafe {
++                descriptor.setWidth((needed_w.div_ceil(quantum) * quantum).min(max_w).max(2));
++                descriptor.setHeight((needed_h.div_ceil(quantum) * quantum).min(max_h).max(2));
++            }
++            descriptor.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget);
++            descriptor.setStorageMode(MTLStorageMode::Private);
++            *slot = Some(
++                device
++                    .newTextureWithDescriptor(&descriptor)
++                    .context("allocating RGBA16Float layer filter scratch texture")?,
++            );
++        }
++        Ok(slot.clone().expect("scratch texture populated"))
++    }
++
++    fn release_filter_resources(&mut self) {
++        self.filter_src = None;
++        self.filter_temp = None;
++        self.filter_pyramid = [[None, None, None, None], [None, None, None, None]];
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn run_layer_filter_group(
++        &mut self,
++        group: &[LayerFilter],
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        texture: &ProtocolObject<dyn MTLTexture>,
++        depth_texture: &ProtocolObject<dyn MTLTexture>,
++        viewport_size: Size<DevicePixels>,
++        depth_scale: f32,
++        command_encoder: Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>,
++    ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
++        let Some(first) = group.first() else {
++            return Ok(command_encoder);
++        };
++        let dw = texture.width() as i64;
++        let dh = texture.height() as i64;
++
++        if first.mode == gpui::FILTER_MODE_VARIABLE_PYRAMID {
++            command_encoder.endEncoding();
++            struct PreparedPyramid {
++                filter: LayerFilter,
++                source_rect: [f32; 4],
++                level_sizes: [[f32; 2]; 4],
++                max_lod: f32,
++                pyrs: [Retained<ProtocolObject<dyn MTLTexture>>; 4],
++            }
++            let mut prepared = Vec::with_capacity(group.len().min(2));
++            for (slot, f) in group.iter().take(2).enumerate() {
++                let Some([x0, y0, x1, y1]) = filter_padded_rect(f, dw, dh) else {
++                    continue;
++                };
++                let (f_w, f_h) = ((x1 - x0) as usize, (y1 - y0) as usize);
++                let f_rect = [x0 as f32, y0 as f32, f_w as f32, f_h as f32];
++                let base_ds = gpui::resolve_filter_downsample(f.mode, f.blur_radius, f.downsample);
++                let max_sigma = f.blur_radius / base_ds;
++                let num_levels: usize = if f.downsample < 1.0 && max_sigma <= 40.0 {
++                    3
++                } else {
++                    4
++                };
++                let mut dims = [(0usize, 0usize); 4];
++                dims[0] = (
++                    ((f_w as f32 / base_ds).ceil() as usize).max(2),
++                    ((f_h as f32 / base_ds).ceil() as usize).max(2),
++                );
++                for lvl in 1..4 {
++                    dims[lvl] = (
++                        dims[lvl - 1].0.div_ceil(2).max(2),
++                        dims[lvl - 1].1.div_ceil(2).max(2),
++                    );
++                }
++                let mut pyrs_opt: [Option<Retained<ProtocolObject<dyn MTLTexture>>>; 4] =
++                    [None, None, None, None];
++                for lvl in 0..num_levels {
++                    pyrs_opt[lvl] = Some(Self::ensure_rgba16f(
++                        &self.device,
++                        &mut self.filter_pyramid[slot][lvl],
++                        dims[lvl].0,
++                        dims[lvl].1,
++                        dw as usize,
++                        dh as usize,
++                        64,
++                    )?);
++                }
++                let pyr0 = pyrs_opt[0].take().unwrap();
++                let pyr1 = pyrs_opt[1].take().unwrap();
++                let pyr2 = pyrs_opt[2].take().unwrap();
++                let pyr3 = pyrs_opt[3].take().unwrap_or_else(|| pyr2.clone());
++                let temp = Self::ensure_rgba16f(
++                    &self.device,
++                    &mut self.filter_temp,
++                    dims[1].0,
++                    dims[1].1,
++                    dw as usize,
++                    dh as usize,
++                    128,
++                )?;
++                let level_sizes = [
++                    [dims[0].0 as f32, dims[0].1 as f32],
++                    [dims[1].0 as f32, dims[1].1 as f32],
++                    [dims[2].0 as f32, dims[2].1 as f32],
++                    if num_levels == 4 {
++                        [dims[3].0 as f32, dims[3].1 as f32]
++                    } else {
++                        [dims[2].0 as f32, dims[2].1 as f32]
++                    },
++                ];
++                self.encode_layer_filter_pyramid(
++                    command_buffer,
++                    texture,
++                    f_rect,
++                    base_ds,
++                    max_sigma,
++                    num_levels,
++                    dims,
++                    f,
++                    [&pyr0, &pyr1, &pyr2, &pyr3],
++                    &temp,
++                )?;
++                prepared.push(PreparedPyramid {
++                    filter: *f,
++                    source_rect: f_rect,
++                    level_sizes,
++                    max_lod: (num_levels - 1) as f32,
++                    pyrs: [pyr0, pyr1, pyr2, pyr3],
++                });
++            }
++
++            let command_encoder = resume_command_encoder_for_texture(
++                command_buffer,
++                texture,
++                depth_texture,
++                viewport_size,
++            )?;
++            bind_scene_globals(&command_encoder, viewport_size, depth_scale);
++            for item in &prepared {
++                let params = FilterVariableCompositeParams {
++                    source_rect: item.source_rect,
++                    level_sizes: item.level_sizes,
++                    max_lod: item.max_lod,
++                    pad: [0.0; 3],
++                };
++                self.draw_filter_instances(
++                    &self.filter_variable_composite_pipeline_state,
++                    &[item.filter],
++                    &params,
++                    viewport_size,
++                    &[&item.pyrs[0], &item.pyrs[1], &item.pyrs[2], &item.pyrs[3]],
++                    &command_encoder,
++                )?;
++            }
++            command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++            return Ok(command_encoder);
++        }
++
++        if first.mode == gpui::FILTER_MODE_VARIABLE_SEPARABLE {
++            command_encoder.endEncoding();
++            struct PreparedSeparable {
++                filter: LayerFilter,
++                source_rect: [f32; 4],
++                pass_f: [f32; 2],
++                tex: Retained<ProtocolObject<dyn MTLTexture>>,
++            }
++            let mut prepared = Vec::with_capacity(group.len().min(2));
++            for (slot, f) in group.iter().take(2).enumerate() {
++                let Some([x0, y0, x1, y1]) = filter_padded_rect(f, dw, dh) else {
++                    continue;
++                };
++                let (src_w, src_h) = ((x1 - x0) as usize, (y1 - y0) as usize);
++                let source_rect = [x0 as f32, y0 as f32, src_w as f32, src_h as f32];
++                let downsample =
++                    gpui::resolve_filter_downsample(f.mode, f.blur_radius, f.downsample);
++                let pass_w = ((src_w as f32 / downsample).ceil() as usize).max(2);
++                let pass_h = ((src_h as f32 / downsample).ceil() as usize).max(2);
++                let pass_size: Size<DevicePixels> =
++                    size((pass_w as i32).into(), (pass_h as i32).into());
++                let pass_f = [pass_w as f32, pass_h as f32];
++                let src = Self::ensure_rgba16f(
++                    &self.device,
++                    &mut self.filter_pyramid[slot][0],
++                    pass_w,
++                    pass_h,
++                    dw as usize,
++                    dh as usize,
++                    128,
++                )?;
++                let temp = Self::ensure_rgba16f(
++                    &self.device,
++                    &mut self.filter_temp,
++                    pass_w,
++                    pass_h,
++                    dw as usize,
++                    dh as usize,
++                    128,
++                )?;
++                self.encode_filter_copy(
++                    command_buffer,
++                    texture,
++                    &src,
++                    pass_size,
++                    source_rect,
++                    downsample,
++                )?;
++                self.encode_filter_blur(
++                    command_buffer,
++                    &src,
++                    &temp,
++                    pass_size,
++                    f,
++                    FilterBlurParams {
++                        source_rect,
++                        src_pass_size: pass_f,
++                        axis_dir: [1.0, 0.0],
++                        sigma: 0.0,
++                        downsample,
++                        sigma_mode: 2,
++                        pad: 0,
++                    },
++                )?;
++                self.encode_filter_blur(
++                    command_buffer,
++                    &temp,
++                    &src,
++                    pass_size,
++                    f,
++                    FilterBlurParams {
++                        source_rect,
++                        src_pass_size: pass_f,
++                        axis_dir: [0.0, 1.0],
++                        sigma: 0.0,
++                        downsample,
++                        sigma_mode: 2,
++                        pad: 0,
++                    },
++                )?;
++                prepared.push(PreparedSeparable {
++                    filter: *f,
++                    source_rect,
++                    pass_f,
++                    tex: src,
++                });
++            }
++            let command_encoder = resume_command_encoder_for_texture(
++                command_buffer,
++                texture,
++                depth_texture,
++                viewport_size,
++            )?;
++            bind_scene_globals(&command_encoder, viewport_size, depth_scale);
++            for item in &prepared {
++                let params = FilterCompositeParams {
++                    source_rect: item.source_rect,
++                    pass_size: item.pass_f,
++                    pad: [0.0; 2],
++                };
++                self.draw_filter_instances(
++                    &self.filter_composite_pipeline_state,
++                    &[item.filter],
++                    &params,
++                    viewport_size,
++                    &[&item.tex],
++                    &command_encoder,
++                )?;
++            }
++            command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++            return Ok(command_encoder);
++        }
++
++        let Some([ux0, uy0, ux1, uy1]) = group
++            .iter()
++            .filter_map(|f| filter_padded_rect(f, dw, dh))
++            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
++        else {
++            return Ok(command_encoder);
++        };
++        let (src_w, src_h) = ((ux1 - ux0) as usize, (uy1 - uy0) as usize);
++        let source_rect = [ux0 as f32, uy0 as f32, src_w as f32, src_h as f32];
++        let downsample =
++            gpui::resolve_filter_downsample(first.mode, first.blur_radius, first.downsample);
++        let pass_w = ((src_w as f32 / downsample).ceil() as usize).max(2);
++        let pass_h = ((src_h as f32 / downsample).ceil() as usize).max(2);
++
++        command_encoder.endEncoding();
++        let src = Self::ensure_rgba16f(
++            &self.device,
++            &mut self.filter_src,
++            pass_w,
++            pass_h,
++            dw as usize,
++            dh as usize,
++            128,
++        )?;
++        let temp = Self::ensure_rgba16f(
++            &self.device,
++            &mut self.filter_temp,
++            pass_w,
++            pass_h,
++            dw as usize,
++            dh as usize,
++            128,
++        )?;
++        let pass_size: Size<DevicePixels> = size((pass_w as i32).into(), (pass_h as i32).into());
++        let sigma_mode = if first.mode == gpui::FILTER_MODE_VARIABLE_SEPARABLE {
++            2
++        } else {
++            1
++        };
++        self.encode_filter_copy(command_buffer, texture, &src, pass_size, source_rect, downsample)?;
++        let pass_f = [pass_w as f32, pass_h as f32];
++        self.encode_filter_blur(
++            command_buffer,
++            &src,
++            &temp,
++            pass_size,
++            first,
++            FilterBlurParams {
++                source_rect,
++                src_pass_size: pass_f,
++                axis_dir: [1.0, 0.0],
++                sigma: 0.0,
++                downsample,
++                sigma_mode,
++                pad: 0,
++            },
++        )?;
++        self.encode_filter_blur(
++            command_buffer,
++            &temp,
++            &src,
++            pass_size,
++            first,
++            FilterBlurParams {
++                source_rect,
++                src_pass_size: pass_f,
++                axis_dir: [0.0, 1.0],
++                sigma: 0.0,
++                downsample,
++                sigma_mode,
++                pad: 0,
++            },
++        )?;
++        let command_encoder = resume_command_encoder_for_texture(
++            command_buffer,
++            texture,
++            depth_texture,
++            viewport_size,
++        )?;
++        bind_scene_globals(&command_encoder, viewport_size, depth_scale);
++        let params = FilterCompositeParams {
++            source_rect,
++            pass_size: pass_f,
++            pad: [0.0; 2],
++        };
++        self.draw_filter_instances(
++            &self.filter_composite_pipeline_state,
++            group,
++            &params,
++            viewport_size,
++            &[&src],
++            &command_encoder,
++        )?;
++        command_encoder.setDepthStencilState(Some(&self.depth_test_state));
++        Ok(command_encoder)
++    }
++
++    fn encode_filter_copy(
++        &self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        drawable: &ProtocolObject<dyn MTLTexture>,
++        dst: &ProtocolObject<dyn MTLTexture>,
++        dst_size: Size<DevicePixels>,
++        source_rect: [f32; 4],
++        downsample: f32,
++    ) -> Result<()> {
++        let params = FilterCopyParams {
++            source_rect,
++            drawable_size: [drawable.width() as f32, drawable.height() as f32],
++            downsample,
++            pad: 0.0,
++        };
++        let enc = new_filter_pass_encoder(command_buffer, dst, dst_size)?;
++        enc.setRenderPipelineState(&self.filter_copy_pipeline_state);
++        unsafe {
++            enc.setFragmentTexture_atIndex(Some(drawable), 0);
++            enc.setFragmentBytes_length_atIndex(
++                ptr::NonNull::from(&params).cast(),
++                mem::size_of::<FilterCopyParams>(),
++                0,
++            );
++            enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
++        }
++        enc.endEncoding();
++        Ok(())
++    }
++
++    fn encode_filter_blur(
++        &self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        src: &ProtocolObject<dyn MTLTexture>,
++        dst: &ProtocolObject<dyn MTLTexture>,
++        dst_size: Size<DevicePixels>,
++        filter: &LayerFilter,
++        params: FilterBlurParams,
++    ) -> Result<()> {
++        let enc = new_filter_pass_encoder(command_buffer, dst, dst_size)?;
++        enc.setRenderPipelineState(&self.filter_gaussian_pipeline_state);
++        unsafe {
++            enc.setFragmentTexture_atIndex(Some(src), 0);
++            enc.setFragmentBytes_length_atIndex(
++                ptr::NonNull::from(filter).cast(),
++                mem::size_of::<LayerFilter>(),
++                0,
++            );
++            enc.setFragmentBytes_length_atIndex(
++                ptr::NonNull::from(&params).cast(),
++                mem::size_of::<FilterBlurParams>(),
++                1,
++            );
++            enc.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
++        }
++        enc.endEncoding();
++        Ok(())
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn encode_layer_filter_pyramid(
++        &self,
++        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++        drawable: &ProtocolObject<dyn MTLTexture>,
++        source_rect: [f32; 4],
++        base_ds: f32,
++        max_sigma: f32,
++        num_levels: usize,
++        dims: [(usize, usize); 4],
++        filter: &LayerFilter,
++        pyrs: [&ProtocolObject<dyn MTLTexture>; 4],
++        temp: &ProtocolObject<dyn MTLTexture>,
++    ) -> Result<()> {
++        let l0_size: Size<DevicePixels> =
++            size((dims[0].0 as i32).into(), (dims[0].1 as i32).into());
++        self.encode_filter_copy(command_buffer, drawable, pyrs[0], l0_size, source_rect, base_ds)?;
++
++        let level_sigmas = if num_levels == 3 {
++            [
++                0.0,
++                (max_sigma * 0.35) / 2.0,
++                (max_sigma * (1.0_f32 - 0.35 * 0.35).sqrt()) / 4.0,
++                0.0,
++            ]
++        } else {
++            [
++                0.0,
++                (max_sigma * 0.20) / 2.0,
++                (max_sigma * (0.50_f32 * 0.50 - 0.20 * 0.20).sqrt()) / 4.0,
++                (max_sigma * (1.0_f32 - 0.50 * 0.50).sqrt()) / 8.0,
++            ]
++        };
++        for (lvl, sigma) in level_sigmas.iter().enumerate().take(num_levels).skip(1) {
++            let curr_size: Size<DevicePixels> =
++                size((dims[lvl].0 as i32).into(), (dims[lvl].1 as i32).into());
++            self.encode_filter_blur(
++                command_buffer,
++                pyrs[lvl - 1],
++                temp,
++                curr_size,
++                filter,
++                FilterBlurParams {
++                    source_rect,
++                    src_pass_size: [dims[lvl - 1].0 as f32, dims[lvl - 1].1 as f32],
++                    axis_dir: [1.0, 0.0],
++                    sigma: *sigma * 2.0,
++                    downsample: 2.0,
++                    sigma_mode: 0,
++                    pad: 0,
++                },
++            )?;
++            self.encode_filter_blur(
++                command_buffer,
++                temp,
++                pyrs[lvl],
++                curr_size,
++                filter,
++                FilterBlurParams {
++                    source_rect,
++                    src_pass_size: [dims[lvl].0 as f32, dims[lvl].1 as f32],
++                    axis_dir: [0.0, 1.0],
++                    sigma: *sigma,
++                    downsample: 2.0,
++                    sigma_mode: 0,
++                    pad: 0,
++                },
++            )?;
++        }
++        Ok(())
++    }
++
++    fn draw_filter_instances<P>(
++        &self,
++        pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
++        filters: &[LayerFilter],
++        params: &P,
++        viewport_size: Size<DevicePixels>,
++        textures: &[&ProtocolObject<dyn MTLTexture>],
++        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    ) -> Result<()> {
++        if filters.is_empty() {
++            return Ok(());
++        }
++        let bytes_len = mem::size_of_val(filters);
++        let filter_buffer = unsafe {
++            self.device
++                .newBufferWithBytes_length_options(
++                    ptr::NonNull::new(filters.as_ptr() as *mut _).context("empty filter slice")?,
++                    bytes_len,
++                    MTLResourceOptions::StorageModeShared,
++                )
++                .context("allocating layer filter instance buffer")?
++        };
++        command_encoder.setRenderPipelineState(pipeline);
++        unsafe {
++            command_encoder.setVertexBuffer_offset_atIndex(
++                Some(&filter_buffer),
++                0,
++                LayerFilterInputIndex::Filters as usize,
++            );
++            command_encoder.setVertexBytes_length_atIndex(
++                ptr::NonNull::from(&viewport_size).cast(),
++                mem::size_of_val(&viewport_size),
++                GlobalInputIndex::ViewportSize as usize,
++            );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&filter_buffer),
++                0,
++                LayerFilterInputIndex::Filters as usize,
++            );
++            command_encoder.setFragmentBytes_length_atIndex(
++                ptr::NonNull::from(params).cast(),
++                mem::size_of::<P>(),
++                LayerFilterInputIndex::SourceRect as usize,
++            );
++            for (i, tex) in textures.iter().enumerate() {
++                command_encoder.setFragmentTexture_atIndex(Some(*tex), i);
++            }
++            command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
++                MTLPrimitiveType::TriangleStrip,
++                0,
++                4,
++                filters.len(),
++            );
++        }
++        Ok(())
++    }
++
+     fn draw_opaque_quads(
+         &self,
+         quad_count: usize,
+@@ -1347,12 +2016,95 @@ impl MetalRenderer {
+     }
+ }
+ 
++fn bind_scene_globals(
++    command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
++    viewport_size: Size<DevicePixels>,
++    depth_scale: f32,
++) {
++    unsafe {
++        command_encoder.setVertexBytes_length_atIndex(
++            ptr::NonNull::from(&viewport_size).cast(),
++            mem::size_of_val(&viewport_size),
++            GlobalInputIndex::ViewportSize as usize,
++        );
++        command_encoder.setVertexBytes_length_atIndex(
++            ptr::NonNull::from(&depth_scale).cast(),
++            mem::size_of_val(&depth_scale),
++            GlobalInputIndex::DepthScale as usize,
++        );
++    }
++}
++
++fn new_filter_pass_encoder(
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++    texture: &ProtocolObject<dyn MTLTexture>,
++    viewport_size: Size<DevicePixels>,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
++    let render_pass_descriptor = MTLRenderPassDescriptor::new();
++    let color_attachment = unsafe {
++        render_pass_descriptor
++            .colorAttachments()
++            .objectAtIndexedSubscript(0)
++    };
++    color_attachment.setTexture(Some(texture));
++    color_attachment.setStoreAction(MTLStoreAction::Store);
++    color_attachment.setLoadAction(MTLLoadAction::DontCare);
++    let command_encoder = command_buffer
++        .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
++        .context("creating filter pass render command encoder")?;
++    command_encoder.setViewport(MTLViewport {
++        originX: 0.0,
++        originY: 0.0,
++        width: i32::from(viewport_size.width) as f64,
++        height: i32::from(viewport_size.height) as f64,
++        znear: 0.0,
++        zfar: 1.0,
++    });
++    Ok(command_encoder)
++}
++
++fn resume_command_encoder_for_texture(
++    command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
++    texture: &ProtocolObject<dyn MTLTexture>,
++    depth_texture: &ProtocolObject<dyn MTLTexture>,
++    viewport_size: Size<DevicePixels>,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
++    let render_pass_descriptor = MTLRenderPassDescriptor::new();
++    let color_attachment = unsafe {
++        render_pass_descriptor
++            .colorAttachments()
++            .objectAtIndexedSubscript(0)
++    };
++    color_attachment.setTexture(Some(texture));
++    color_attachment.setStoreAction(MTLStoreAction::Store);
++    color_attachment.setLoadAction(MTLLoadAction::Load);
++
++    let depth_attachment = render_pass_descriptor.depthAttachment();
++    depth_attachment.setTexture(Some(depth_texture));
++    depth_attachment.setLoadAction(MTLLoadAction::Load);
++    depth_attachment.setStoreAction(MTLStoreAction::Store);
++
++    let command_encoder = command_buffer
++        .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
++        .context("resuming render command encoder")?;
++    command_encoder.setViewport(MTLViewport {
++        originX: 0.0,
++        originY: 0.0,
++        width: i32::from(viewport_size.width) as f64,
++        height: i32::from(viewport_size.height) as f64,
++        znear: 0.0,
++        zfar: 1.0,
++    });
++    Ok(command_encoder)
++}
++
+ fn new_command_encoder_for_texture(
+     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+     texture: &ProtocolObject<dyn MTLTexture>,
+     depth_texture: &ProtocolObject<dyn MTLTexture>,
+     viewport_size: Size<DevicePixels>,
+     clear_color: MTLClearColor,
++    preserve_depth: bool,
+ ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
+     let render_pass_descriptor = MTLRenderPassDescriptor::new();
+     // SAFETY: Index zero is within the render pass's color attachment array.
+@@ -1370,8 +2122,11 @@ fn new_command_encoder_for_texture(
+     depth_attachment.setTexture(Some(depth_texture));
+     depth_attachment.setLoadAction(MTLLoadAction::Clear);
+     depth_attachment.setClearDepth(0.0);
+-    // The depth buffer is only needed within this pass.
+-    depth_attachment.setStoreAction(MTLStoreAction::DontCare);
++    depth_attachment.setStoreAction(if preserve_depth {
++        MTLStoreAction::Store
++    } else {
++        MTLStoreAction::DontCare
++    });
+ 
+     let command_encoder = command_buffer
+         .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
+@@ -1458,6 +2213,198 @@ fn build_pipeline_state(
+         .with_context(|| format!("creating {label} render pipeline"))
+ }
+ 
++fn build_pipeline_state_no_depth(
++    device: &ProtocolObject<dyn MTLDevice>,
++    library: &ProtocolObject<dyn MTLLibrary>,
++    label: &str,
++    vertex_fn_name: &str,
++    fragment_fn_name: &str,
++    pixel_format: MTLPixelFormat,
++    blending: bool,
++) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
++    let vertex_fn = library
++        .newFunctionWithName(&NSString::from_str(vertex_fn_name))
++        .with_context(|| format!("locating vertex function {vertex_fn_name}"))?;
++    let fragment_fn = library
++        .newFunctionWithName(&NSString::from_str(fragment_fn_name))
++        .with_context(|| format!("locating fragment function {fragment_fn_name}"))?;
++
++    let descriptor = MTLRenderPipelineDescriptor::new();
++    descriptor.setLabel(Some(&NSString::from_str(label)));
++    descriptor.setVertexFunction(Some(vertex_fn.as_ref()));
++    descriptor.setFragmentFunction(Some(fragment_fn.as_ref()));
++    let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
++    color_attachment.setPixelFormat(pixel_format);
++    color_attachment.setBlendingEnabled(blending);
++
++    device
++        .newRenderPipelineStateWithDescriptor_error(&descriptor)
++        .with_context(|| format!("creating {label} render pipeline"))
++}
++
++#[repr(C)]
++struct FilterCopyParams {
++    source_rect: [f32; 4],
++    drawable_size: [f32; 2],
++    downsample: f32,
++    pad: f32,
++}
++
++#[repr(C)]
++struct FilterBlurParams {
++    source_rect: [f32; 4],
++    src_pass_size: [f32; 2],
++    axis_dir: [f32; 2],
++    sigma: f32,
++    downsample: f32,
++    sigma_mode: u32,
++    pad: u32,
++}
++
++#[repr(C)]
++struct FilterCompositeParams {
++    source_rect: [f32; 4],
++    pass_size: [f32; 2],
++    pad: [f32; 2],
++}
++
++#[repr(C)]
++struct FilterVariableCompositeParams {
++    source_rect: [f32; 4],
++    level_sizes: [[f32; 2]; 4],
++    max_lod: f32,
++    pad: [f32; 3],
++}
++
++fn filter_padded_rect(f: &LayerFilter, drawable_w: i64, drawable_h: i64) -> Option<[i64; 4]> {
++    let mask = f.content_mask.bounds;
++    let visible = f.bounds.intersect(&mask);
++    if visible.is_empty() {
++        return None;
++    }
++    let padding = (f.blur_radius * 3.0 + f.sample_expansion).ceil() + 4.0;
++    let mask_x0 = (mask.origin.x.0.floor() as i64).max(0);
++    let mask_y0 = (mask.origin.y.0.floor() as i64).max(0);
++    let mask_x1 = ((mask.origin.x.0 + mask.size.width.0).ceil() as i64).min(drawable_w);
++    let mask_y1 = ((mask.origin.y.0 + mask.size.height.0).ceil() as i64).min(drawable_h);
++    let x0 = ((visible.origin.x.0 - padding).floor() as i64).max(mask_x0);
++    let y0 = ((visible.origin.y.0 - padding).floor() as i64).max(mask_y0);
++    let x1 = (((visible.origin.x.0 + visible.size.width.0) + padding).ceil() as i64).min(mask_x1);
++    let y1 = (((visible.origin.y.0 + visible.size.height.0) + padding).ceil() as i64).min(mask_y1);
++    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
++}
++
++fn collect_filter_group(
++    scene: &Scene,
++    remaining_batches: &[PrimitiveBatch],
++    rendered: &mut [bool],
++    start_idx: usize,
++) -> Vec<LayerFilter> {
++    let first = scene.layer_filters[start_idx];
++    rendered[start_idx] = true;
++    let mut group = vec![first];
++    let first_is_variable = first.mode != gpui::FILTER_MODE_UNIFORM;
++    for j in (start_idx + 1)..scene.layer_filters.len() {
++        if rendered[j] {
++            continue;
++        }
++        if first_is_variable && group.len() >= 2 {
++            break;
++        }
++        let cand = scene.layer_filters[j];
++        if cand.mode != first.mode {
++            continue;
++        }
++        if !first_is_variable
++            && ((cand.blur_radius - first.blur_radius).abs() > 0.5
++                || (cand.downsample - first.downsample).abs() > 0.01)
++        {
++            continue;
++        }
++        let cand_vis = cand.bounds.intersect(&cand.content_mask.bounds);
++        if cand_vis.is_empty() {
++            rendered[j] = true;
++            continue;
++        }
++        if group.iter().any(|g| {
++            !g.bounds
++                .intersect(&g.content_mask.bounds)
++                .intersect(&cand_vis)
++                .is_empty()
++        }) {
++            continue;
++        }
++        let blocked = remaining_batches.iter().any(|b| {
++            batch_first_order(scene, b) < cand.order && batch_intersects_rect(scene, b, &cand_vis)
++        });
++        if !blocked {
++            rendered[j] = true;
++            group.push(cand);
++        }
++    }
++    group
++}
++
++fn batch_intersects_rect(
++    scene: &Scene,
++    batch: &PrimitiveBatch,
++    rect: &Bounds<ScaledPixels>,
++) -> bool {
++    match batch {
++        PrimitiveBatch::Shadows(range) => scene.shadows[range.clone()]
++            .iter()
++            .any(|s| s.color.a > 0.0 && !s.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::Quads(range) => scene.quads[range.clone()]
++            .iter()
++            .any(|q| !q.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::Paths(range) => scene.paths[range.clone()]
++            .iter()
++            .any(|p| !p.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::Underlines(range) => scene.underlines[range.clone()]
++            .iter()
++            .any(|u| !u.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::MonochromeSprites { range, .. } => scene.monochrome_sprites[range.clone()]
++            .iter()
++            .any(|s| !s.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::SubpixelSprites { range, .. } => scene.subpixel_sprites[range.clone()]
++            .iter()
++            .any(|s| !s.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::PolychromeSprites { range, .. } => scene.polychrome_sprites[range.clone()]
++            .iter()
++            .any(|s| !s.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::Surfaces(range) => scene.surfaces[range.clone()]
++            .iter()
++            .any(|s| !s.bounds.intersect(rect).is_empty()),
++        PrimitiveBatch::NativeViews(range) => scene.native_views[range.clone()]
++            .iter()
++            .any(|v| !v.bounds.intersect(rect).is_empty()),
++    }
++}
++
++fn batch_first_order(scene: &Scene, batch: &PrimitiveBatch) -> DrawOrder {
++    match batch {
++        PrimitiveBatch::Shadows(range) => scene.shadows[range.start].order,
++        PrimitiveBatch::Quads(range) => scene.quads[range.start].order,
++        PrimitiveBatch::Paths(range) => scene.paths[range.start].order,
++        PrimitiveBatch::Underlines(range) => scene.underlines[range.start].order,
++        PrimitiveBatch::MonochromeSprites { range, .. } => {
++            scene.monochrome_sprites[range.start].order
++        }
++        PrimitiveBatch::SubpixelSprites { range, .. } => scene.subpixel_sprites[range.start].order,
++        PrimitiveBatch::PolychromeSprites { range, .. } => {
++            scene.polychrome_sprites[range.start].order
++        }
++        PrimitiveBatch::Surfaces(range) => scene.surfaces[range.start].order,
++        PrimitiveBatch::NativeViews(range) => scene.native_views[range.start].order,
++    }
++}
++
++#[repr(C)]
++enum LayerFilterInputIndex {
++    Filters = 1,
++    SourceRect = 2,
++}
++
+ fn build_depth_stencil_state(
+     device: &ProtocolObject<dyn MTLDevice>,
+     write_depth: bool,
+diff --git a/crates/gpui_renderer_metal/src/shaders.metal b/crates/gpui_renderer_metal/src/shaders.metal
+index ee2276f..b91f656 100644
+--- a/crates/gpui_renderer_metal/src/shaders.metal
++++ b/crates/gpui_renderer_metal/src/shaders.metal
+@@ -1562,3 +1562,440 @@ bool has_border(Edges_ScaledPixels border_widths) {
+ bool is_shaped(Quad quad) {
+   return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
+ }
++
++struct FilterPassVarying {
++  float4 position [[position]];
++  float2 uv;
++};
++
++struct FilterCopyParams {
++  float4 source_rect;
++  float2 drawable_size;
++  float downsample;
++  float pad;
++};
++
++struct FilterBlurParams {
++  float4 source_rect;
++  float2 src_pass_size;
++  float2 axis_dir;
++  float sigma;
++  float downsample;
++  uint sigma_mode;
++  uint pad;
++};
++
++struct FilterCompositeParams {
++  float4 source_rect;
++  float2 pass_size;
++  float2 pad;
++};
++
++struct FilterVariableCompositeParams {
++  float4 source_rect;
++  float2 level_sizes[4];
++  float max_lod;
++  float pad0;
++  float pad1;
++  float pad2;
++};
++
++vertex FilterPassVarying filter_pass_vertex(uint vertex_id [[vertex_id]]) {
++  float2 uv = float2((vertex_id << 1) & 2, vertex_id & 2);
++  FilterPassVarying out;
++  out.position = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
++  out.uv = uv;
++  return out;
++}
++
++fragment float4 filter_copy_fragment(
++    FilterPassVarying input [[stage_in]],
++    texture2d<float> drawable [[texture(0)]],
++    constant FilterCopyParams *params_ptr [[buffer(0)]]) {
++  constexpr sampler linear_clamp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
++  FilterCopyParams p = *params_ptr;
++  float2 inv_drawable = 1.0 / max(p.drawable_size, float2(1.0));
++  float2 uv_min = (p.source_rect.xy + 0.5) * inv_drawable;
++  float2 uv_max = max((p.source_rect.xy + p.source_rect.zw - 0.5) * inv_drawable, uv_min);
++  float2 base_px = p.source_rect.xy + input.uv * p.source_rect.zw;
++  if (p.downsample >= 3.5) {
++    float2 o = float2(p.downsample * 0.25);
++    float4 s0 = drawable.sample(linear_clamp, clamp((base_px + float2(-o.x, -o.y)) * inv_drawable, uv_min, uv_max));
++    float4 s1 = drawable.sample(linear_clamp, clamp((base_px + float2(o.x, -o.y)) * inv_drawable, uv_min, uv_max));
++    float4 s2 = drawable.sample(linear_clamp, clamp((base_px + float2(-o.x, o.y)) * inv_drawable, uv_min, uv_max));
++    float4 s3 = drawable.sample(linear_clamp, clamp((base_px + float2(o.x, o.y)) * inv_drawable, uv_min, uv_max));
++    return (s0 + s1 + s2 + s3) * 0.25;
++  }
++  return drawable.sample(linear_clamp, clamp(base_px * inv_drawable, uv_min, uv_max));
++}
++
++static float2 pchip_tangent(float2 d_left, float2 d_right) {
++  float2 out = float2(0.0);
++  if (d_left.x * d_right.x > 0.0) {
++    out.x = (2.0 * d_left.x * d_right.x) / (d_left.x + d_right.x);
++  }
++  if (d_left.y * d_right.y > 0.0) {
++    out.y = (2.0 * d_left.y * d_right.y) / (d_left.y + d_right.y);
++  }
++  return out;
++}
++
++static float2 filter_gradient_eval(LayerFilter f, float2 pos_px) {
++  if (f.edge == 0u) {
++    return float2(1.0, 0.0);
++  }
++  float2 rn = clamp(
++      (pos_px - float2(f.bounds.origin.x, f.bounds.origin.y)) /
++          max(float2(f.bounds.size.width, f.bounds.size.height), float2(1.0)),
++      0.0,
++      1.0);
++  float g = f.edge == 1u ? rn.y : (f.edge == 2u ? 1.0 - rn.y : (f.edge == 3u ? rn.x : 1.0 - rn.x));
++
++  uint count = min(f.stop_count, 8u);
++  if (count < 2u) {
++    return float2(1.0 - g, 0.0);
++  }
++  if (g <= f.gradient_stops[0].position) {
++    return float2(f.gradient_stops[0].blur_weight, f.gradient_stops[0].fade_alpha);
++  }
++  if (g >= f.gradient_stops[count - 1u].position) {
++    return float2(
++        f.gradient_stops[count - 1u].blur_weight,
++        f.gradient_stops[count - 1u].fade_alpha);
++  }
++  for (uint i = 1u; i < count; i++) {
++    FilterGradientStop prev = f.gradient_stops[i - 1u];
++    FilterGradientStop curr = f.gradient_stops[i];
++    if (g <= curr.position || i == count - 1u) {
++      float h = max(curr.position - prev.position, 1e-4);
++      float2 y0 = float2(prev.blur_weight, prev.fade_alpha);
++      float2 y1 = float2(curr.blur_weight, curr.fade_alpha);
++      float2 d = (y1 - y0) / h;
++
++      float2 m0 = d;
++      if (i >= 2u) {
++        FilterGradientStop p2 = f.gradient_stops[i - 2u];
++        float hp = max(prev.position - p2.position, 1e-4);
++        m0 = pchip_tangent((y0 - float2(p2.blur_weight, p2.fade_alpha)) / hp, d);
++      }
++      float2 m1 = d;
++      if (i + 1u < count) {
++        FilterGradientStop n2 = f.gradient_stops[i + 1u];
++        float hn = max(n2.position - curr.position, 1e-4);
++        m1 = pchip_tangent(d, (float2(n2.blur_weight, n2.fade_alpha) - y1) / hn);
++      }
++
++      float u = clamp((g - prev.position) / h, 0.0, 1.0);
++      float u2 = u * u;
++      float u3 = u2 * u;
++      float4 basis = float4(
++          2.0 * u3 - 3.0 * u2 + 1.0,
++          u3 - 2.0 * u2 + u,
++          -2.0 * u3 + 3.0 * u2,
++          u3 - u2);
++      return clamp(
++          basis.x * y0 + basis.y * h * m0 + basis.z * y1 + basis.w * h * m1,
++          float2(0.0),
++          float2(1.0));
++    }
++  }
++  return float2(0.0);
++}
++
++static float4 sample_iir_gaussian_1d(
++    texture2d<float> tex,
++    float2 uv,
++    float2 axis,
++    float2 uv_min,
++    float2 uv_max,
++    float sigma) {
++  constexpr sampler linear_clamp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
++  float4 center = tex.sample(linear_clamp, clamp(uv, uv_min, uv_max));
++  if (sigma < 0.05) {
++    return center;
++  }
++  const int kHalf = 36;
++  float stride = max(1.0, 2.75 * sigma / float(kHalf));
++  float inv2s2 = 1.0 / (2.0 * sigma * sigma);
++  float g1 = exp(-stride * stride * inv2s2);
++  float g2 = g1 * g1;
++
++  float4 acc = center;
++  float wsum = 1.0;
++  float w = 1.0;
++
++  if (stride <= 1.05) {
++    for (int i = 0; i < 18; i++) {
++      float d1 = float(i * 2 + 1) * stride;
++      if (d1 > 2.75 * sigma) {
++        break;
++      }
++      w *= g1;
++      g1 *= g2;
++      float w1 = w;
++
++      float d2 = float(i * 2 + 2) * stride;
++      float w2 = 0.0;
++      if (d2 <= 2.75 * sigma) {
++        w *= g1;
++        g1 *= g2;
++        w2 = w;
++      }
++
++      float w_pair = w1 + w2;
++      float d_pair = (d1 * w1 + d2 * w2) / max(w_pair, 1e-6);
++      float2 off = axis * d_pair;
++      float2 sp = uv + off;
++      float2 sm = uv - off;
++      if (sp.x >= uv_min.x && sp.x <= uv_max.x && sp.y >= uv_min.y && sp.y <= uv_max.y) {
++        acc += tex.sample(linear_clamp, sp) * w_pair;
++        wsum += w_pair;
++      }
++      if (sm.x >= uv_min.x && sm.x <= uv_max.x && sm.y >= uv_min.y && sm.y <= uv_max.y) {
++        acc += tex.sample(linear_clamp, sm) * w_pair;
++        wsum += w_pair;
++      }
++    }
++  } else {
++    for (int i = 1; i <= kHalf; i++) {
++      float d = float(i) * stride;
++      if (d > 2.75 * sigma) {
++        break;
++      }
++      w *= g1;
++      g1 *= g2;
++      float2 off = axis * d;
++      float2 sp = uv + off;
++      float2 sm = uv - off;
++      if (sp.x >= uv_min.x && sp.x <= uv_max.x && sp.y >= uv_min.y && sp.y <= uv_max.y) {
++        acc += tex.sample(linear_clamp, sp) * w;
++        wsum += w;
++      }
++      if (sm.x >= uv_min.x && sm.x <= uv_max.x && sm.y >= uv_min.y && sm.y <= uv_max.y) {
++        acc += tex.sample(linear_clamp, sm) * w;
++        wsum += w;
++      }
++    }
++  }
++  return acc / wsum;
++}
++
++static float3 apply_blur_dither(float3 rgb, float2 pos) {
++  float n1 = fract(52.9829189 * fract(dot(pos, float2(0.06711056, 0.00583715))));
++  float n2 = fract(52.9829189 * fract(dot(pos + float2(1.0, 0.0), float2(0.06711056, 0.00583715))));
++  return saturate(rgb + (n1 - n2) / 255.0);
++}
++
++static float3 apply_color_matrix(float3 rgb, FilterColorMatrix m, float weight) {
++  float4 v = float4(rgb, 1.0);
++  float3 out_rgb = float3(
++      dot(v, float4(m.rows[0][0], m.rows[0][1], m.rows[0][2], m.rows[0][3])) + m.offset[0],
++      dot(v, float4(m.rows[1][0], m.rows[1][1], m.rows[1][2], m.rows[1][3])) + m.offset[1],
++      dot(v, float4(m.rows[2][0], m.rows[2][1], m.rows[2][2], m.rows[2][3])) + m.offset[2]);
++  return saturate(mix(rgb, out_rgb, weight));
++}
++
++fragment float4 filter_gaussian_fragment(
++    FilterPassVarying input [[stage_in]],
++    texture2d<float> src [[texture(0)]],
++    constant LayerFilter *filter_ptr [[buffer(0)]],
++    constant FilterBlurParams *params_ptr [[buffer(1)]]) {
++  LayerFilter f = *filter_ptr;
++  FilterBlurParams p = *params_ptr;
++  float2 tex_size = max(float2(src.get_width(), src.get_height()), float2(1.0));
++  float2 uv_min = 0.5 / tex_size;
++  float2 uv_max = max((p.src_pass_size - 0.5) / tex_size, uv_min);
++  float2 uv = clamp(input.uv * (p.src_pass_size / tex_size), uv_min, uv_max);
++  float sigma;
++  if (p.sigma_mode == 0u) {
++    sigma = p.sigma;
++  } else if (p.sigma_mode == 2u) {
++    float2 pos_px = p.source_rect.xy + input.uv * p.source_rect.zw;
++    sigma = (f.blur_radius * filter_gradient_eval(f, pos_px).x) / max(p.downsample, 1.0);
++  } else {
++    sigma = f.blur_radius / max(p.downsample, 1.0);
++  }
++  return sample_iir_gaussian_1d(src, uv, p.axis_dir / tex_size, uv_min, uv_max, sigma);
++}
++
++struct LayerFilterVertexOutput {
++  float4 position [[position]];
++  uint instance_id [[flat]];
++};
++
++struct LayerFilterFragmentInput {
++  float4 position [[position]];
++  uint instance_id [[flat]];
++};
++
++vertex LayerFilterVertexOutput filter_composite_vertex(
++    uint vertex_id [[vertex_id]],
++    uint instance_id [[instance_id]],
++    constant LayerFilter *filters [[buffer(LayerFilterInputIndex_Filters)]],
++    constant Size_DevicePixels *viewport_size [[buffer(GlobalInputIndex_ViewportSize)]]) {
++  float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
++  LayerFilter f = filters[instance_id];
++  ClippedVertex clipped = clip_to_mask(unit_vertex, f.bounds, f.content_mask.bounds);
++  float4 device_position = to_device_position_impl(clipped.position, viewport_size);
++  return LayerFilterVertexOutput{
++      device_position,
++      instance_id};
++}
++
++static float filter_shape_sdf(float2 pos, Bounds_ScaledPixels bounds, Corners_ScaledPixels radii) {
++  float2 half_size = float2(bounds.size.width, bounds.size.height) * 0.5;
++  float2 center = float2(bounds.origin.x, bounds.origin.y) + half_size;
++  float2 center_to_point = pos - center;
++  float corner_radius = pick_corner_radius(center_to_point, radii);
++  if (corner_radius <= 0.0) {
++    return quad_sdf(pos, bounds, radii);
++  }
++  float2 corner_to_point = fabs(center_to_point) - half_size;
++  return quad_sdf_continuous(corner_to_point, half_size, corner_radius, 0.6);
++}
++
++static float4 shade_filter_pixel(
++    LayerFilter f,
++    float2 pos,
++    float4 sampled,
++    float t,
++    float fade_a,
++    float shape_aa) {
++  float3 rgb = sampled.a > 0.001 ? sampled.rgb / sampled.a : float3(0.0);
++  float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
++  float4 tint = float4(f.tint_color[0], f.tint_color[1], f.tint_color[2], f.tint_color[3]);
++  if (f.edge != 0u) {
++    rgb = mix(float3(luma), rgb, mix(1.0, f.saturation, t));
++    rgb = saturate(rgb + f.brightness * t);
++    rgb = apply_color_matrix(rgb, f.color_matrix, t);
++    float scrim = fade_a * tint.a;
++    if (scrim > 0.0) {
++      rgb = mix(rgb, tint.rgb, scrim);
++    }
++    rgb = apply_blur_dither(rgb, pos);
++    float edge_blend = smoothstep(0.0, 0.06, max(t, scrim));
++    return float4(rgb, shape_aa * edge_blend);
++  }
++  rgb = mix(float3(luma), rgb, f.saturation);
++  rgb = saturate(rgb + f.brightness);
++  rgb = apply_color_matrix(rgb, f.color_matrix, 1.0);
++  rgb = mix(rgb, tint.rgb, tint.a);
++  rgb = apply_blur_dither(rgb, pos);
++  return float4(rgb, shape_aa);
++}
++
++fragment float4 filter_composite_fragment(
++    LayerFilterFragmentInput input [[stage_in]],
++    constant LayerFilter *filters [[buffer(LayerFilterInputIndex_Filters)]],
++    constant FilterCompositeParams *params_ptr [[buffer(LayerFilterInputIndex_SourceRect)]],
++    texture2d<float> tex_blurred [[texture(0)]]) {
++  constexpr sampler linear_clamp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
++  LayerFilter f = filters[input.instance_id];
++  FilterCompositeParams p = *params_ptr;
++  float2 pos = input.position.xy;
++  float shape_aa = saturate(0.5 - filter_shape_sdf(pos, f.bounds, f.corner_radii));
++  if (shape_aa <= 0.0) {
++    discard_fragment();
++  }
++
++  float2 tex_size = max(float2(tex_blurred.get_width(), tex_blurred.get_height()), float2(1.0));
++  float2 uv_min = 0.5 / tex_size;
++  float2 uv_max = max((p.pass_size - 0.5) / tex_size, uv_min);
++  float2 uv_scale = p.pass_size / tex_size;
++
++  float content_scale = f.content_scale > 0.0 ? f.content_scale : 1.0;
++  float2 sample_pos = pos;
++  float scaled_aa = 1.0;
++  if (abs(content_scale - 1.0) > 0.0005) {
++    float2 center = float2(
++        f.bounds.origin.x + f.bounds.size.width * 0.5,
++        f.bounds.origin.y + f.bounds.size.height * 0.5);
++    sample_pos = center + (pos - center) / content_scale;
++    scaled_aa = saturate(0.5 - filter_shape_sdf(sample_pos, f.bounds, f.corner_radii));
++    if (scaled_aa <= 0.0) {
++      float4 tint = float4(f.tint_color[0], f.tint_color[1], f.tint_color[2], f.tint_color[3]);
++      return float4(tint.rgb, shape_aa);
++    }
++  }
++
++  float2 norm_uv = (sample_pos - p.source_rect.xy) / max(p.source_rect.zw, float2(1.0));
++  float4 sampled = tex_blurred.sample(linear_clamp, clamp(norm_uv * uv_scale, uv_min, uv_max));
++
++  if (f.sample_expansion > 0.5 && f.blur_radius > 0.5) {
++    float2 center = float2(
++        f.bounds.origin.x + f.bounds.size.width * 0.5,
++        f.bounds.origin.y + f.bounds.size.height * 0.5);
++    float2 half_size = max(float2(f.bounds.size.width, f.bounds.size.height) * 0.5, float2(1.0));
++    float2 norm_dir = (sample_pos - center) / half_size;
++    float edge_factor = smoothstep(0.2, 1.0, length(norm_dir));
++    float2 expanded_norm =
++        (sample_pos + norm_dir * (f.sample_expansion * edge_factor) - p.source_rect.xy) /
++        max(p.source_rect.zw, float2(1.0));
++    float4 bleed =
++        tex_blurred.sample(linear_clamp, clamp(expanded_norm * uv_scale, uv_min, uv_max));
++    sampled = mix(sampled, bleed, 0.35 * edge_factor);
++  }
++
++  float2 grad = f.edge != 0u ? filter_gradient_eval(f, pos) : float2(1.0, 0.0);
++  float4 shaded = shade_filter_pixel(f, pos, sampled, saturate(grad.x), saturate(grad.y), shape_aa);
++  if (scaled_aa < 1.0) {
++    float4 tint = float4(f.tint_color[0], f.tint_color[1], f.tint_color[2], f.tint_color[3]);
++    shaded.rgb = mix(tint.rgb, shaded.rgb, scaled_aa);
++  }
++  return shaded;
++}
++
++static float4 sample_pyramid_level(
++    texture2d<float> tex,
++    float2 norm_uv,
++    float2 level_size) {
++  constexpr sampler linear_clamp(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
++  float2 tex_size = max(float2(tex.get_width(), tex.get_height()), float2(1.0));
++  float2 uv_min = 0.5 / tex_size;
++  float2 uv_max = max((level_size - 0.5) / tex_size, uv_min);
++  return tex.sample(linear_clamp, clamp(norm_uv * (level_size / tex_size), uv_min, uv_max));
++}
++
++fragment float4 filter_variable_composite_fragment(
++    LayerFilterFragmentInput input [[stage_in]],
++    constant LayerFilter *filters [[buffer(LayerFilterInputIndex_Filters)]],
++    constant FilterVariableCompositeParams *params_ptr [[buffer(LayerFilterInputIndex_SourceRect)]],
++    texture2d<float> pyr0 [[texture(0)]],
++    texture2d<float> pyr1 [[texture(1)]],
++    texture2d<float> pyr2 [[texture(2)]],
++    texture2d<float> pyr3 [[texture(3)]]) {
++  LayerFilter f = filters[input.instance_id];
++  FilterVariableCompositeParams p = *params_ptr;
++  float2 pos = input.position.xy;
++  float shape_aa = saturate(0.5 - filter_shape_sdf(pos, f.bounds, f.corner_radii));
++  if (shape_aa <= 0.0) {
++    discard_fragment();
++  }
++
++  float2 grad = filter_gradient_eval(f, pos);
++  float t = saturate(grad.x);
++  float2 norm_uv = (pos - p.source_rect.xy) / max(p.source_rect.zw, float2(1.0));
++  float4 s0 = sample_pyramid_level(pyr0, norm_uv, p.level_sizes[0]);
++  float4 sampled;
++  if (t <= 0.001) {
++    sampled = s0;
++  } else if (p.max_lod <= 2.5) {
++    float4 s1 = sample_pyramid_level(pyr1, norm_uv, p.level_sizes[1]);
++    sampled = t <= 0.35
++        ? mix(s0, s1, t / 0.35)
++        : mix(s1, sample_pyramid_level(pyr2, norm_uv, p.level_sizes[2]), saturate((t - 0.35) / 0.65));
++  } else if (t <= 0.20) {
++    sampled = mix(s0, sample_pyramid_level(pyr1, norm_uv, p.level_sizes[1]), t / 0.20);
++  } else if (t <= 0.50) {
++    sampled = mix(
++        sample_pyramid_level(pyr1, norm_uv, p.level_sizes[1]),
++        sample_pyramid_level(pyr2, norm_uv, p.level_sizes[2]),
++        (t - 0.20) / 0.30);
++  } else {
++    sampled = mix(
++        sample_pyramid_level(pyr2, norm_uv, p.level_sizes[2]),
++        sample_pyramid_level(pyr3, norm_uv, p.level_sizes[3]),
++        saturate((t - 0.50) / 0.50));
++  }
++  return shade_filter_pixel(f, pos, sampled, t, saturate(grad.y), shape_aa);
++}

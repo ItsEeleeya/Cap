@@ -206,7 +206,7 @@ fn append_point(points: &mut Vec<Pt>, at: Pt) {
 /// on a seam added halfway along its last segment, where the next run
 /// starts. Both ends there are butt caps square to the same direction, so a
 /// translucent highlighter is painted once across the seam, with no gap.
-fn seal_runs(points: &mut Vec<Pt>, from: &mut usize, width: f32, sealed: &mut Vec<Path<Pixels>>) {
+fn seal_runs(points: &mut Vec<Pt>, from: &mut usize, width: f32, sealed: &mut Vec<Path>) {
     while points.len() - *from >= CHUNK {
         let seam = *from + CHUNK - 1;
         let (before, after) = (points[seam - 1], points[seam]);
@@ -225,7 +225,7 @@ fn seal_runs(points: &mut Vec<Pt>, from: &mut usize, width: f32, sealed: &mut Ve
 }
 
 /// The run after the sealed ones, round at the stroke's end.
-fn last_run(points: &[Pt], from: usize, width: f32) -> Option<Path<Pixels>> {
+fn last_run(points: &[Pt], from: usize, width: f32) -> Option<Path> {
     line_path(&points[from..], width, start_cap(from), LineCap::Round)
 }
 
@@ -241,7 +241,7 @@ fn start_cap(from: usize) -> LineCap {
 struct Stroke {
     tool: Tool,
     color: u32,
-    paths: Vec<Path<Pixels>>,
+    paths: Vec<Path>,
     done: Instant,
     fades: bool,
 }
@@ -255,7 +255,7 @@ struct Draft {
     points: Vec<Pt>,
     current: Pt,
     straight: bool,
-    sealed: Vec<Path<Pixels>>,
+    sealed: Vec<Path>,
     sealed_from: usize,
 }
 
@@ -282,7 +282,7 @@ impl Draft {
     }
 
     /// The freehand run after the sealed ones, ending at the pointer.
-    fn tail(&self) -> Option<Path<Pixels>> {
+    fn tail(&self) -> Option<Path> {
         let mut run = self.points[self.sealed_from..].to_vec();
         if run.last() != Some(&self.current) {
             run.push(self.current);
@@ -299,7 +299,7 @@ impl Draft {
         self.tool.freehand() && !self.straight
     }
 
-    fn into_paths(self) -> Option<Vec<Path<Pixels>>> {
+    fn into_paths(self) -> Option<Vec<Path>> {
         if self.uses_sealed() {
             let tail = self.tail();
             let mut paths = self.sealed;
@@ -469,15 +469,18 @@ fn stroke_builder(width: f32) -> PathBuilder {
     stroke_builder_capped(width, LineCap::Round, LineCap::Round)
 }
 
-fn stroke_builder_capped(width: f32, start: LineCap, end: LineCap) -> PathBuilder {
-    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(
-        StrokeOptions::default()
-            .with_line_width(width)
-            .with_start_cap(start)
-            .with_end_cap(end)
-            .with_line_join(LineJoin::Round)
-            .with_tolerance(STROKE_TOLERANCE),
-    ))
+fn stroke_builder_capped(width: f32, start: LineCap, _end: LineCap) -> PathBuilder {
+    let line_cap = match start {
+        LineCap::Butt => gpui::LineCap::Butt,
+        LineCap::Round => gpui::LineCap::Round,
+        LineCap::Square => gpui::LineCap::Square,
+    };
+    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(gpui::StrokeOptions {
+        line_width: width,
+        line_cap,
+        line_join: gpui::LineJoin::Round,
+        ..Default::default()
+    }))
 }
 
 fn ink_color(tool: Tool, color: u32, opacity: f32) -> Hsla {
@@ -531,7 +534,7 @@ pub fn simplify(points: &[Pt], tolerance: f32) -> Vec<Pt> {
 }
 
 /// One run of a line. A single point is a dot.
-fn line_path(points: &[Pt], width: f32, start: LineCap, end: LineCap) -> Option<Path<Pixels>> {
+fn line_path(points: &[Pt], width: f32, start: LineCap, end: LineCap) -> Option<Path> {
     let points = simplify(points, SIMPLIFY_TOLERANCE);
     let first = *points.first()?;
     let mut builder = stroke_builder_capped(width, start, end);
@@ -545,7 +548,7 @@ fn line_path(points: &[Pt], width: f32, start: LineCap, end: LineCap) -> Option<
     builder.build().ok()
 }
 
-fn build_paths(shape: &Shape, tool: Tool) -> Vec<Path<Pixels>> {
+fn build_paths(shape: &Shape, tool: Tool) -> Vec<Path> {
     let width = tool.width();
     match shape {
         Shape::Line(points) => {
@@ -1032,7 +1035,7 @@ fn open_panel<V: Render + 'static>(
     cx: &mut App,
 ) -> Option<WindowHandle<V>> {
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
                     origin: point(px(0.), px(0.)),
@@ -1196,7 +1199,7 @@ mod tests {
         assert_eq!(opacity_after(HOLD + FADE), None);
     }
 
-    fn painted_area(paths: &[Path<Pixels>]) -> f32 {
+    fn painted_area(paths: &[Path]) -> f32 {
         paths
             .iter()
             .flat_map(|path| path.vertices.chunks(3))

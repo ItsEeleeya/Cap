@@ -17,7 +17,6 @@ pub const SIDECAR_FILE: &str = "canvas-edit.json";
 pub const MAX_CANVAS: u32 = 16_384;
 const SIDECAR_VERSION: u32 = 1;
 
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IRect {
     pub x: i64,
@@ -57,7 +56,10 @@ impl IRect {
     }
 
     pub fn expands(&self, size: (u32, u32)) -> bool {
-        self.x < 0 || self.y < 0 || self.right() > i64::from(size.0) || self.bottom() > i64::from(size.1)
+        self.x < 0
+            || self.y < 0
+            || self.right() > i64::from(size.0)
+            || self.bottom() > i64::from(size.1)
     }
 }
 
@@ -193,7 +195,6 @@ pub fn orient_affine(size: (u32, u32), quarter_turns: u8, flip_h: bool, flip_v: 
     flip.after(&turn)
 }
 
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanvasLayer {
@@ -319,7 +320,10 @@ impl CanvasEdit {
         self.quarter_turns %= 4;
         self.layers.retain(|layer| is_bundle_file_name(&layer.file));
         self.crop = self.crop.filter(|crop| {
-            crop.width > 0 && crop.height > 0 && crop.width <= MAX_CANVAS && crop.height <= MAX_CANVAS
+            crop.width > 0
+                && crop.height > 0
+                && crop.width <= MAX_CANVAS
+                && crop.height <= MAX_CANVAS
         });
         self.resize = self
             .resize
@@ -336,11 +340,12 @@ pub fn is_bundle_file_name(name: &str) -> bool {
         && !name.starts_with('.')
 }
 
-
 pub fn composed_bounds(original: (u32, u32), layers: &[((u32, u32), i64, i64)]) -> IRect {
-    layers.iter().fold(IRect::of_size(original), |bounds, (size, x, y)| {
-        bounds.union(&IRect::new(*x, *y, size.0, size.1))
-    })
+    layers
+        .iter()
+        .fold(IRect::of_size(original), |bounds, (size, x, y)| {
+            bounds.union(&IRect::new(*x, *y, size.0, size.1))
+        })
 }
 
 pub struct CanvasOutput {
@@ -348,7 +353,12 @@ pub struct CanvasOutput {
     pub transform: Affine,
 }
 
-pub fn plan(original: (u32, u32), layers: &[((u32, u32), i64, i64)], edit: &CanvasEdit, inset: u32) -> ((u32, u32), Affine) {
+pub fn plan(
+    original: (u32, u32),
+    layers: &[((u32, u32), i64, i64)],
+    edit: &CanvasEdit,
+    inset: u32,
+) -> ((u32, u32), Affine) {
     let bounds = composed_bounds(original, layers);
     let mut transform = Affine::translate(-bounds.x as f64, -bounds.y as f64);
     let composed = (bounds.width, bounds.height);
@@ -543,9 +553,7 @@ pub fn edge_color(image: &RgbaImage) -> Rgba<u8> {
 }
 
 fn differs(a: &Rgba<u8>, b: &Rgba<u8>) -> bool {
-    a.0.iter()
-        .zip(b.0.iter())
-        .any(|(x, y)| x.abs_diff(*y) > 24)
+    a.0.iter().zip(b.0.iter()).any(|(x, y)| x.abs_diff(*y) > 24)
 }
 
 pub fn content_bounds(image: &RgbaImage, background: Rgba<u8>) -> Option<IRect> {
@@ -588,7 +596,6 @@ pub fn balanced_rect(size: (u32, u32), content: IRect) -> IRect {
         content.height + (margin * 2) as u32,
     )
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CropRatio {
@@ -851,21 +858,36 @@ pub fn turn_rect(rect: IRect, canvas: (u32, u32), clockwise: bool) -> IRect {
 
 pub fn flip_rect(rect: IRect, canvas: (u32, u32), horizontal: bool) -> IRect {
     if horizontal {
-        IRect::new(i64::from(canvas.0) - rect.right(), rect.y, rect.width, rect.height)
+        IRect::new(
+            i64::from(canvas.0) - rect.right(),
+            rect.y,
+            rect.width,
+            rect.height,
+        )
     } else {
-        IRect::new(rect.x, i64::from(canvas.1) - rect.bottom(), rect.width, rect.height)
+        IRect::new(
+            rect.x,
+            i64::from(canvas.1) - rect.bottom(),
+            rect.width,
+            rect.height,
+        )
     }
 }
 
 pub fn locked_size(from: (u32, u32), width: Option<u32>, height: Option<u32>) -> (u32, u32) {
     let aspect = f64::from(from.0.max(1)) / f64::from(from.1.max(1));
     match (width, height) {
-        (Some(w), _) => (w.clamp(1, MAX_CANVAS), ((f64::from(w) / aspect).round() as u32).clamp(1, MAX_CANVAS)),
-        (None, Some(h)) => (((f64::from(h) * aspect).round() as u32).clamp(1, MAX_CANVAS), h.clamp(1, MAX_CANVAS)),
+        (Some(w), _) => (
+            w.clamp(1, MAX_CANVAS),
+            ((f64::from(w) / aspect).round() as u32).clamp(1, MAX_CANVAS),
+        ),
+        (None, Some(h)) => (
+            ((f64::from(h) * aspect).round() as u32).clamp(1, MAX_CANVAS),
+            h.clamp(1, MAX_CANVAS),
+        ),
         (None, None) => from,
     }
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -1074,7 +1096,12 @@ mod tests {
             image: (600, 300),
         };
         let start = IRect::of_size((600, 300));
-        let rect = drag_handle(start, Handle::new(false, false, true, false), (100., 0.), rules);
+        let rect = drag_handle(
+            start,
+            Handle::new(false, false, true, false),
+            (100., 0.),
+            rules,
+        );
         assert_eq!(rect, IRect::new(0, 0, 700, 300));
         assert!(rect.expands((600, 300)));
 
@@ -1131,7 +1158,11 @@ mod tests {
                 assert_eq!(out.image.dimensions(), turned_size((3, 2), turns));
                 let (x, y) = out.transform.apply((0.5, 0.5));
                 let pixel = out.image.get_pixel(x.floor() as u32, y.floor() as u32);
-                assert_eq!(pixel.0, [255, 0, 0, 255], "turns {turns} flip {flip_h} {flip_v}");
+                assert_eq!(
+                    pixel.0,
+                    [255, 0, 0, 255],
+                    "turns {turns} flip {flip_h} {flip_v}"
+                );
             }
         }
     }
@@ -1177,8 +1208,14 @@ mod tests {
         assert_eq!(CropRatio::Freeform.value((600, 300)), None);
         assert_eq!(CropRatio::Original.value((600, 300)), Some(2.));
         assert_eq!(CropRatio::Fixed(16, 9).value((1, 1)), Some(16. / 9.));
-        assert_eq!(fit_ratio(IRect::of_size((600, 300)), 1.), IRect::new(150, 0, 300, 300));
-        assert_eq!(fit_ratio(IRect::of_size((300, 600)), 3. / 2.), IRect::new(0, 200, 300, 200));
+        assert_eq!(
+            fit_ratio(IRect::of_size((600, 300)), 1.),
+            IRect::new(150, 0, 300, 300)
+        );
+        assert_eq!(
+            fit_ratio(IRect::of_size((300, 600)), 3. / 2.),
+            IRect::new(0, 200, 300, 200)
+        );
         assert_eq!(
             CropRatio::PRESETS,
             [(1, 1), (5, 4), (7, 5), (4, 3), (3, 2), (16, 9)]
@@ -1195,7 +1232,12 @@ mod tests {
             image: (1600, 900),
         };
         let start = IRect::of_size((1600, 900));
-        let rect = drag_handle(start, Handle::new(false, false, true, true), (-400., -50.), rules);
+        let rect = drag_handle(
+            start,
+            Handle::new(false, false, true, true),
+            (-400., -50.),
+            rules,
+        );
         let ratio = f64::from(rect.width) / f64::from(rect.height);
         assert!((ratio - 16. / 9.).abs() < 0.01, "{rect:?}");
         assert_eq!((rect.x, rect.y), (0, 0));
@@ -1247,7 +1289,10 @@ mod tests {
         for handle in Handle::ALL {
             for delta in [(-50., -50.), (50., 50.), (1., -1.)] {
                 let rect = drag_handle(start, handle, delta, rules);
-                assert!(rect.width >= 1 && rect.height >= 1, "{handle:?} {delta:?} {rect:?}");
+                assert!(
+                    rect.width >= 1 && rect.height >= 1,
+                    "{handle:?} {delta:?} {rect:?}"
+                );
             }
         }
         let moved = move_crop(IRect::new(0, 0, 3, 2), (10., 10.), rules);
@@ -1323,7 +1368,10 @@ mod tests {
                 image.put_pixel(x, y, Rgba([0, 0, 0, 255]));
             }
         }
-        let rect = balanced_rect((100, 60), content_bounds(&image, edge_color(&image)).unwrap());
+        let rect = balanced_rect(
+            (100, 60),
+            content_bounds(&image, edge_color(&image)).unwrap(),
+        );
         assert_eq!(rect, IRect::new(0, 10, 60, 40));
 
         let edit = CanvasEdit {

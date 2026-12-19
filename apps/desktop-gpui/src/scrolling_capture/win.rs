@@ -32,8 +32,10 @@ pub fn pointer_inside(display: &DisplayId, local: Rect) -> bool {
     let Some(display) = scap_targets::Display::from_id(display) else {
         return false;
     };
-    let (Some(physical), Some(logical)) = (display.raw_handle().physical_bounds(), display.logical_size())
-    else {
+    let (Some(physical), Some(logical)) = (
+        display.raw_handle().physical_bounds(),
+        display.logical_size(),
+    ) else {
         return false;
     };
     let scale = physical.size().width() / logical.width();

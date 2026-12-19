@@ -615,7 +615,10 @@ fn lost_project(bundle: &Path) -> bool {
 }
 
 pub(crate) fn project_appeared(bundle: &Path) -> bool {
-    bundle.join("project-config.json").try_exists().unwrap_or(true)
+    bundle
+        .join("project-config.json")
+        .try_exists()
+        .unwrap_or(true)
         || needs_saved_project(&super::output::edited_path(bundle))
 }
 

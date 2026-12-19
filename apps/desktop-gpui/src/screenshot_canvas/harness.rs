@@ -109,9 +109,16 @@ fn mark(step: &Step) {
         return;
     };
     let label = format!("{step:?}").to_ascii_lowercase();
-    let label: String = label.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+    let label: String = label
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
     use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{seconds:.6} {label}");
     }
 }
@@ -124,8 +131,7 @@ fn host_seconds() -> Option<f64> {
         libc::mach_timebase_info(&mut info);
         libc::mach_absolute_time()
     };
-    (info.denom != 0)
-        .then(|| ticks as f64 * f64::from(info.numer) / f64::from(info.denom) / 1e9)
+    (info.denom != 0).then(|| ticks as f64 * f64::from(info.numer) / f64::from(info.denom) / 1e9)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -146,23 +152,31 @@ impl ScreenshotEditorWindow {
         cx.spawn_in(window, async move |this, cx| {
             for step in steps {
                 if let Step::Wait(ms) = step {
-                    cx.background_executor().timer(Duration::from_millis(ms)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(ms))
+                        .await;
                     continue;
                 }
                 cx.background_executor().timer(STEP_GAP).await;
                 for _ in 0..40 {
                     let busy = this
-                        .update(cx, |this, _| this.canvas.reloading || this.canvas.output.busy)
+                        .update(cx, |this, _| {
+                            this.canvas.reloading || this.canvas.output.busy
+                        })
                         .unwrap_or(false);
                     if !busy {
                         break;
                     }
-                    cx.background_executor().timer(Duration::from_millis(250)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
                 }
                 tracing::info!(?step, "canvas harness step");
                 mark(&step);
                 if this
-                    .update_in(cx, |this, window, cx| this.run_harness_step(step, window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        this.run_harness_step(step, window, cx)
+                    })
                     .is_err()
                 {
                     return;
@@ -200,7 +214,9 @@ impl ScreenshotEditorWindow {
             Step::Rotate => self.harness_crop_action(true, window, cx),
             Step::Flip => self.harness_crop_action(false, window, cx),
             Step::Commit => self.commit_crop_mode(window, cx),
-            Step::Add(path) => self.add_image_layer(path, None, super::model::Side::Bottom, window, cx),
+            Step::Add(path) => {
+                self.add_image_layer(path, None, super::model::Side::Bottom, window, cx)
+            }
             Step::Move(side) => {
                 if let Some(index) = Side::ALL.iter().position(|s| *s == side) {
                     self.commit_move_menu(index, window, cx);
@@ -282,7 +298,9 @@ mod tests {
 
     #[test]
     fn steps_parse_in_order_and_skip_unknown_ones() {
-        let steps = parse("background,crop,expand,nope,commit,add=/tmp/a.png,move=right,align=02,ratio=3,save=jpeg:/tmp/out,wait=250,done");
+        let steps = parse(
+            "background,crop,expand,nope,commit,add=/tmp/a.png,move=right,align=02,ratio=3,save=jpeg:/tmp/out,wait=250,done",
+        );
         assert_eq!(steps.len(), 11);
         assert_eq!(steps[9], Step::Wait(250));
         assert_eq!(steps[10], Step::Done);
@@ -293,7 +311,10 @@ mod tests {
         assert_eq!(steps[7], Step::Ratio(3));
         assert_eq!(
             steps[8],
-            Step::Save(super::super::output::SaveFormat::Jpeg, PathBuf::from("/tmp/out"))
+            Step::Save(
+                super::super::output::SaveFormat::Jpeg,
+                PathBuf::from("/tmp/out")
+            )
         );
     }
 }

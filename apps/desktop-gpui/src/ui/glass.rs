@@ -1,144 +1,47 @@
-//! Cap Glass: panes that blur, lens and tint whatever is painted beneath
-//! them, with materials fitted against Apple's own glass (`glass/`, and the
-//! `glass-reference` capture that feeds it).
-//!
-//! A pane paints itself first and its children over it, so content sits on
-//! the glass, never under it. The glass samples what is already in the
-//! window: on a transparent window, paint the backdrop it should show (the
-//! picker paints the captured desktop) before the pane.
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::{Arc, OnceLock},
-};
-
-use cap_glass::model::{GlassMaterial, PaneStyle};
 use gpui::{
     Bounds, ContentMask, Corners, Div, Hsla, IntoElement, ParentElement, Pixels, RenderImage,
-    Styled, Window, canvas, div, fill, px,
+    Styled, Window, canvas, div, fill, hsla, px,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlassKind {
-    /// Frosted: reads as a surface, for panels and toolbars.
     Regular,
-    /// Barely frosted: for controls floating over busy content.
     Clear,
 }
 
-struct Presets {
-    regular_light: GlassMaterial,
-    regular_dark: GlassMaterial,
-    clear_light: GlassMaterial,
-    clear_dark: GlassMaterial,
-}
-
-fn presets() -> &'static Presets {
-    static PRESETS: OnceLock<Presets> = OnceLock::new();
-    PRESETS.get_or_init(|| {
-        let all: serde_json::Value =
-            serde_json::from_str(cap_glass::PRESETS_JSON).expect("glass presets are valid JSON");
-        let get = |name: &str| -> GlassMaterial {
-            serde_json::from_value(all[name].clone()).expect("glass preset is complete")
-        };
-        Presets {
-            regular_light: get("regular-light"),
-            regular_dark: get("regular-dark"),
-            clear_light: get("clear-light"),
-            clear_dark: get("clear-dark"),
-        }
-    })
-}
-
-pub fn material(kind: GlassKind, dark: bool) -> &'static GlassMaterial {
-    let presets = presets();
-    match (kind, dark) {
-        (GlassKind::Regular, false) => &presets.regular_light,
-        (GlassKind::Regular, true) => &presets.regular_dark,
-        (GlassKind::Clear, false) => &presets.clear_light,
-        (GlassKind::Clear, true) => &presets.clear_dark,
-    }
-}
-
-pub fn gpui_style(style: &PaneStyle) -> gpui::GlassStyle {
-    gpui::GlassStyle {
-        enabled: 1,
-        lens_rim: style.lens_rim,
-        lens_curve: style.lens_curve,
-        rim_bend: style.rim_bend,
-        poly: style.poly,
-        opacity: style.opacity,
-        line: style.line,
-        line_lit: style.line_lit,
-        line_width: style.line_width,
-        light_x: style.light[0],
-        light_y: style.light[1],
-        glow: style.glow,
-        glow_width: style.glow_width,
-        hairline: style.hairline,
-        tint_scale: style.tint.scale,
-        tint_luma: style.tint.luma,
-        tint_offset: style.tint.offset,
-        pad: 0.,
-    }
-}
-
-/// A tint for a pane, sRGB with alpha, as SwiftUI's `.tint` takes it:
-/// Regular glass reads only its alpha, Clear glass its colour too.
 pub type Tint = gpui::Rgba;
 
-pub fn paint(
-    window: &mut Window,
-    bounds: Bounds<Pixels>,
-    radius: f32,
-    material: &GlassMaterial,
-    tint: Option<Tint>,
-) {
-    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if width <= 0. || height <= 0. {
-        return;
-    }
-    let mut style = material.resolve(width, height);
+fn surface_fill(kind: GlassKind, dark: bool, tint: Option<Tint>) -> Hsla {
     if let Some(tint) = tint {
-        style.tint = material.tint_matrix([tint.r, tint.g, tint.b], tint.a);
+        let mut color = Hsla::from(tint);
+        color.a = match kind {
+            GlassKind::Regular => tint.a.max(0.72),
+            GlassKind::Clear => tint.a.max(0.32),
+        };
+        return color;
     }
-    let radius = radius.min(width / 2.).min(height / 2.);
-    window.paint_glass(
-        bounds,
-        Corners::all(px(radius)),
-        px(style.blur),
-        gpui_style(&style),
-    );
+    match (kind, dark) {
+        (GlassKind::Regular, true) => hsla(0., 0., 0.14, 0.82),
+        (GlassKind::Regular, false) => hsla(0., 0., 0.96, 0.86),
+        (GlassKind::Clear, true) => hsla(0., 0., 0.12, 0.45),
+        (GlassKind::Clear, false) => hsla(0., 0., 0.98, 0.52),
+    }
 }
 
-/// How far past its bounds a pane's glass reads what lies beneath it: the
-/// blur's reach (three sigma), the rim's lensing, and a pixel of slack.
-fn sample_reach(style: &PaneStyle) -> f32 {
-    style.blur * 3. + style.rim_bend.abs() + style.lens_rim + 4.
-}
-
-/// A rounded glass pane: a `Div` whose first child is the glass layer, so
-/// everything added after it paints on the glass. `radius` is clamped to the
-/// pane like CSS clamps `border-radius`.
 pub fn pane(kind: GlassKind, dark: bool, radius: f32) -> Div {
     pane_with(kind, dark, radius, None, None, false)
 }
 
-/// [`pane`] with a tint.
 pub fn pane_tinted(kind: GlassKind, dark: bool, radius: f32, tint: Tint) -> Div {
     pane_with(kind, dark, radius, None, Some(tint), false)
 }
 
-/// [`pane`] on a transparent window, reading `backdrop` instead of the
-/// window's own (mostly empty) pixels, with an edge so a control holds its
-/// shape over whatever the desktop shows. [`pane`] alone stays exactly the
-/// system material, which the glass probe measures against.
 pub fn pane_over(kind: GlassKind, dark: bool, radius: f32, backdrop: &Backdrop) -> Div {
     pane_with(kind, dark, radius, Some(backdrop.clone()), None, true)
 }
 
-/// [`pane_over`] with a tint.
 pub fn pane_over_tinted(
     kind: GlassKind,
     dark: bool,
@@ -157,16 +60,21 @@ fn pane_with(
     tint: Option<Tint>,
     edge: bool,
 ) -> Div {
-    let material = *material(kind, dark);
+    let fill_color = surface_fill(kind, dark, tint);
     let (outer, inner) = edge_lines(dark);
     let pane = div().relative().rounded(px(radius)).child(
         canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
                 if let Some(backdrop) = &backdrop {
-                    backdrop.prepare(window, bounds, radius, &material);
+                    backdrop.prepare(window, bounds, radius);
                 }
-                paint(window, bounds, radius, &material, tint);
+                let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                if width <= 0. || height <= 0. {
+                    return;
+                }
+                let radius = radius.min(width / 2.).min(height / 2.);
+                window.paint_quad(fill(bounds, fill_color).corner_radii(px(radius)));
             },
         )
         .absolute()
@@ -177,10 +85,6 @@ fn pane_with(
     if !edge {
         return pane;
     }
-    // The pane's edge, so it holds its shape on any backdrop: a faint dark
-    // line that shows on light content and a faint light one just inside it
-    // that shows on dark. Drawn over the glass rather than as a border so the
-    // glass still reaches the pane's edge.
     pane.child(
         div()
             .absolute()
@@ -204,7 +108,6 @@ fn pane_with(
     )
 }
 
-/// The two hairlines around a pane's edge: dark outside, light inside.
 fn edge_lines(dark: bool) -> (Hsla, Hsla) {
     if dark {
         (gpui::hsla(0., 0., 0., 0.28), gpui::hsla(0., 0., 1., 0.14))
@@ -213,40 +116,19 @@ fn edge_lines(dark: bool) -> (Hsla, Hsla) {
     }
 }
 
-/// What a transparent window's glass panes show through them: a capture of
-/// the desktop beneath the window, painted under the panes before anything
-/// else the window draws, so whatever the window paints over the desktop
-/// (dimming, highlights) lands on it exactly as it lands on the real one.
-///
-/// The window cannot know where its panes go until layout, and the capture
-/// has to be painted before everything else, so [`Backdrop::layer`] paints
-/// under the panes where the previous frame put them, a little wider so a
-/// moving pane stays covered, and asks for another frame when one moved
-/// outside that.
-///
-/// Without a capture (none yet, or none possible) panes sit on `fallback`.
 #[derive(Clone)]
 pub struct Backdrop(Rc<RefCell<BackdropState>>);
 
 struct BackdropState {
     image: Option<Arc<RenderImage>>,
-    /// Where `image` goes, in window coordinates.
     image_bounds: Bounds<Pixels>,
     fallback: Hsla,
-    /// What the panes asked for while painting this frame.
     asked: Vec<Bounds<Pixels>>,
-    /// What the layer painted at the start of this frame.
     painted: Vec<Bounds<Pixels>>,
-    /// Images replaced or dropped, for the window's atlas to free.
     retired: Vec<Arc<RenderImage>>,
-    /// `image` belongs to another layer of the window, which still paints it:
-    /// replacing or clearing it must not free it from the atlas.
     lent: bool,
 }
 
-/// Extra room around each pane's sampled region, so a pane that moves a
-/// little between frames (a dragged area's controls) stays on the capture.
-/// Kept small: outside a pane the capture stands in for the live desktop.
 const SLACK: f32 = 24.;
 
 impl Backdrop {
@@ -278,8 +160,6 @@ impl Backdrop {
         self.replace_image(image, bounds, false);
     }
 
-    /// Show `image`, which another layer of the window paints too (the frozen
-    /// still): the backdrop never frees it.
     pub fn lend_image(&self, image: Arc<RenderImage>, bounds: Bounds<Pixels>) {
         self.replace_image(Some(image), bounds, true);
     }
@@ -295,7 +175,6 @@ impl Backdrop {
         state.image_bounds = bounds;
     }
 
-    /// The window's first child: paints the capture under last frame's panes.
     pub fn layer(&self) -> impl IntoElement {
         let backdrop = self.clone();
         canvas(
@@ -316,7 +195,7 @@ impl Backdrop {
                         continue;
                     };
                     window.with_content_mask(Some(ContentMask { bounds: visible }), |window| {
-                        let _ = window.paint_image_fitted(
+                        let _ = window.paint_image(
                             visible,
                             image_bounds,
                             Corners::default(),
@@ -334,21 +213,12 @@ impl Backdrop {
         .size_full()
     }
 
-    /// A pane at `bounds` is about to paint its glass: record what it reads,
-    /// and give it something to read if the capture is not under it.
-    fn prepare(
-        &self,
-        window: &mut Window,
-        bounds: Bounds<Pixels>,
-        radius: f32,
-        material: &GlassMaterial,
-    ) {
+    fn prepare(&self, window: &mut Window, bounds: Bounds<Pixels>, radius: f32) {
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         if width <= 0. || height <= 0. {
             return;
         }
-        let reach = sample_reach(&material.resolve(width, height));
-        let region = bounds.dilate(px(reach));
+        let region = bounds.dilate(px(SLACK));
         let mut state = self.0.borrow_mut();
         state.asked.push(region);
         let covered = state.image.is_some()
@@ -360,7 +230,6 @@ impl Backdrop {
             return;
         }
         if state.image.is_some() {
-            // Moved off last frame's capture: correct on the next one.
             window.request_animation_frame();
         }
         let radius = radius.min(width / 2.).min(height / 2.);

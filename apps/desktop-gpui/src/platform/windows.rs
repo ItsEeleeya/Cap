@@ -889,8 +889,7 @@ mod tests {
 }
 
 pub fn begin_file_drag(window: &Window, path: &std::path::Path) -> bool {
-    native_handle(window)
-        .is_some_and(|hwnd| file_drag::begin(hwnd, path, None, false, |_| {}))
+    native_handle(window).is_some_and(|hwnd| file_drag::begin(hwnd, path, None, false, |_| {}))
 }
 
 pub fn system_settings_frame() -> Option<(f64, f64, f64, f64)> {

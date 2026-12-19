@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use gpui::{
@@ -201,7 +200,9 @@ fn compose_and_orient(
 
 fn load_composed(bundle: &std::path::Path, edit: &CanvasEdit) -> Option<RgbaImage> {
     let path = super::source_image_path(bundle)?;
-    let original = cap_gpui_kernels::codec::open_image(&path).ok()?.into_rgba8();
+    let original = cap_gpui_kernels::codec::open_image(&path)
+        .ok()?
+        .into_rgba8();
     let mut layers = Vec::new();
     let mut kept = CanvasEdit::default();
     for layer in &edit.layers {
@@ -210,7 +211,9 @@ fn load_composed(bundle: &std::path::Path, edit: &CanvasEdit) -> Option<RgbaImag
             kept.layers.push(layer.clone());
         }
     }
-    model::render(original, &layers, &kept, 0).ok().map(|out| out.image)
+    model::render(original, &layers, &kept, 0)
+        .ok()
+        .map(|out| out.image)
 }
 
 impl ScreenshotEditorWindow {
@@ -262,17 +265,15 @@ impl ScreenshotEditorWindow {
             subscriptions.push(cx.subscribe_in(
                 &input,
                 window,
-                move |this: &mut Self, _input, event: &ui::TextInputEvent, window, cx| {
-                    match event {
-                        ui::TextInputEvent::Changed => {}
-                        ui::TextInputEvent::Confirmed
-                        | ui::TextInputEvent::Cancelled
-                        | ui::TextInputEvent::Blurred => {
-                            this.commit_size_field(field, cx);
-                            if !matches!(event, ui::TextInputEvent::Blurred) {
-                                let focus = this.focus.clone();
-                                window.focus(&focus, cx);
-                            }
+                move |this: &mut Self, _input, event: &ui::TextInputEvent, window, cx| match event {
+                    ui::TextInputEvent::Changed => {}
+                    ui::TextInputEvent::Confirmed
+                    | ui::TextInputEvent::Cancelled
+                    | ui::TextInputEvent::Blurred => {
+                        this.commit_size_field(field, cx);
+                        if !matches!(event, ui::TextInputEvent::Blurred) {
+                            let focus = this.focus.clone();
+                            window.focus(&focus, cx);
                         }
                     }
                 },
@@ -397,7 +398,8 @@ impl ScreenshotEditorWindow {
         let Some(composed) = mode.composed.clone() else {
             return;
         };
-        let (turns, flip_h, flip_v) = (mode.quarter_turns, mode.flip_horizontal, mode.flip_vertical);
+        let (turns, flip_h, flip_v) =
+            (mode.quarter_turns, mode.flip_horizontal, mode.flip_vertical);
         mode.image_task = Some(cx.spawn_in(window, async move |this, cx| {
             let image = cx
                 .background_executor()
@@ -419,7 +421,12 @@ impl ScreenshotEditorWindow {
         }));
     }
 
-    pub(crate) fn harness_crop_action(&mut self, rotate: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn harness_crop_action(
+        &mut self,
+        rotate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if rotate {
             self.rotate_crop(false, window, cx);
         } else {
@@ -497,7 +504,6 @@ impl ScreenshotEditorWindow {
         true
     }
 
-
     pub(crate) fn crop_ratio_menu_items(&self) -> Vec<ui::MenuItem> {
         let current = self.canvas.crop.as_ref().map(|mode| mode.ratio);
         let mut items = vec![
@@ -518,14 +524,21 @@ impl ScreenshotEditorWindow {
                 (3, 2) => "3 : 2 (6 : 4)".to_string(),
                 _ => format!("{w} : {h}"),
             };
-            items.push(ui::MenuItem::new(label, current == Some(CropRatio::Fixed(w, h))));
+            items.push(ui::MenuItem::new(
+                label,
+                current == Some(CropRatio::Fixed(w, h)),
+            ));
         }
         debug_assert_eq!(items.len(), RATIO_ROWS);
         items
     }
 
     pub(crate) fn size_unit_menu_items(&self) -> Vec<ui::MenuItem> {
-        let percent = self.canvas.crop.as_ref().is_some_and(|mode| mode.size_percent);
+        let percent = self
+            .canvas
+            .crop
+            .as_ref()
+            .is_some_and(|mode| mode.size_percent);
         vec![
             ui::MenuItem::new(tr::screenshot_canvas::crop::pixels(), !percent),
             ui::MenuItem::new(tr::screenshot_canvas::crop::percent(), percent),
@@ -544,9 +557,7 @@ impl ScreenshotEditorWindow {
             return;
         };
         let ratio = match index {
-            0 => {
-                CropRatio::Fixed(mode.rect.width.max(1), mode.rect.height.max(1))
-            }
+            0 => CropRatio::Fixed(mode.rect.width.max(1), mode.rect.height.max(1)),
             1 => CropRatio::Freeform,
             2 => CropRatio::Original,
             other => match CropRatio::PRESETS.get(other - 3) {
@@ -618,7 +629,6 @@ impl ScreenshotEditorWindow {
         .detach();
     }
 
-
     fn commit_size_field(&mut self, field: SizeField, cx: &mut Context<Self>) {
         let Some(mode) = self.canvas.crop.as_mut() else {
             return;
@@ -638,11 +648,15 @@ impl ScreenshotEditorWindow {
             .parse::<f64>()
             .ok()
             .filter(|value| value.is_finite() && *value > 0.);
-        let percent = mode.size_percent
-            && matches!(field, SizeField::ImageWidth | SizeField::ImageHeight);
-        let value = typed
-            .filter(|value| percent || *value >= 1.)
-            .map(|value| if percent { value.min(f64::from(model::MAX_CANVAS)) } else { value });
+        let percent =
+            mode.size_percent && matches!(field, SizeField::ImageWidth | SizeField::ImageHeight);
+        let value = typed.filter(|value| percent || *value >= 1.).map(|value| {
+            if percent {
+                value.min(f64::from(model::MAX_CANVAS))
+            } else {
+                value
+            }
+        });
         if let Some(value) = value {
             let whole = (value.round() as u32).clamp(1, model::MAX_CANVAS);
             mode.touched = true;
@@ -668,16 +682,29 @@ impl ScreenshotEditorWindow {
                 }
                 SizeField::ImageWidth | SizeField::ImageHeight => {
                     let width = field == SizeField::ImageWidth;
-                    let base = if width { mode.rect.width } else { mode.rect.height };
+                    let base = if width {
+                        mode.rect.width
+                    } else {
+                        mode.rect.height
+                    };
                     let pixels = if percent {
-                        ((f64::from(base) * value / 100.).round() as u32).clamp(1, model::MAX_CANVAS)
+                        ((f64::from(base) * value / 100.).round() as u32)
+                            .clamp(1, model::MAX_CANVAS)
                     } else {
                         whole
                     };
                     let (out_w, out_h) = mode.output_size();
                     mode.resize = Some(match (mode.size_locked, width) {
-                        (true, true) => model::locked_size((mode.rect.width, mode.rect.height), Some(pixels), None),
-                        (true, false) => model::locked_size((mode.rect.width, mode.rect.height), None, Some(pixels)),
+                        (true, true) => model::locked_size(
+                            (mode.rect.width, mode.rect.height),
+                            Some(pixels),
+                            None,
+                        ),
+                        (true, false) => model::locked_size(
+                            (mode.rect.width, mode.rect.height),
+                            None,
+                            Some(pixels),
+                        ),
                         (false, true) => (pixels, out_h),
                         (false, false) => (out_w, pixels),
                     });
@@ -715,7 +742,6 @@ impl ScreenshotEditorWindow {
             }
         }
     }
-
 
     fn begin_crop_drag(
         &mut self,
@@ -783,7 +809,6 @@ impl ScreenshotEditorWindow {
         }
     }
 
-
     pub(crate) fn render_crop_toolbar(
         &mut self,
         window: &mut Window,
@@ -844,7 +869,9 @@ impl ScreenshotEditorWindow {
                     .height(px(28.))
                     .pressed(true)
                     .accent(&theme)
-                    .when(!hide_tips, |button| button.tooltip(&theme, tr::screenshot_canvas::header::crop_resize()))
+                    .when(!hide_tips, |button| {
+                        button.tooltip(&theme, tr::screenshot_canvas::header::crop_resize())
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.cancel_crop_mode(window, cx);
@@ -859,7 +886,12 @@ impl ScreenshotEditorWindow {
                     (114., 26.),
                     cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.toggle_canvas_menu(CanvasMenu::CropRatio, CanvasAnchor::CropRatio, window, cx);
+                        this.toggle_canvas_menu(
+                            CanvasMenu::CropRatio,
+                            CanvasAnchor::CropRatio,
+                            window,
+                            cx,
+                        );
                     }),
                 ),
             ))
@@ -908,7 +940,9 @@ impl ScreenshotEditorWindow {
                     .icon_size(px(16.))
                     .width(px(36.))
                     .height(px(26.))
-                    .when(!hide_tips, |button| button.tooltip(&theme, tr::screenshot_canvas::crop::rotate()))
+                    .when(!hide_tips, |button| {
+                        button.tooltip(&theme, tr::screenshot_canvas::crop::rotate())
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.rotate_crop(false, window, cx);
@@ -921,7 +955,9 @@ impl ScreenshotEditorWindow {
                     .icon_size(px(16.))
                     .width(px(36.))
                     .height(px(26.))
-                    .when(!hide_tips, |button| button.tooltip(&theme, tr::screenshot_canvas::crop::flip_horizontal()))
+                    .when(!hide_tips, |button| {
+                        button.tooltip(&theme, tr::screenshot_canvas::crop::flip_horizontal())
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.flip_crop(true, window, cx);
@@ -936,25 +972,28 @@ impl ScreenshotEditorWindow {
             )
             .child(super::anchored(
                 size_cell,
-                super::pill(&theme, ui::EditorButton::plain(&theme, "screenshot-canvas-image-size")
-                    .label(tr::screenshot_canvas::crop::image_size(out_w, out_h))
-                    .right_icon("icons/chevron-down.svg")
-                    .icon_size(px(12.))
-                    .height(px(26.))
-                    .pressed(mode.image_size_open)
-                    .on_click(cx.listener(|this, _, _window, cx| {
-                        cx.stop_propagation();
-                        if let Some(mode) = this.canvas.crop.as_mut() {
-                            if mode.image_size_open {
-                                mode.close_image_size(false);
-                            } else {
-                                mode.image_size_open = true;
-                                mode.resize_before = mode.resize;
+                super::pill(
+                    &theme,
+                    ui::EditorButton::plain(&theme, "screenshot-canvas-image-size")
+                        .label(tr::screenshot_canvas::crop::image_size(out_w, out_h))
+                        .right_icon("icons/chevron-down.svg")
+                        .icon_size(px(12.))
+                        .height(px(26.))
+                        .pressed(mode.image_size_open)
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            cx.stop_propagation();
+                            if let Some(mode) = this.canvas.crop.as_mut() {
+                                if mode.image_size_open {
+                                    mode.close_image_size(false);
+                                } else {
+                                    mode.image_size_open = true;
+                                    mode.resize_before = mode.resize;
+                                }
                             }
-                        }
-                        this.canvas.menu = None;
-                        cx.notify();
-                    }))),
+                            this.canvas.menu = None;
+                            cx.notify();
+                        })),
+                ),
             ));
 
         let right = div()
@@ -965,21 +1004,31 @@ impl ScreenshotEditorWindow {
             .gap(px(8.))
             .ml(px(12.))
             .child(
-                ui::Button::plain(&theme, "screenshot-canvas-crop-cancel", ui::ButtonVariant::Gray, ui::ButtonSize::Sm)
-                    .label(tr::common::cancel())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.cancel_crop_mode(window, cx);
-                    })),
+                ui::Button::plain(
+                    &theme,
+                    "screenshot-canvas-crop-cancel",
+                    ui::ButtonVariant::Gray,
+                    ui::ButtonSize::Sm,
+                )
+                .label(tr::common::cancel())
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.cancel_crop_mode(window, cx);
+                })),
             )
             .child(
-                ui::Button::plain(&theme, "screenshot-canvas-crop-commit", ui::ButtonVariant::Blue, ui::ButtonSize::Sm)
-                    .label(tr::screenshot_canvas::crop::crop())
-                    .disabled(self.canvas.reloading)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.commit_crop_mode(window, cx);
-                    })),
+                ui::Button::plain(
+                    &theme,
+                    "screenshot-canvas-crop-commit",
+                    ui::ButtonVariant::Blue,
+                    ui::ButtonSize::Sm,
+                )
+                .label(tr::screenshot_canvas::crop::crop())
+                .disabled(self.canvas.reloading)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.commit_crop_mode(window, cx);
+                })),
             );
 
         div()
@@ -1010,10 +1059,11 @@ impl ScreenshotEditorWindow {
         let area_cell = mode.area.clone();
         let entity = cx.entity().downgrade();
         let image_size = mode.oriented_size();
-        let view = mode
-            .drag
-            .map(|drag| drag.view)
-            .or_else(|| mode.area.get().map(|area| fit_view(area, image_size, mode.rect)));
+        let view = mode.drag.map(|drag| drag.view).or_else(|| {
+            mode.area
+                .get()
+                .map(|area| fit_view(area, image_size, mode.rect))
+        });
 
         let mut root = div()
             .id("screenshot-canvas-crop")
@@ -1045,12 +1095,19 @@ impl ScreenshotEditorWindow {
         let Some(area) = mode.area.get() else {
             return root.into_any_element();
         };
-        let local = |(x, y): (f32, f32)| (x - f32::from(area.origin.x), y - f32::from(area.origin.y));
+        let local =
+            |(x, y): (f32, f32)| (x - f32::from(area.origin.x), y - f32::from(area.origin.y));
         let rect = mode.rect;
         let (rx, ry) = local(view.to_screen(rect.x as f64, rect.y as f64));
-        let (rw, rh) = (rect.width as f32 * view.scale, rect.height as f32 * view.scale);
+        let (rw, rh) = (
+            rect.width as f32 * view.scale,
+            rect.height as f32 * view.scale,
+        );
         let (ix, iy) = local(view.to_screen(0., 0.));
-        let (iw, ih) = (image_size.0 as f32 * view.scale, image_size.1 as f32 * view.scale);
+        let (iw, ih) = (
+            image_size.0 as f32 * view.scale,
+            image_size.1 as f32 * view.scale,
+        );
 
         let fill = match mode.fill {
             CanvasFill::Transparent => None,
@@ -1072,7 +1129,9 @@ impl ScreenshotEditorWindow {
                 .w(px(rw))
                 .h(px(rh))
                 .when_some(fill, |this, fill| this.bg(fill))
-                .when(fill.is_none(), |this| this.bg(gpui::hsla(0., 0., 0.5, 0.25))),
+                .when(fill.is_none(), |this| {
+                    this.bg(gpui::hsla(0., 0., 0.5, 0.25))
+                }),
         );
         if let Some(image) = mode.image.clone() {
             root = root.child(
@@ -1092,7 +1151,15 @@ impl ScreenshotEditorWindow {
             (0., ry, rx.max(0.), rh),
             (rx + rw, ry, (aw - rx - rw).max(0.), rh),
         ] {
-            root = root.child(div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(dim));
+            root = root.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .bg(dim),
+            );
         }
         root = root.child(
             div()
@@ -1154,7 +1221,10 @@ impl ScreenshotEditorWindow {
                 div()
                     .id(SharedString::from(format!(
                         "screenshot-canvas-crop-handle-{}{}{}{}",
-                        handle.left as u8, handle.top as u8, handle.right as u8, handle.bottom as u8
+                        handle.left as u8,
+                        handle.top as u8,
+                        handle.right as u8,
+                        handle.bottom as u8
                     )))
                     .absolute()
                     .left(px(hx - HANDLE_HIT))
@@ -1182,7 +1252,10 @@ impl ScreenshotEditorWindow {
         root.into_any_element()
     }
 
-    pub(crate) fn render_crop_bottom(&self, cx: &mut Context<Self>) -> Option<(AnyElement, Option<AnyElement>)> {
+    pub(crate) fn render_crop_bottom(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Option<AnyElement>)> {
         let mode = self.canvas.crop.as_ref()?;
         let theme = self.theme;
         let snap = self.canvas.settings.snap_to_edges;
@@ -1280,7 +1353,11 @@ impl ScreenshotEditorWindow {
                 tr::screenshot_canvas::crop::pixels()
             };
             let lock = ui::EditorButton::plain(&theme, "screenshot-canvas-image-size-lock")
-                .left_icon(if locked { "icons/lock.svg" } else { "icons/lock-open.svg" })
+                .left_icon(if locked {
+                    "icons/lock.svg"
+                } else {
+                    "icons/lock-open.svg"
+                })
                 .icon_size(px(12.))
                 .width(px(24.))
                 .height(px(24.))
@@ -1461,10 +1538,22 @@ const HANDLE_BAR: f32 = 16.;
 pub(crate) fn handle_glyph(handle: Handle) -> Vec<(f32, f32, f32, f32)> {
     let half = HANDLE_THICK / 2.;
     if handle.is_corner() {
-        let x = if handle.left { -half } else { half - HANDLE_ARM };
+        let x = if handle.left {
+            -half
+        } else {
+            half - HANDLE_ARM
+        };
         let y = if handle.top { -half } else { half - HANDLE_ARM };
-        let vertical_x = if handle.left { -half } else { half - HANDLE_THICK };
-        let horizontal_y = if handle.top { -half } else { half - HANDLE_THICK };
+        let vertical_x = if handle.left {
+            -half
+        } else {
+            half - HANDLE_THICK
+        };
+        let horizontal_y = if handle.top {
+            -half
+        } else {
+            half - HANDLE_THICK
+        };
         vec![
             (x, horizontal_y, HANDLE_ARM, HANDLE_THICK),
             (vertical_x, y, HANDLE_THICK, HANDLE_ARM),
@@ -1534,7 +1623,10 @@ mod tests {
         let bottom_right = handle_glyph(Handle::new(false, false, true, true));
         assert_eq!(bottom_right[0], (-13.5, -1.5, 15., 3.));
         assert_eq!(bottom_right[1], (-1.5, -13.5, 3., 15.));
-        assert_eq!(handle_glyph(Handle::new(false, true, false, false)), vec![(-8., -1.5, 16., 3.)]);
+        assert_eq!(
+            handle_glyph(Handle::new(false, true, false, false)),
+            vec![(-8., -1.5, 16., 3.)]
+        );
     }
 
     #[test]
@@ -1580,7 +1672,10 @@ mod tests {
             });
             editor.enter_crop_mode(window, cx);
             editor.rotate_crop(true, window, cx);
-            assert_eq!(editor.canvas.crop.as_ref().unwrap().oriented_size(), (200, 400));
+            assert_eq!(
+                editor.canvas.crop.as_ref().unwrap().oriented_size(),
+                (200, 400)
+            );
 
             editor.commit_crop_ratio(2, cx);
             let rect = editor.canvas.crop.as_ref().unwrap().rect();

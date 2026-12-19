@@ -20,7 +20,9 @@ pub fn run(cx: &mut App) {
     let scenes: Vec<String> = if spec == "1" {
         vec!["walkthrough".into()]
     } else {
-        spec.split(',').map(|scene| scene.trim().to_string()).collect()
+        spec.split(',')
+            .map(|scene| scene.trim().to_string())
+            .collect()
     };
     cx.spawn(async move |cx| {
         pause(cx, 4000).await;
@@ -69,13 +71,13 @@ async fn listen(cx: &mut AsyncApp) {
         let kind = kind.trim().to_string();
         log_event(&format!("url cap://{kind}"));
         match kind.as_str() {
-            "area" => cx.update(|cx| {
-                crate::app_windows::arm_screenshot_picker(TargetType::Area, cx)
-            }),
+            "area" => {
+                cx.update(|cx| crate::app_windows::arm_screenshot_picker(TargetType::Area, cx))
+            }
             "timer" => cx.update(super::start_self_timer),
-            "window" => cx.update(|cx| {
-                crate::app_windows::arm_screenshot_picker(TargetType::Window, cx)
-            }),
+            "window" => {
+                cx.update(|cx| crate::app_windows::arm_screenshot_picker(TargetType::Window, cx))
+            }
             // What the Capture Fullscreen shortcut does.
             "display" => cx.update(|cx| {
                 let display = scap_targets::Display::get_containing_cursor()
@@ -99,7 +101,11 @@ fn log_event(line: &str) {
     };
     let entry = format!("{:.6} {line}\n", host_seconds());
     use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = file.write_all(entry.as_bytes());
     }
 }
@@ -295,9 +301,7 @@ async fn arm_area(cx: &mut AsyncApp) {
 }
 
 /// The primary display's overlay, and where its top-left is on screen.
-fn overlay(
-    cx: &mut AsyncApp,
-) -> Option<gpui::WindowHandle<crate::target_overlay::OverlayWindow>> {
+fn overlay(cx: &mut AsyncApp) -> Option<gpui::WindowHandle<crate::target_overlay::OverlayWindow>> {
     cx.update(|cx| {
         let primary = scap_targets::Display::primary().id();
         let overlays = &cx.global::<crate::app_windows::AppWindows>().overlays;

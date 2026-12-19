@@ -11,9 +11,9 @@
 use std::time::Instant;
 
 use gpui::{
-    AnyView, App, AppContext as _, Bounds, Context, FontWeight, IntoElement,
-    ParentElement as _, Pixels, Point, Render, Styled, Window, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, div, point, prelude::FluentBuilder as _, px, size,
+    AnyView, App, AppContext as _, Bounds, Context, FontWeight, IntoElement, ParentElement as _,
+    Pixels, Point, Render, Styled, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use super::{anim, hover_keys::Key, settings::Side};
@@ -87,8 +87,12 @@ pub fn bounds_for(pointer: Point<Pixels>, work_area: Bounds<Pixels>) -> Bounds<P
     let max_y = work_area.origin.y + work_area.size.height - px(HEIGHT);
     Bounds {
         origin: point(
-            (pointer.x + px(OFFSET.0)).min(max_x).max(work_area.origin.x),
-            (pointer.y + px(OFFSET.1)).min(max_y).max(work_area.origin.y),
+            (pointer.x + px(OFFSET.0))
+                .min(max_x)
+                .max(work_area.origin.x),
+            (pointer.y + px(OFFSET.1))
+                .min(max_y)
+                .max(work_area.origin.y),
         ),
         size: size(px(WIDTH), px(HEIGHT)),
     }
@@ -199,7 +203,8 @@ impl Render for KeyRow {
             .child(chip(Key::Save.chips()))
             .child(tr::screenshot_card::tips::keys_save())
             .when(cfg!(target_os = "macos"), |row| {
-                row.child(dot()).child(tr::screenshot_card::tips::keys_swipe())
+                row.child(dot())
+                    .child(tr::screenshot_card::tips::keys_swipe())
             })
     }
 }
@@ -230,7 +235,7 @@ pub fn open(
         WindowKind::PopUp
     };
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 #[cfg(target_os = "linux")]
                 app_id: Some(crate::app_windows::app_id().into()),
@@ -334,7 +339,10 @@ mod tests {
         };
         let (right, end) = key_row_bounds(right_card, work_area(), Side::Right);
         assert!(end);
-        assert_eq!(right.origin.x + right.size.width, right_card.origin.x - px(KEY_ROW_GAP));
+        assert_eq!(
+            right.origin.x + right.size.width,
+            right_card.origin.x - px(KEY_ROW_GAP)
+        );
         // A card at the very bottom of a short screen: the row stays whole.
         let low = Bounds {
             origin: point(px(40.), px(880.)),
@@ -361,6 +369,9 @@ mod tests {
         assert_eq!(fade_in, 1.);
         assert!(OUT > anim::TOOLTIP_IN * 3);
         // Clear until it is due.
-        assert_eq!(anim::progress(start + anim::TOOLTIP_OPEN_EARLY, start, anim::TOOLTIP_IN), 0.);
+        assert_eq!(
+            anim::progress(start + anim::TOOLTIP_OPEN_EARLY, start, anim::TOOLTIP_IN),
+            0.
+        );
     }
 }

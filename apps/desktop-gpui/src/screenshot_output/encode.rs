@@ -29,12 +29,7 @@ pub fn scale_to_1x(image: RgbaImage, scale: f64) -> RgbaImage {
     if (width, height) == image.dimensions() {
         return image;
     }
-    image::imageops::resize(
-        &image,
-        width,
-        height,
-        image::imageops::FilterType::Lanczos3,
-    )
+    image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3)
 }
 
 pub fn add_border(image: &RgbaImage) -> RgbaImage {
@@ -418,7 +413,11 @@ mod mac {
                 32,
                 width as usize * 4,
                 space,
-                if opaque { ALPHA_NONE_SKIP_LAST } else { ALPHA_LAST },
+                if opaque {
+                    ALPHA_NONE_SKIP_LAST
+                } else {
+                    ALPHA_LAST
+                },
                 provider.0,
                 std::ptr::null(),
                 false,

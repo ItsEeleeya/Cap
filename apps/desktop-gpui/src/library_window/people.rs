@@ -192,7 +192,10 @@ mod tests {
         let mut cache = load_cache(&cache_path);
         cache.docs.get_mut("a").unwrap().names = vec!["Cached Ana".into()];
         save_cache(&cache_path, &cache);
-        assert_eq!(index(&docs, &cache_path)["a"], vec!["Cached Ana".to_string()]);
+        assert_eq!(
+            index(&docs, &cache_path)["a"],
+            vec!["Cached Ana".to_string()]
+        );
         // Appending (what a rename does) changes the length: read again.
         std::fs::write(&transcript, b"\n\n").unwrap();
         assert_eq!(index(&docs, &cache_path)["a"], Vec::<String>::new());

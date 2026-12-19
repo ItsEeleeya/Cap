@@ -191,9 +191,7 @@ pub fn macos_owned() -> Vec<Hotkey> {
 }
 
 pub fn owned_by_macos(hotkey: &Hotkey) -> bool {
-    MACOS_OWNED
-        .lock()
-        .is_ok_and(|owned| owned.contains(hotkey))
+    MACOS_OWNED.lock().is_ok_and(|owned| owned.contains(hotkey))
 }
 
 #[cfg(target_os = "macos")]
@@ -653,9 +651,7 @@ pub fn demo_from_env(cx: &mut App) {
     if mode != "1" {
         return;
     }
-    fn settings(
-        cx: &App,
-    ) -> Option<gpui::WindowHandle<crate::settings_window::SettingsWindow>> {
+    fn settings(cx: &App) -> Option<gpui::WindowHandle<crate::settings_window::SettingsWindow>> {
         cx.global::<crate::app_windows::AppWindows>().settings
     }
     fn search(text: &'static str, cx: &mut App) {
@@ -725,7 +721,10 @@ mod tests {
         for (action, hotkey) in system_defaults() {
             assign(&mut bindings, action, &hotkey);
         }
-        assert_eq!(bound(&bindings, "screenshotArea"), Some(shift_cmd("Digit4")));
+        assert_eq!(
+            bound(&bindings, "screenshotArea"),
+            Some(shift_cmd("Digit4"))
+        );
         assert_eq!(
             bound(&bindings, "screenshotDisplay"),
             Some(shift_cmd("Digit3"))
@@ -756,7 +755,10 @@ mod tests {
         assert_eq!(bound(&bindings, "startStudioRecording"), None);
         assert_eq!(bound(&bindings, "stopRecording"), Some(shift_cmd("Digit9")));
         assert!(bindings.contains_key("someFutureAction"));
-        assert_eq!(bound(&bindings, "screenshotArea"), Some(shift_cmd("Digit4")));
+        assert_eq!(
+            bound(&bindings, "screenshotArea"),
+            Some(shift_cmd("Digit4"))
+        );
     }
 
     #[test]

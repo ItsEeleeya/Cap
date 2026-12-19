@@ -90,9 +90,13 @@ fn recognize(path: &Path, text: Option<Option<&str>>) -> Result<Recognized, Stri
                     continue;
                 };
                 let (x, y, width, height) = to_pixels(observation.bounding_box(), size);
-                found
-                    .lines
-                    .push(TextLine::new(best.string().to_string(), x, y, width, height));
+                found.lines.push(TextLine::new(
+                    best.string().to_string(),
+                    x,
+                    y,
+                    width,
+                    height,
+                ));
             }
         }
         if let Some(results) = codes.results() {

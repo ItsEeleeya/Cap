@@ -1,0 +1,612 @@
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index cc1106d..7e0b521 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -1778,7 +1778,7 @@ impl App {
+         })
+     }
+ 
+-    pub(crate) fn open_window_sync<V: 'static + Render>(
++    pub fn open_window_sync<V: 'static + Render>(
+         &mut self,
+         options: crate::WindowOptions,
+         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+@@ -2112,6 +2112,10 @@ impl App {
+         self.platform.write_to_clipboard(item)
+     }
+ 
++    pub fn try_write_to_clipboard(&self, item: ClipboardItem) -> Result<()> {
++        self.platform.try_write_to_clipboard(item)
++    }
++
+     /// Reads data from the primary selection buffer.
+     /// Only available on Linux.
+     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index 7ed1c74..d9d843e 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -329,6 +329,7 @@ pub use view::ViewElement;
+ pub use view::{AnyView, AnyWeakView, EmptyView, View};
+ #[cfg(debug_assertions)]
+ pub use window::DebugBelow;
++pub use window::MirroredText;
+ pub use window::{
+     A11ySubtreeBuilder, AnyWindowHandle, ArenaClearNeeded, DEFAULT_ADDITIONAL_WINDOW_SIZE,
+     DEFAULT_WINDOW_SIZE, DismissEvent, DispatchEventResult, DispatchPhase, ElementId,
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 7220fc0..8f48c19 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -603,6 +603,9 @@ pub trait Platform: 'static {
+ 
+     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
+     fn write_to_clipboard(&self, item: ClipboardItem);
++    fn try_write_to_clipboard(&self, _item: ClipboardItem) -> Result<()> {
++        anyhow::bail!("Writing this clipboard item is unsupported")
++    }
+ 
+     /// Sets the order for choosing between representations of one clipboard image.
+     fn set_clipboard_image_preferences(&self, _preferences: crate::ClipboardImagePreferences) {}
+@@ -1359,6 +1362,15 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+         detail: Option<&str>,
+         answers: &[PromptButton],
+     ) -> Option<oneshot::Receiver<usize>>;
++    fn retained_visibility(&self) -> Option<bool> {
++        None
++    }
++    fn set_retained_visibility(
++        &self,
++        _visible: bool,
++    ) -> Result<oneshot::Receiver<Result<(u64, bool)>>> {
++        anyhow::bail!("Retained window visibility is unsupported by this backend")
++    }
+     fn activate(&self);
+     /// Requests that the operating system draw attention to this window.
+     fn request_attention(&self) {}
+@@ -2943,6 +2955,8 @@ pub struct WindowOptions {
+     /// Whether the window should be shown when created
+     pub show: bool,
+ 
++    pub show_quietly: bool,
++
+     /// The kind of window to create
+     pub kind: WindowKind,
+ 
+@@ -3066,6 +3080,12 @@ pub struct WindowParams {
+     #[cfg_attr(any(target_os = "linux", target_os = "freebsd"), allow(dead_code))]
+     pub show: bool,
+ 
++    #[cfg_attr(
++        not(any(target_os = "linux", target_os = "freebsd", target_os = "windows")),
++        allow(dead_code)
++    )]
++    pub show_quietly: bool,
++
+     /// An image to set as the window icon (x11 only)
+     #[cfg_attr(feature = "wayland", allow(dead_code))]
+     pub icon: Option<Arc<crate::BgraImage>>,
+@@ -3135,6 +3155,7 @@ impl Default for WindowOptions {
+             }),
+             focus: true,
+             show: true,
++            show_quietly: false,
+             kind: WindowKind::Normal,
+             is_movable: true,
+             app_owns_titlebar_drag: false,
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 5d78dc8..5957d35 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -1178,6 +1178,8 @@ pub struct PaintSurface {
+     pub order: DrawOrder,
+     pub bounds: Bounds<ScaledPixels>,
+     pub content_mask: ContentMask<ScaledPixels>,
++    pub corner_radii: Corners<ScaledPixels>,
++    pub source_uv: Bounds<f32>,
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+ }
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index a5286a1..4229fac 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -1708,6 +1708,7 @@ impl Window {
+             titlebar,
+             focus,
+             show,
++            show_quietly,
+             kind,
+             is_movable,
+             app_owns_titlebar_drag,
+@@ -1767,6 +1768,7 @@ impl Window {
+                 is_minimizable,
+                 focus,
+                 show,
++                show_quietly,
+                 display_id,
+                 window_min_size,
+                 app_id: app_id.clone(),
+@@ -3436,6 +3438,17 @@ impl Window {
+         self.platform_window.window_controls()
+     }
+ 
++    pub fn retained_visibility(&self) -> Option<bool> {
++        self.platform_window.retained_visibility()
++    }
++
++    pub fn set_retained_visibility(
++        &mut self,
++        visible: bool,
++    ) -> anyhow::Result<futures::channel::oneshot::Receiver<anyhow::Result<(u64, bool)>>> {
++        self.platform_window.set_retained_visibility(visible)
++    }
++
+     /// Updates the window's title at the platform level.
+     pub fn set_window_title(&mut self, title: &str) {
+         self.platform_window.set_title(title);
+@@ -5831,17 +5844,50 @@ impl Window {
+         &mut self,
+         bounds: Bounds<Pixels>,
+         image_buffer: CFRetained<CVPixelBuffer>,
++    ) {
++        self.paint_surface_fitted(bounds, bounds, Corners::default(), image_buffer);
++    }
++
++    #[cfg(any(target_os = "macos", target_os = "ios"))]
++    pub fn paint_surface_fitted(
++        &mut self,
++        visible: Bounds<Pixels>,
++        fitted: Bounds<Pixels>,
++        corner_radii: Corners<Pixels>,
++        image_buffer: CFRetained<CVPixelBuffer>,
+     ) {
+         use crate::PaintSurface;
+ 
+         self.invalidator.debug_assert_paint();
+ 
+-        let bounds = self.snap_bounds(bounds);
++        let source_uv = if visible == fitted {
++            Bounds {
++                origin: point(0., 0.),
++                size: size(1., 1.),
++            }
++        } else {
++            let fitted_width = f32::from(fitted.size.width).max(1.0);
++            let fitted_height = f32::from(fitted.size.height).max(1.0);
++            Bounds {
++                origin: point(
++                    (f32::from(visible.origin.x) - f32::from(fitted.origin.x)) / fitted_width,
++                    (f32::from(visible.origin.y) - f32::from(fitted.origin.y)) / fitted_height,
++                ),
++                size: size(
++                    f32::from(visible.size.width) / fitted_width,
++                    f32::from(visible.size.height) / fitted_height,
++                ),
++            }
++        };
++        let bounds = self.snap_bounds(visible);
+         let content_mask = self.snapped_content_mask();
++        let corner_radii = corner_radii.scale(self.scale_factor());
+         self.next_frame.scene.insert_primitive(PaintSurface {
+             order: 0,
+             bounds,
+             content_mask,
++            corner_radii,
++            source_uv,
+             image_buffer,
+         });
+     }
+@@ -12346,3 +12392,68 @@ mod inspector_tests {
+         .expect("closed inspector has no bookkeeping and no style overrides");
+     }
+ }
++
++pub struct MirroredText {
++    scene: Scene,
++    mode: Rc<Cell<TextRenderingMode>>,
++}
++
++impl Default for MirroredText {
++    fn default() -> Self {
++        Self {
++            scene: Scene::default(),
++            mode: Rc::new(Cell::new(TextRenderingMode::Grayscale)),
++        }
++    }
++}
++
++impl MirroredText {
++    pub fn paint(&mut self, axis: Pixels, window: &mut Window, draw: impl FnOnce(&mut Window)) {
++        use crate::scene::{PaintOperation, Primitive};
++
++        let span = ScaledPixels((axis.0 * 2. * window.scale_factor()).round());
++        let reflect = |bounds: &mut Bounds<ScaledPixels>| {
++            bounds.origin.x = span - bounds.origin.x - bounds.size.width;
++        };
++
++        self.scene.clear();
++        mem::swap(&mut window.next_frame.scene, &mut self.scene);
++        mem::swap(&mut window.text_rendering_mode, &mut self.mode);
++        draw(window);
++        mem::swap(&mut window.text_rendering_mode, &mut self.mode);
++        mem::swap(&mut window.next_frame.scene, &mut self.scene);
++
++        let scene = &mut window.next_frame.scene;
++        for op in self.scene.paint_operations.drain(..) {
++            match op {
++                PaintOperation::StartLayer(_) => scene.push_layer(),
++                PaintOperation::EndLayer => scene.pop_layer(),
++                PaintOperation::Primitive(mut primitive) => {
++                    match &mut primitive {
++                        Primitive::Quad(quad) => {
++                            reflect(&mut quad.bounds);
++                            let radii = &mut quad.corner_radii;
++                            mem::swap(&mut radii.top_left, &mut radii.top_right);
++                            mem::swap(&mut radii.bottom_left, &mut radii.bottom_right);
++                            mem::swap(&mut quad.border_widths.left, &mut quad.border_widths.right);
++                        }
++                        Primitive::Underline(line) => reflect(&mut line.bounds),
++                        Primitive::PolychromeSprite(emoji) => reflect(&mut emoji.bounds),
++                        Primitive::MonochromeSprite(glyph) => {
++                            reflect(&mut glyph.bounds);
++                            glyph.transformation = TransformationMatrix {
++                                rotation_scale: [[-1., 0.], [0., 1.]],
++                                translation: [
++                                    glyph.bounds.origin.x.0 * 2. + glyph.bounds.size.width.0,
++                                    0.,
++                                ],
++                            };
++                        }
++                        _ => {}
++                    }
++                    scene.insert_primitive(primitive);
++                }
++            }
++        }
++    }
++}
+diff --git a/crates/gpui_renderer_metal/src/metal_renderer.rs b/crates/gpui_renderer_metal/src/metal_renderer.rs
+index dc9931d..c89bbf8 100644
+--- a/crates/gpui_renderer_metal/src/metal_renderer.rs
++++ b/crates/gpui_renderer_metal/src/metal_renderer.rs
+@@ -13,7 +13,8 @@ use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
+ use objc2_core_video::{
+     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
+     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+-    CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
++    CVPixelBufferGetWidthOfPlane, kCVPixelFormatType_32BGRA,
++    kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
+ };
+ use objc2_foundation::{NSRange, NSString};
+ #[cfg(any(test, feature = "bench-support"))]
+@@ -136,6 +137,7 @@ pub struct MetalRenderer {
+     monochrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
++    bgra_surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+@@ -347,6 +349,15 @@ impl MetalRenderer {
+             MTLPixelFormat::BGRA8Unorm,
+             true,
+         )?;
++        let bgra_surfaces_pipeline_state = build_pipeline_state(
++            &device,
++            &library,
++            "bgra_surfaces",
++            "surface_vertex",
++            "surface_bgra_fragment",
++            MTLPixelFormat::BGRA8Unorm,
++            true,
++        )?;
+         // Blending is off so that the transparent output replaces what was drawn beneath it.
+         let native_views_pipeline_state = build_pipeline_state(
+             &device,
+@@ -394,6 +405,7 @@ impl MetalRenderer {
+             monochrome_sprites_pipeline_state,
+             polychrome_sprites_pipeline_state,
+             surfaces_pipeline_state,
++            bgra_surfaces_pipeline_state,
+             native_views_pipeline_state,
+             depth_write_state,
+             depth_test_state,
+@@ -1201,7 +1213,6 @@ impl MetalRenderer {
+             return Ok(());
+         }
+ 
+-        command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
+         // SAFETY: The SurfaceBounds instances match the shader layout and slot.
+         // Metal retains the buffers, and writer.finish publishes CPU writes before submission.
+         unsafe {
+@@ -1210,6 +1221,11 @@ impl MetalRenderer {
+                 instance_bindings.surfaces.offset,
+                 SurfaceInputIndex::Surfaces as usize,
+             );
++            command_encoder.setFragmentBuffer_offset_atIndex(
++                Some(&instance_bindings.surfaces.buffer),
++                instance_bindings.surfaces.offset,
++                SurfaceInputIndex::Surfaces as usize,
++            );
+         }
+ 
+         for (index, surface) in surfaces.iter().enumerate() {
+@@ -1220,63 +1236,101 @@ impl MetalRenderer {
+             );
+ 
+             let pixel_format = CVPixelBufferGetPixelFormatType(image_buffer);
+-            anyhow::ensure!(
+-                pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+-                "unsupported surface pixel format: {pixel_format:#x}"
+-            );
+-
+-            let plane_texture = |plane, format| -> Result<CFRetained<CVMetalTexture>> {
+-                let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
+-                let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
++            if pixel_format == kCVPixelFormatType_32BGRA {
++                let width = CVPixelBufferGetWidth(image_buffer);
++                let height = CVPixelBufferGetHeight(image_buffer);
+                 let mut texture = ptr::null_mut();
+-                // SAFETY: The buffer has two planes matching these formats and dimensions, and the output pointer is writable.
+                 let status = unsafe {
+                     CVMetalTextureCache::create_texture_from_image(
+                         None,
+                         &self.core_video_texture_cache,
+                         image_buffer,
+                         None,
+-                        format,
++                        MTLPixelFormat::BGRA8Unorm,
+                         width,
+                         height,
+-                        plane,
++                        0,
+                         ptr::NonNull::from(&mut texture),
+                     )
+                 };
+                 anyhow::ensure!(
+                     status == kCVReturnSuccess,
+-                    "creating CoreVideo Metal texture for plane {plane}: status {status}"
++                    "creating CoreVideo Metal texture for BGRA surface: status {status}"
+                 );
+                 let texture =
+                     ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
+-                // SAFETY: The successful create call transfers ownership of this non-null texture.
+-                Ok(unsafe { CFRetained::from_raw(texture) })
+-            };
+-            let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
+-            let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
+-            let y_metal_texture =
+-                CVMetalTextureGetTexture(&y_texture).context("retrieving luma Metal texture")?;
+-            let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
+-                .context("retrieving chroma Metal texture")?;
+-
+-            // SAFETY: The size is copied from a live value, and both planes match their shader texture slots.
+-            // The frame completion handler retains the CoreVideo wrappers until GPU reads finish.
+-            unsafe {
+-                command_encoder.setVertexBytes_length_atIndex(
+-                    ptr::NonNull::from(&texture_size).cast(),
+-                    mem::size_of_val(&texture_size),
+-                    SurfaceInputIndex::TextureSize as usize,
+-                );
+-                command_encoder.setFragmentTexture_atIndex(
+-                    Some(&y_metal_texture),
+-                    SurfaceInputIndex::YTexture as usize,
+-                );
+-                command_encoder.setFragmentTexture_atIndex(
+-                    Some(&cb_cr_metal_texture),
+-                    SurfaceInputIndex::CbCrTexture as usize,
++                let color_texture = unsafe { CFRetained::from_raw(texture) };
++                let color_metal_texture = CVMetalTextureGetTexture(&color_texture)
++                    .context("retrieving BGRA Metal texture")?;
++                command_encoder.setRenderPipelineState(&self.bgra_surfaces_pipeline_state);
++                unsafe {
++                    command_encoder.setVertexBytes_length_atIndex(
++                        ptr::NonNull::from(&texture_size).cast(),
++                        mem::size_of_val(&texture_size),
++                        SurfaceInputIndex::TextureSize as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&color_metal_texture),
++                        SurfaceInputIndex::YTexture as usize,
++                    );
++                }
++                surface_textures.push(color_texture);
++            } else {
++                anyhow::ensure!(
++                    pixel_format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
++                    "unsupported surface pixel format: {pixel_format:#x}"
+                 );
++                command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
++
++                let plane_texture = |plane, format| -> Result<CFRetained<CVMetalTexture>> {
++                    let width = CVPixelBufferGetWidthOfPlane(image_buffer, plane);
++                    let height = CVPixelBufferGetHeightOfPlane(image_buffer, plane);
++                    let mut texture = ptr::null_mut();
++                    let status = unsafe {
++                        CVMetalTextureCache::create_texture_from_image(
++                            None,
++                            &self.core_video_texture_cache,
++                            image_buffer,
++                            None,
++                            format,
++                            width,
++                            height,
++                            plane,
++                            ptr::NonNull::from(&mut texture),
++                        )
++                    };
++                    anyhow::ensure!(
++                        status == kCVReturnSuccess,
++                        "creating CoreVideo Metal texture for plane {plane}: status {status}"
++                    );
++                    let texture =
++                        ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
++                    Ok(unsafe { CFRetained::from_raw(texture) })
++                };
++                let y_texture = plane_texture(0, MTLPixelFormat::R8Unorm)?;
++                let cb_cr_texture = plane_texture(1, MTLPixelFormat::RG8Unorm)?;
++                let y_metal_texture = CVMetalTextureGetTexture(&y_texture)
++                    .context("retrieving luma Metal texture")?;
++                let cb_cr_metal_texture = CVMetalTextureGetTexture(&cb_cr_texture)
++                    .context("retrieving chroma Metal texture")?;
++
++                unsafe {
++                    command_encoder.setVertexBytes_length_atIndex(
++                        ptr::NonNull::from(&texture_size).cast(),
++                        mem::size_of_val(&texture_size),
++                        SurfaceInputIndex::TextureSize as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&y_metal_texture),
++                        SurfaceInputIndex::YTexture as usize,
++                    );
++                    command_encoder.setFragmentTexture_atIndex(
++                        Some(&cb_cr_metal_texture),
++                        SurfaceInputIndex::CbCrTexture as usize,
++                    );
++                }
++                surface_textures.extend([y_texture, cb_cr_texture]);
+             }
+-            surface_textures.extend([y_texture, cb_cr_texture]);
+ 
+             // SAFETY: This draws one instance within the uploaded scene's surface range.
+             unsafe {
+@@ -1454,11 +1508,18 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
+         surfaces: writer.write_iter(scene.surfaces.iter().map(|surface| SurfaceBounds {
+             bounds: surface.bounds,
+             content_mask: surface.content_mask,
++            corner_radii: surface.corner_radii,
++            source_uv: surface.source_uv,
+         }))?,
+         native_views: writer.write_iter(scene.native_views.iter().map(|native_view| {
+             SurfaceBounds {
+                 bounds: native_view.bounds,
+                 content_mask: native_view.content_mask,
++                corner_radii: gpui::Corners::default(),
++                source_uv: Bounds {
++                    origin: gpui::point(0., 0.),
++                    size: size(1., 1.),
++                },
+             }
+         }))?,
+     })
+@@ -1647,11 +1708,13 @@ enum PathTileInputIndex {
+     Paints = 4,
+ }
+ 
+-#[derive(Clone, Debug, Eq, PartialEq)]
++#[derive(Clone, Debug, PartialEq)]
+ #[repr(C)]
+ pub struct SurfaceBounds {
+     pub bounds: Bounds<ScaledPixels>,
+     pub content_mask: ContentMask<ScaledPixels>,
++    pub corner_radii: gpui::Corners<ScaledPixels>,
++    pub source_uv: Bounds<f32>,
+ }
+ 
+ #[cfg(any(test, feature = "headless-renderer"))]
+diff --git a/crates/gpui_renderer_metal/src/shaders.metal b/crates/gpui_renderer_metal/src/shaders.metal
+index 0ef43e6..bc3f05a 100644
+--- a/crates/gpui_renderer_metal/src/shaders.metal
++++ b/crates/gpui_renderer_metal/src/shaders.metal
+@@ -931,11 +931,13 @@ fragment float4 path_tile_fragment(
+ struct SurfaceVertexOutput {
+   float4 position [[position]];
+   float2 texture_position;
++  uint surface_id [[flat]];
+ };
+ 
+ struct SurfaceFragmentInput {
+   float4 position [[position]];
+   float2 texture_position;
++  uint surface_id [[flat]];
+ };
+ 
+ vertex SurfaceVertexOutput surface_vertex(
+@@ -951,15 +953,30 @@ vertex SurfaceVertexOutput surface_vertex(
+       clip_to_mask(unit_vertex, surface.bounds, surface.content_mask.bounds);
+   float4 device_position =
+       to_device_position_impl(clipped.position, viewport_size);
+-  // We are going to copy the whole texture, so the texture position corresponds
+-  // to the vertex's position within the unclipped surface bounds.
+-  float2 texture_position = clipped.unit_vertex;
++  float2 texture_position =
++      float2(surface.source_uv.origin.x, surface.source_uv.origin.y) +
++      clipped.unit_vertex * float2(surface.source_uv.size.width,
++                                   surface.source_uv.size.height);
+   return SurfaceVertexOutput{
+       device_position,
+-      texture_position};
++      texture_position,
++      surface_id};
++}
++
++float surface_corner_alpha(float2 position, SurfaceBounds surface) {
++  float max_radius = max(
++      max(surface.corner_radii.top_left, surface.corner_radii.top_right),
++      max(surface.corner_radii.bottom_left, surface.corner_radii.bottom_right));
++  if (max_radius <= 0.) {
++    return 1.;
++  }
++  float distance = quad_sdf(position, surface.bounds, surface.corner_radii);
++  return saturate(0.5 - distance);
+ }
+ 
+ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
++                                 constant SurfaceBounds *surfaces
++                                 [[buffer(SurfaceInputIndex_Surfaces)]],
+                                  texture2d<float> y_texture
+                                  [[texture(SurfaceInputIndex_YTexture)]],
+                                  texture2d<float> cb_cr_texture
+@@ -974,7 +991,21 @@ fragment float4 surface_fragment(SurfaceFragmentInput input [[stage_in]],
+       y_texture.sample(texture_sampler, input.texture_position).r,
+       cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+ 
+-  return ycbcrToRGBTransform * ycbcr;
++  float4 color = ycbcrToRGBTransform * ycbcr;
++  color.a *= surface_corner_alpha(input.position.xy, surfaces[input.surface_id]);
++  return color;
++}
++
++fragment float4 surface_bgra_fragment(SurfaceFragmentInput input [[stage_in]],
++                                      constant SurfaceBounds *surfaces
++                                      [[buffer(SurfaceInputIndex_Surfaces)]],
++                                      texture2d<float> color_texture
++                                      [[texture(SurfaceInputIndex_YTexture)]]) {
++  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
++  float4 color = float4(
++      color_texture.sample(texture_sampler, input.texture_position).rgb, 1.0);
++  color.a *= surface_corner_alpha(input.position.xy, surfaces[input.surface_id]);
++  return color;
+ }
+ 
+ struct NativeViewVertexOutput {
+diff --git a/crates/gpui/src/path.rs b/crates/gpui/src/path.rs
+index 36bc990..d8c9a08 100644
+--- a/crates/gpui/src/path.rs
++++ b/crates/gpui/src/path.rs
+@@ -428,6 +428,23 @@ impl Path {
+         }
+     }
+ 
++    pub fn translate(&self, offset: Point<Pixels>) -> Self {
++        let delta = point(f32::from(offset.x), f32::from(offset.y));
++        let curves = self
++            .curves
++            .iter()
++            .map(|curve| PathCurve {
++                p0: curve.p0 + delta,
++                p1: curve.p1 + delta,
++                ..*curve
++            })
++            .collect();
++        Self {
++            curves,
++            even_odd: self.even_odd,
++        }
++    }
++
+     pub(crate) fn even_odd(&self) -> bool {
+         self.even_odd
+     }

@@ -9,8 +9,7 @@ use cap_project::{
 use serde_json::{Map, Value};
 
 use crate::screenshot_annotations::{
-    Rect, Tool, draw_points, normalized_rect, parse_css_rgba, smooth_path,
-    PathSegment,
+    PathSegment, Rect, Tool, draw_points, normalized_rect, parse_css_rgba, smooth_path,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -376,7 +375,11 @@ pub fn add_favorite(favorites: &mut Vec<String>, color: &str) -> Result<(), ()> 
 
 pub fn contrast(rgb: [u8; 3]) -> [u8; 3] {
     let luma = 0.299 * f64::from(rgb[0]) + 0.587 * f64::from(rgb[1]) + 0.114 * f64::from(rgb[2]);
-    if luma > 170. { [0, 0, 0] } else { [255, 255, 255] }
+    if luma > 170. {
+        [0, 0, 0]
+    } else {
+        [255, 255, 255]
+    }
 }
 
 pub fn color_of(annotation: &Annotation) -> String {
@@ -514,7 +517,13 @@ pub enum FavoriteOp {
 fn string_list(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -659,7 +668,8 @@ impl ToolSettings {
 
     pub fn from_map(map: &Map<String, Value>) -> Self {
         let defaults = Self::default();
-        let flag = |key: &str, fallback: bool| map.get(key).and_then(Value::as_bool).unwrap_or(fallback);
+        let flag =
+            |key: &str, fallback: bool| map.get(key).and_then(Value::as_bool).unwrap_or(fallback);
         let mut settings = Self {
             tool: map
                 .get(keys::TOOL)
@@ -671,7 +681,8 @@ impl ToolSettings {
                 .and_then(Value::as_str)
                 .and_then(normalize_hex)
                 .unwrap_or(defaults.color),
-            stroke_width: number_in(map, keys::STROKE_WIDTH, 1., 64.).unwrap_or(defaults.stroke_width),
+            stroke_width: number_in(map, keys::STROKE_WIDTH, 1., 64.)
+                .unwrap_or(defaults.stroke_width),
             counter_size: number_in(map, keys::COUNTER_SIZE, 6., 120.)
                 .unwrap_or(defaults.counter_size),
             text_size: number_in(map, keys::TEXT_SIZE, 6., 400.).unwrap_or(defaults.text_size),
@@ -680,7 +691,8 @@ impl ToolSettings {
             redact_style: enum_from(map, keys::REDACT_STYLE).unwrap_or(defaults.redact_style),
             redact_level: number_in(map, keys::REDACT_LEVEL, REDACT_RANGE.0, REDACT_RANGE.1)
                 .unwrap_or(defaults.redact_level),
-            spotlight_shape: enum_from(map, keys::SPOTLIGHT_SHAPE).unwrap_or(defaults.spotlight_shape),
+            spotlight_shape: enum_from(map, keys::SPOTLIGHT_SHAPE)
+                .unwrap_or(defaults.spotlight_shape),
             spotlight_dim: number_in(map, keys::SPOTLIGHT_DIM, 0., 0.95)
                 .unwrap_or(defaults.spotlight_dim),
             counter_style: enum_from(map, keys::COUNTER_STYLE).unwrap_or(defaults.counter_style),
@@ -697,7 +709,11 @@ impl ToolSettings {
                 .and_then(Value::as_array)
                 .map(|items| {
                     let mut favorites: Vec<String> = Vec::new();
-                    for color in items.iter().filter_map(Value::as_str).filter_map(normalize_hex) {
+                    for color in items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(normalize_hex)
+                    {
                         if favorites.len() < FAVORITES_LIMIT && !favorites.contains(&color) {
                             favorites.push(color);
                         }
@@ -752,20 +768,32 @@ impl ToolSettings {
         map.insert(keys::TEXT_STYLE.into(), enum_value(self.text_style));
         map.insert(keys::REDACT_STYLE.into(), enum_value(self.redact_style));
         map.insert(keys::REDACT_LEVEL.into(), Value::from(self.redact_level));
-        map.insert(keys::SPOTLIGHT_SHAPE.into(), enum_value(self.spotlight_shape));
+        map.insert(
+            keys::SPOTLIGHT_SHAPE.into(),
+            enum_value(self.spotlight_shape),
+        );
         map.insert(keys::SPOTLIGHT_DIM.into(), Value::from(self.spotlight_dim));
         map.insert(keys::COUNTER_STYLE.into(), enum_value(self.counter_style));
         map.insert(keys::COUNTER_START.into(), Value::from(self.counter_start));
-        map.insert(keys::HIGHLIGHTER_OPACITY.into(), Value::from(self.highlighter_opacity));
+        map.insert(
+            keys::HIGHLIGHTER_OPACITY.into(),
+            Value::from(self.highlighter_opacity),
+        );
         map.insert(keys::LOCK_CANVAS.into(), Value::from(self.lock_canvas));
         map.insert(
             keys::FAVORITES.into(),
             Value::Array(self.favorites.iter().cloned().map(Value::from).collect()),
         );
         map.insert(keys::INVERSE_ARROW.into(), Value::from(self.inverse_arrow));
-        map.insert(keys::SMOOTH_DRAWING.into(), Value::from(self.smooth_drawing));
+        map.insert(
+            keys::SMOOTH_DRAWING.into(),
+            Value::from(self.smooth_drawing),
+        );
         map.insert(keys::DRAW_SHADOW.into(), Value::from(self.draw_shadow));
-        map.insert(keys::SHOW_COLOR_NAMES.into(), Value::from(self.show_color_names));
+        map.insert(
+            keys::SHOW_COLOR_NAMES.into(),
+            Value::from(self.show_color_names),
+        );
         map
     }
 
@@ -1017,7 +1045,10 @@ pub fn new_annotation(
         }
         Tool::Arrow => {
             style.arrow_style = Some(settings.arrow_style);
-            if matches!(settings.arrow_style, ArrowStyle::Curved | ArrowStyle::Double) {
+            if matches!(
+                settings.arrow_style,
+                ArrowStyle::Curved | ArrowStyle::Double
+            ) {
                 style.bend = Some(0.);
             }
         }
@@ -1084,7 +1115,10 @@ pub fn legacy_mask_type(style: RedactStyle) -> MaskType {
 }
 
 pub fn redact_style_of(annotation: &Annotation) -> Option<RedactStyle> {
-    annotation.style.as_ref().and_then(|style| style.redact_style)
+    annotation
+        .style
+        .as_ref()
+        .and_then(|style| style.redact_style)
 }
 
 pub fn kernel_redaction(
@@ -1212,7 +1246,9 @@ pub fn restyle_counters(annotations: &mut [Annotation], style: CounterStyle, sta
         if !is_kind(annotation, AnnotationKind::Counter) {
             continue;
         }
-        let entry = annotation.style.get_or_insert_with(AnnotationStyle::default);
+        let entry = annotation
+            .style
+            .get_or_insert_with(AnnotationStyle::default);
         if entry.counter_style != Some(style) || entry.counter_start != Some(start) {
             entry.counter_style = Some(style);
             entry.counter_start = Some(start);
@@ -1314,7 +1350,11 @@ impl Op {
     }
 
     fn translated(&self, dx: f64, dy: f64, color: Rgba) -> Op {
-        let path = self.path().iter().map(|cmd| translate(*cmd, dx, dy)).collect();
+        let path = self
+            .path()
+            .iter()
+            .map(|cmd| translate(*cmd, dx, dy))
+            .collect();
         match self {
             Op::Fill { .. } => Op::Fill { path, color },
             Op::Stroke { width, round, .. } => Op::Stroke {
@@ -1572,14 +1612,20 @@ pub fn arrow_style_of(annotation: &Annotation) -> ArrowStyle {
 pub fn arrow_ends(annotation: &Annotation) -> ((f64, f64), (f64, f64)) {
     (
         (annotation.x, annotation.y),
-        (annotation.x + annotation.width, annotation.y + annotation.height),
+        (
+            annotation.x + annotation.width,
+            annotation.y + annotation.height,
+        ),
     )
 }
 
 pub fn is_curved(annotation: &Annotation) -> bool {
     annotation.annotation_type == AnnotationType::Arrow
         && !is_kind(annotation, AnnotationKind::Line)
-        && matches!(arrow_style_of(annotation), ArrowStyle::Curved | ArrowStyle::Double)
+        && matches!(
+            arrow_style_of(annotation),
+            ArrowStyle::Curved | ArrowStyle::Double
+        )
 }
 
 pub fn bend_of(annotation: &Annotation) -> f64 {
@@ -1638,7 +1684,10 @@ pub fn arrow_polygon(
     let half = (stroke * 2.6).max(8. * unit);
     let notch = head * 0.3;
     let (tail_half, neck_half) = if tapered {
-        ((stroke * 0.2).max(0.75 * unit), (stroke * 0.65).max(2. * unit))
+        (
+            (stroke * 0.2).max(0.75 * unit),
+            (stroke * 0.65).max(2. * unit),
+        )
     } else {
         ((stroke * 0.5).max(unit), (stroke * 0.5).max(unit))
     };
@@ -1836,8 +1885,13 @@ pub fn hit_styled(annotation: &Annotation, point: (f64, f64), tolerance: f64) ->
     }
     match arrow_style_of(annotation) {
         style @ (ArrowStyle::Standard | ArrowStyle::Fancy) => {
-            let polygon =
-                arrow_polygon(start, end, annotation.stroke_width, style == ArrowStyle::Standard, 1.);
+            let polygon = arrow_polygon(
+                start,
+                end,
+                annotation.stroke_width,
+                style == ArrowStyle::Standard,
+                1.,
+            );
             Some(
                 point_in_polygon(point, &polygon)
                     || distance_to_segment(point, start, end) <= tolerance,
@@ -1902,7 +1956,13 @@ fn outline_distance(annotation: &Annotation, point: (f64, f64)) -> f64 {
     }
     let (left, top) = (rect.x, rect.y);
     let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-    let corners = [(left, top), (right, top), (right, bottom), (left, bottom), (left, top)];
+    let corners = [
+        (left, top),
+        (right, top),
+        (right, bottom),
+        (left, bottom),
+        (left, top),
+    ];
     corners
         .windows(2)
         .map(|edge| distance_to_segment(point, edge[0], edge[1]))
@@ -1979,9 +2039,10 @@ pub fn spotlight_hole(annotation: &Annotation, unit: f64) -> Vec<Cmd> {
     let rect = normalized_rect(annotation);
     match spotlight_shape_of(annotation) {
         SpotlightShape::Rectangle => rect_path(rect),
-        SpotlightShape::RoundedRectangle => {
-            rounded_rect_path(rect, (rect.width.min(rect.height) * 0.12).clamp(4. * unit, 24. * unit))
-        }
+        SpotlightShape::RoundedRectangle => rounded_rect_path(
+            rect,
+            (rect.width.min(rect.height) * 0.12).clamp(4. * unit, 24. * unit),
+        ),
         SpotlightShape::Ellipse => ellipse_path(rect),
     }
 }
@@ -2060,9 +2121,8 @@ pub fn text_look(style: TextStyle, color: Rgba, size: f64, unit: f64) -> TextLoo
             let fill = if style == TextStyle::MonoBox {
                 ([255, 255, 255], alpha)
             } else {
-                let tint = |channel: u8| {
-                    (255. - (255. - f32::from(channel)) * BOX_TINT).round() as u8
-                };
+                let tint =
+                    |channel: u8| (255. - (255. - f32::from(channel)) * BOX_TINT).round() as u8;
                 ([tint(rgb[0]), tint(rgb[1]), tint(rgb[2])], alpha)
             };
             TextLook {
@@ -2126,10 +2186,7 @@ pub struct Band {
 const SNAP_SEARCH: i64 = 48;
 const INK_THRESHOLD: i32 = 48;
 
-pub fn snap_highlight(
-    points: &[[f64; 2]],
-    luma: impl Fn(i64, i64) -> Option<u8>,
-) -> Option<Band> {
+pub fn snap_highlight(points: &[[f64; 2]], luma: impl Fn(i64, i64) -> Option<u8>) -> Option<Band> {
     if points.len() < 2 {
         return None;
     }
@@ -2416,7 +2473,11 @@ pub fn duplicate(annotation: &Annotation, id: String, offset: (f64, f64)) -> Ann
 }
 
 pub fn lock_axis(dx: f64, dy: f64) -> (f64, f64) {
-    if dx.abs() >= dy.abs() { (dx, 0.) } else { (0., dy) }
+    if dx.abs() >= dy.abs() {
+        (dx, 0.)
+    } else {
+        (0., dy)
+    }
 }
 
 #[cfg(test)]

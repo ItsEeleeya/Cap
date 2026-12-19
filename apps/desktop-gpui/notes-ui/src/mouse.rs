@@ -1,7 +1,7 @@
 use cap_notes::{BlockKind, LinkAt, Pos, Selection, word_range_at};
 use gpui::{
-    Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollWheelEvent, Window, px,
+    Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
+    Window, px,
 };
 
 use crate::editor::{ContextMenu, Drag, DragUnit, NotesEditor, NotesEvent};
@@ -119,7 +119,7 @@ impl NotesEditor {
         if event.button == MouseButton::Left
             && event.click_count <= 1
             && !event.modifiers.shift
-            && !event.modifiers.secondary()
+            && !event.modifiers.secondary(cx)
         {
             let source = self
                 .store
@@ -175,7 +175,7 @@ impl NotesEditor {
                     return;
                 }
                 if let Some(link) = &hit.link
-                    && (self.read_only || event.modifiers.secondary())
+                    && (self.read_only || event.modifiers.secondary(cx))
                 {
                     cx.emit(NotesEvent::OpenLink(link.url.clone()));
                     return;
@@ -323,10 +323,7 @@ impl NotesEditor {
             return;
         }
         let over_scrollbar = hovered && self.on_scrollbar(event.position);
-        self.hover_source(
-            (hovered && !over_scrollbar).then_some(event.position),
-            cx,
-        );
+        self.hover_source((hovered && !over_scrollbar).then_some(event.position), cx);
         let (link, checkbox) = if hovered && !over_scrollbar {
             let hit = self.hit_test(event.position, window);
             (hit.link, hit.checkbox)
@@ -402,7 +399,7 @@ impl NotesEditor {
 
     pub(crate) fn scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

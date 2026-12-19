@@ -278,7 +278,11 @@ mod tests {
 
     #[test]
     fn every_token_expands() {
-        let all: String = Token::ALL.iter().map(|t| t.code()).collect::<Vec<_>>().join(" ");
+        let all: String = Token::ALL
+            .iter()
+            .map(|t| t.code())
+            .collect::<Vec<_>>()
+            .join(" ");
         assert_eq!(
             expand(&all, &inputs(13)),
             "2026 08 August 04 Tuesday 01 05 09 PM aB3dE9 Inbox: Mail Mail 7"
@@ -308,9 +312,15 @@ mod tests {
         let plus_two = utc.with_timezone(&FixedOffset::east_opt(2 * 3600).unwrap());
         let mut local = inputs(0);
         local.time = plus_two;
-        assert_eq!(expand(DEFAULT_TEMPLATE, &local), "Cap 2026-01-02 at 01.30.00");
+        assert_eq!(
+            expand(DEFAULT_TEMPLATE, &local),
+            "Cap 2026-01-02 at 01.30.00"
+        );
         local.time = utc.fixed_offset();
-        assert_eq!(expand(DEFAULT_TEMPLATE, &local), "Cap 2026-01-01 at 23.30.00");
+        assert_eq!(
+            expand(DEFAULT_TEMPLATE, &local),
+            "Cap 2026-01-01 at 23.30.00"
+        );
     }
 
     #[test]

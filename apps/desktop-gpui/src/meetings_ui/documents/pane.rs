@@ -644,14 +644,11 @@ impl Pane {
             subscriptions.push(cx.subscribe(&cap_ai, Self::on_cap_ai_event));
         }
         if let Some(sign_in) = crate::sign_in::SignIn::try_global(cx) {
-            subscriptions.push(cx.subscribe(&sign_in, |this, _, event, cx| {
-                this.on_sign_in(event, cx)
-            }));
+            subscriptions
+                .push(cx.subscribe(&sign_in, |this, _, event, cx| this.on_sign_in(event, cx)));
         }
         let sharing = crate::meetings::share::Sharing::global(cx);
-        subscriptions.push(cx.subscribe(&sharing, |this, _, event, cx| {
-            this.on_sharing(event, cx)
-        }));
+        subscriptions.push(cx.subscribe(&sharing, |this, _, event, cx| this.on_sharing(event, cx)));
         let mut this = Self {
             store,
             root,
@@ -1043,8 +1040,10 @@ impl Pane {
             // Nothing on disk to protect.
             self.notes_save.loaded = true;
             self.enhanced_save.loaded = true;
-            self.notes.update(cx, |e, cx| e.set_read_only(read_only, cx));
-            self.enhanced.update(cx, |e, cx| e.set_read_only(read_only, cx));
+            self.notes
+                .update(cx, |e, cx| e.set_read_only(read_only, cx));
+            self.enhanced
+                .update(cx, |e, cx| e.set_read_only(read_only, cx));
             return;
         };
         let want_enhanced = has_enhanced && !self.streaming;
@@ -1052,7 +1051,8 @@ impl Pane {
             // No saved summary to read: Cap is writing it (the stream is the
             // page) or there is none yet.
             self.enhanced_save.loaded = true;
-            self.enhanced.update(cx, |e, cx| e.set_read_only(read_only, cx));
+            self.enhanced
+                .update(cx, |e, cx| e.set_read_only(read_only, cx));
         }
         let started = self.switch_started;
         // The saves just flushed may be this note's own edits (left and
@@ -1097,7 +1097,8 @@ impl Pane {
                                 this.set_enhanced(document, cx);
                             }
                             this.enhanced_save.loaded = true;
-                            this.enhanced.update(cx, |e, cx| e.set_read_only(trashed, cx));
+                            this.enhanced
+                                .update(cx, |e, cx| e.set_read_only(trashed, cx));
                         }
                         Err(error) => {
                             tracing::warn!(%error, "could not load the summary; kept read-only");
@@ -1171,7 +1172,8 @@ impl Pane {
                             this.set_enhanced(document, cx);
                         }
                         this.enhanced_save.loaded = true;
-                        this.enhanced.update(cx, |e, cx| e.set_read_only(trashed, cx));
+                        this.enhanced
+                            .update(cx, |e, cx| e.set_read_only(trashed, cx));
                     }
                     Err(error) => {
                         tracing::warn!(%error, "could not load the summary; kept read-only");
@@ -1881,9 +1883,7 @@ impl Pane {
                 let page = self.transcript.read(cx).lead_width();
                 let editor = self.has_enhanced().then(|| {
                     if page > px(0.) {
-                        let height = self
-                            .enhanced
-                            .update(cx, |e, _| e.fit_height(page, window));
+                        let height = self.enhanced.update(cx, |e, _| e.fit_height(page, window));
                         gpui::AnyView::from(self.enhanced.clone())
                             .cached(StyleRefinement::default().w_full().h(height))
                             .into_any_element()
@@ -3470,13 +3470,17 @@ fn language_entries(current: &Language, next_note_only: bool) -> Vec<Entry<PaneA
         entries.push(Entry::disabled(tr::documents::panel::mic_next_note()));
         entries.push(Entry::separator());
     }
-    entries.extend(crate::editor_tabs::CAPTION_LANGUAGES.iter().map(|(code, label)| {
-        let checked = match current {
-            Language::Auto => *code == "auto",
-            Language::Code(c) => c == code,
-        };
-        Entry::new(label(), PaneAction::Language((*code).to_string())).checked(checked)
-    }));
+    entries.extend(
+        crate::editor_tabs::CAPTION_LANGUAGES
+            .iter()
+            .map(|(code, label)| {
+                let checked = match current {
+                    Language::Auto => *code == "auto",
+                    Language::Code(c) => c == code,
+                };
+                Entry::new(label(), PaneAction::Language((*code).to_string())).checked(checked)
+            }),
+    );
     entries
 }
 
@@ -3950,8 +3954,8 @@ impl Pane {
                                 },
                             ))
                         }),
-                    )
-                });
+                )
+            });
         div()
             .w_full()
             .flex()
@@ -5686,13 +5690,11 @@ impl Render for HeaderView {
         .top_0()
         .left_0()
         .size_full();
-        div().w_full().flex().flex_col().child(
-            div()
-                .w_full()
-                .relative()
-                .children(header)
-                .child(probe),
-        )
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(div().w_full().relative().children(header).child(probe))
     }
 }
 

@@ -2,33 +2,16 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-zed_dir="$repo_root/../zed-cap"
+zed_dir="$repo_root/../gpui-cap"
 patch_paths=(
-	"apps/desktop-gpui/patches/zed-gpui.patch"
-	"apps/desktop-gpui/patches/zed-windows.patch"
-	"apps/desktop-gpui/patches/zed-linux.patch"
-	"apps/desktop-gpui/patches/zed-idle-frames.patch"
-	"apps/desktop-gpui/patches/zed-streaming-image.patch"
-	"apps/desktop-gpui/patches/zed-wayland-visibility.patch"
-	"apps/desktop-gpui/patches/zed-wayland-activation.patch"
-	"apps/desktop-gpui/patches/zed-closed-window-events.patch"
-	"apps/desktop-gpui/patches/zed-glass.patch"
-	"apps/desktop-gpui/patches/zed-perf.patch"
-	"apps/desktop-gpui/patches/zed-device-lost.patch"
-	"apps/desktop-gpui/patches/zed-quiet-show.patch"
-	"apps/desktop-gpui/patches/zed-warp-atlas.patch"
-	"apps/desktop-gpui/patches/zed-x11-geometry.patch"
-	"apps/desktop-gpui/patches/zed-wayland-placement.patch"
-	"apps/desktop-gpui/patches/zed-atlas-removed-texture.patch"
-	"apps/desktop-gpui/patches/zed-wayland-unmap.patch"
-	"apps/desktop-gpui/patches/zed-wayland-outputs.patch"
-	"apps/desktop-gpui/patches/zed-wayland-drag.patch"
-	"apps/desktop-gpui/patches/zed-linux-emoji.patch"
-	"apps/desktop-gpui/patches/zed-mirror.patch"
+	"apps/desktop-gpui/patches/gpui-cap-core.patch"
+	"apps/desktop-gpui/patches/gpui-streaming-image.patch"
+	"apps/desktop-gpui/patches/gpui-continuous-corners.patch"
+	"apps/desktop-gpui/patches/gpui-filters.patch"
 )
 patch_files=("${patch_paths[@]/#/$repo_root/}")
-base_revision="5d1f83d9f27a19bec1fb241dc33b42238af9cf8d"
-remote="https://github.com/wingleeio/zed.git"
+base_revision="0905f884a690af7dd70e260767bad81ec3d8c862"
+remote="https://github.com/zed-industries/gpui.git"
 
 copy_patched_paths() {
 	local destination="$1" path_list="$2" patched_path target parent

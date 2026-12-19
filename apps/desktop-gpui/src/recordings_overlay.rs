@@ -617,7 +617,7 @@ fn open_window(model: &Entity<Overlay>, cards: usize, cx: &mut App) {
     let bounds = stack_bounds(work_area, cards);
     let display_id = crate::app_windows::gpui_display_id(display.as_ref(), cx);
     let view_model = model.clone();
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

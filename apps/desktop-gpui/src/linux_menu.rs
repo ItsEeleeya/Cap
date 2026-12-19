@@ -21,8 +21,8 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Pixels,
     Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
-    prelude::FluentBuilder as _, px, size,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder as _,
+    px, size,
 };
 
 use crate::theme::LocaleFont as _;
@@ -266,7 +266,7 @@ fn open_popup(
         .unwrap_or_else(|| menu_size(&entries).1 + 2. * SCREEN_MARGIN);
     let size_points = fitted_size(&entries, height);
     let reply = sender.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             app_id: Some(crate::app_windows::app_id().into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -291,7 +291,11 @@ fn open_popup(
                     parent,
                 })
             });
-            tracing::info!(x = f32::from(at.x), y = f32::from(at.y), "context menu opened");
+            tracing::info!(
+                x = f32::from(at.x),
+                y = f32::from(at.y),
+                "context menu opened"
+            );
         }
         Err(error) => {
             tracing::warn!("context menu popup failed to open: {error:#}");
@@ -322,7 +326,7 @@ fn open(entries: Vec<Entry>, at: (f32, f32), sender: flume::Sender<Option<usize>
         size: size(px(size_points.0), px(size_points.1)),
     };
     let reply = sender.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             app_id: Some(crate::app_windows::app_id().into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),

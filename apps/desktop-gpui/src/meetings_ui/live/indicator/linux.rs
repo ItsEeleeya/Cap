@@ -192,7 +192,7 @@ pub(super) fn open_layer(
         window_background: gpui::WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    cx.open_window(options, move |window, cx| {
+    cx.open_window_sync(options, move |window, cx| {
         native::window_title(window, super::TITLE);
         cx.new(|cx| build(window, cx))
     })

@@ -488,7 +488,7 @@ impl Home {
                     store.selection = order[range].iter().cloned().collect();
                 }
                 cx.notify();
-            } else if modifiers.secondary() {
+            } else if modifiers.secondary(cx) {
                 if !store.selection.remove(&id) {
                     store.selection.insert(id.clone());
                 }

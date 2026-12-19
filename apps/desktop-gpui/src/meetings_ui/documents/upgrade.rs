@@ -357,7 +357,7 @@ pub fn open_window(cx: &mut App) {
         return;
     }
     let bounds = gpui::Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

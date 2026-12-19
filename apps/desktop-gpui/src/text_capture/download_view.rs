@@ -50,7 +50,7 @@ pub(super) fn open(
         },
         None => Bounds::centered(None, size, cx),
     };
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

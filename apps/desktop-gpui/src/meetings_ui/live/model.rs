@@ -5,8 +5,8 @@ use cap_meetings::detect::ActiveCall;
 use cap_meetings::prompt::{Prompt, PromptKind, PromptSubtitle};
 use cap_meetings::settings::PromptPosition;
 
-use crate::meetings::calendar::event_key;
 use crate::meetings::CalendarEvent;
+use crate::meetings::calendar::event_key;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {

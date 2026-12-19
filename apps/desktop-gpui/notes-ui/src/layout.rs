@@ -136,7 +136,7 @@ pub(crate) fn mono_font(theme: &NotesTheme, weight: FontWeight, italic: bool) ->
 
 pub(crate) fn tabular_font(theme: &NotesTheme) -> Font {
     Font {
-        features: FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])),
+        features: FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)]),
         ..body_font(theme, FontWeight::NORMAL, false)
     }
 }

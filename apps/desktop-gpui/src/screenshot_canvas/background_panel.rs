@@ -1,12 +1,11 @@
-
 use std::sync::Arc;
 
 use cap_project::{BackgroundSource, ProjectConfiguration, XY};
 use cap_rendering::{ProjectUniforms, RenderOptions};
 use gpui::{
-    AnyElement, AppContext as _, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderImage,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
+    AnyElement, AppContext as _, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
+    RenderImage, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
     linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 
@@ -183,7 +182,8 @@ pub(crate) enum PanelTab {
 }
 
 impl PanelTab {
-    pub(crate) const ALL: [PanelTab; 4] = [Self::Wallpaper, Self::Gradient, Self::Color, Self::Image];
+    pub(crate) const ALL: [PanelTab; 4] =
+        [Self::Wallpaper, Self::Gradient, Self::Color, Self::Image];
 
     fn label(self) -> &'static str {
         match self {
@@ -197,7 +197,9 @@ impl PanelTab {
     /// The tab that holds a background; no background starts on Wallpaper.
     pub(crate) fn for_source(source: &BackgroundSource) -> Self {
         match source {
-            BackgroundSource::Gradient { .. } | BackgroundSource::AnimatedGradient { .. } => Self::Gradient,
+            BackgroundSource::Gradient { .. } | BackgroundSource::AnimatedGradient { .. } => {
+                Self::Gradient
+            }
             BackgroundSource::Color { alpha, .. } if *alpha > 0 => Self::Color,
             BackgroundSource::Image { .. } => Self::Image,
             _ => Self::Wallpaper,
@@ -218,7 +220,9 @@ pub(crate) enum PanelSlider {
 /// and blurred at each strength.
 fn blurred_thumbnails(path: &std::path::Path) -> Option<Vec<Arc<RenderImage>>> {
     let image = cap_gpui_kernels::codec::open_image(path).ok()?;
-    let tile = image.resize_to_fill(88, 80, image::imageops::FilterType::Triangle).into_rgba8();
+    let tile = image
+        .resize_to_fill(88, 80, image::imageops::FilterType::Triangle)
+        .into_rgba8();
     Some(
         [2.0f32, 4.0, 8.0]
             .into_iter()
@@ -235,7 +239,10 @@ pub fn alignment_shift(
 ) -> (f64, f64) {
     let sx = content_new.0 / content_old.0.max(f64::EPSILON);
     let sy = content_new.1 / content_old.1.max(f64::EPSILON);
-    (delta_new.0 - delta_old.0 * sx, delta_new.1 - delta_old.1 * sy)
+    (
+        delta_new.0 - delta_old.0 * sx,
+        delta_new.1 - delta_old.1 * sy,
+    )
 }
 
 fn rgb(value: [u8; 3]) -> Hsla {
@@ -286,7 +293,9 @@ impl ScreenshotEditorWindow {
                 .spawn(async move {
                     wanted
                         .into_iter()
-                        .filter_map(|id| editor_sidebar::decode_wallpaper_thumbnail(id).map(|image| (id, image)))
+                        .filter_map(|id| {
+                            editor_sidebar::decode_wallpaper_thumbnail(id).map(|image| (id, image))
+                        })
                         .collect::<Vec<_>>()
                 })
                 .await;
@@ -301,7 +310,13 @@ impl ScreenshotEditorWindow {
         }));
     }
 
-    pub(crate) fn pick_source(&mut self, source: BackgroundSource, blur: Option<f64>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn pick_source(
+        &mut self,
+        source: BackgroundSource,
+        blur: Option<f64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.edit_project(
             move |project| {
                 project.background.source = source;
@@ -343,8 +358,9 @@ impl ScreenshotEditorWindow {
     /// source or no ratio letterbox for one to fill.
     fn is_none_background(&self) -> bool {
         self.project.background.padding == 0.
-            && (crate::screenshot_editor::has_no_visible_background(&self.project.background.source)
-                || self.project.aspect_ratio.is_none())
+            && (crate::screenshot_editor::has_no_visible_background(
+                &self.project.background.source,
+            ) || self.project.aspect_ratio.is_none())
     }
 
     fn pick_custom_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -373,7 +389,6 @@ impl ScreenshotEditorWindow {
         .detach();
     }
 
-
     pub(crate) fn preset_menu_items(&self) -> Vec<ui::MenuItem> {
         let active = self.canvas.panel.active_preset.as_deref();
         let mut items: Vec<ui::MenuItem> = self
@@ -381,17 +396,27 @@ impl ScreenshotEditorWindow {
             .presets
             .presets
             .iter()
-            .map(|preset| ui::MenuItem::new(preset.name.clone(), active == Some(preset.name.as_str())))
+            .map(|preset| {
+                ui::MenuItem::new(preset.name.clone(), active == Some(preset.name.as_str()))
+            })
             .collect();
         items.push(ui::MenuItem::new(
             format!("{}  ›", tr::screenshot_canvas::background::default_preset()),
             false,
         ));
-        items.push(ui::MenuItem::new(tr::screenshot_canvas::background::add_preset(), false));
+        items.push(ui::MenuItem::new(
+            tr::screenshot_canvas::background::add_preset(),
+            false,
+        ));
         items
     }
 
-    pub(crate) fn commit_preset_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit_preset_menu(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let count = self.canvas.presets.presets.len();
         if index < count {
             let preset = self.canvas.presets.presets[index].clone();
@@ -435,7 +460,9 @@ impl ScreenshotEditorWindow {
 
     fn save_presets(&self, cx: &mut Context<Self>) {
         let presets = self.canvas.presets.clone();
-        cx.background_executor().spawn(async move { presets.save() }).detach();
+        cx.background_executor()
+            .spawn(async move { presets.save() })
+            .detach();
     }
 
     /// The background no longer matches the active preset as saved.
@@ -489,7 +516,12 @@ impl ScreenshotEditorWindow {
         .detach();
     }
 
-    pub(crate) fn apply_preset(&mut self, preset: &BackgroundPreset, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn apply_preset(
+        &mut self,
+        preset: &BackgroundPreset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.canvas.reloading {
             return;
         }
@@ -562,7 +594,12 @@ impl ScreenshotEditorWindow {
     }
 
     #[cfg(target_os = "linux")]
-    fn start_preset_name(&mut self, suggested: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_preset_name(
+        &mut self,
+        suggested: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = match self.canvas.panel.preset_name.clone() {
             Some(input) => input,
             None => {
@@ -642,7 +679,10 @@ impl ScreenshotEditorWindow {
                 )
                 .child(
                     preset_button(&theme, "screenshot-canvas-name-preset", "icons/check.svg")
-                        .tooltip(&theme, tr::screenshot_canvas::background::add_preset_tooltip())
+                        .tooltip(
+                            &theme,
+                            tr::screenshot_canvas::background::add_preset_tooltip(),
+                        )
                         .on_click(cx.listener(|this, _, _window, cx| {
                             cx.stop_propagation();
                             this.commit_preset_name(cx);
@@ -660,23 +700,30 @@ impl ScreenshotEditorWindow {
         cx.notify();
     }
 
-
     pub(crate) fn background_ratio_menu_items(&self) -> Vec<ui::MenuItem> {
         let current = background::ratio_index(&self.project.aspect_ratio);
         background::RATIOS
             .iter()
             .enumerate()
-            .map(|(index, ratio)| ui::MenuItem::new(background::ratio_label(ratio), index == current))
+            .map(|(index, ratio)| {
+                ui::MenuItem::new(background::ratio_label(ratio), index == current)
+            })
             .collect()
     }
 
-    pub(crate) fn commit_background_ratio(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit_background_ratio(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ratio) = background::RATIOS.get(index).cloned() else {
             return;
         };
         self.edit_project(
             move |project| {
-                if background::ratio_index(&project.aspect_ratio) == background::ratio_index(&ratio) {
+                if background::ratio_index(&project.aspect_ratio) == background::ratio_index(&ratio)
+                {
                     return false;
                 }
                 project.aspect_ratio = ratio;
@@ -712,7 +759,12 @@ impl ScreenshotEditorWindow {
         self.project
             .background
             .display_position
-            .map(|p| ((p.x.clamp(0., 1.) - 0.5) * output.0, (p.y.clamp(0., 1.) - 0.5) * output.1))
+            .map(|p| {
+                (
+                    (p.x.clamp(0., 1.) - 0.5) * output.0,
+                    (p.y.clamp(0., 1.) - 0.5) * output.1,
+                )
+            })
             .unwrap_or((0., 0.))
     }
 
@@ -814,13 +866,16 @@ impl ScreenshotEditorWindow {
                 .align_state
                 .is_none_or(|state| state.frame != self.frame_size);
         if realign {
-            cx.defer_in(window, |this, window, cx| this.realign_background(window, cx));
+            cx.defer_in(window, |this, window, cx| {
+                this.realign_background(window, cx)
+            });
         }
         if !realign && self.canvas.settings.auto_expand_canvas {
-            cx.defer_in(window, |this, window, cx| this.auto_expand_canvas(window, cx));
+            cx.defer_in(window, |this, window, cx| {
+                this.auto_expand_canvas(window, cx)
+            });
         }
     }
-
 
     /// What the value box shows: padding in pixels of the image's shorter
     /// side, inset in pixels, shadow and corners on their own scale.
@@ -830,9 +885,16 @@ impl ScreenshotEditorWindow {
                 let shorter = self.shorter_side();
                 (shorter * self.project.background.padding / 100.).round()
             }
-            PanelSlider::Inset => f64::from(self.canvas.panel.inset_drag.unwrap_or(self.project.background.inset)),
+            PanelSlider::Inset => f64::from(
+                self.canvas
+                    .panel
+                    .inset_drag
+                    .unwrap_or(self.project.background.inset),
+            ),
             PanelSlider::Shadow => f64::from(self.style_slider_value(StyleSlider::Shadow)).round(),
-            PanelSlider::Corners => f64::from(self.style_slider_value(StyleSlider::Rounding)).round(),
+            PanelSlider::Corners => {
+                f64::from(self.style_slider_value(StyleSlider::Rounding)).round()
+            }
         }
     }
 
@@ -844,7 +906,13 @@ impl ScreenshotEditorWindow {
     }
 
     /// A typed value, clamped to what the slider allows.
-    pub(crate) fn set_panel_value(&mut self, slider: PanelSlider, value: f64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_panel_value(
+        &mut self,
+        slider: PanelSlider,
+        value: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match slider {
             PanelSlider::Padding => {
                 let percent = (value / self.shorter_side() * 100.) as f32;
@@ -854,12 +922,21 @@ impl ScreenshotEditorWindow {
                 let inset = value.round().clamp(0., f64::from(background::MAX_INSET)) as u32;
                 self.apply_canvas_inset(inset, window, cx);
             }
-            PanelSlider::Shadow => self.set_style_value(StyleSlider::Shadow, value as f32, window, cx),
-            PanelSlider::Corners => self.set_style_value(StyleSlider::Rounding, value as f32, window, cx),
+            PanelSlider::Shadow => {
+                self.set_style_value(StyleSlider::Shadow, value as f32, window, cx)
+            }
+            PanelSlider::Corners => {
+                self.set_style_value(StyleSlider::Rounding, value as f32, window, cx)
+            }
         }
     }
 
-    fn start_value_edit(&mut self, slider: PanelSlider, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_value_edit(
+        &mut self,
+        slider: PanelSlider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = match self.canvas.panel.value_input.clone() {
             Some(input) => input,
             None => {
@@ -894,7 +971,10 @@ impl ScreenshotEditorWindow {
     /// Return: a number applies (clamped) and the text stays selected; anything
     /// else keeps the value.
     fn commit_value_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(slider), Some(input)) = (self.canvas.panel.editing_value, self.canvas.panel.value_input.clone()) else {
+        let (Some(slider), Some(input)) = (
+            self.canvas.panel.editing_value,
+            self.canvas.panel.value_input.clone(),
+        ) else {
             return;
         };
         if let Some(value) = parse_value(&input.read(cx).text()) {
@@ -913,7 +993,10 @@ impl ScreenshotEditorWindow {
     }
 
     fn refresh_value_text(&mut self, cx: &mut Context<Self>) {
-        let (Some(slider), Some(input)) = (self.canvas.panel.editing_value, self.canvas.panel.value_input.clone()) else {
+        let (Some(slider), Some(input)) = (
+            self.canvas.panel.editing_value,
+            self.canvas.panel.value_input.clone(),
+        ) else {
             return;
         };
         let text = format!("{}", self.panel_value(slider) as i64);
@@ -934,25 +1017,33 @@ impl ScreenshotEditorWindow {
             let input = panel.value_input.clone()?;
             return Some(
                 div()
-                    .id(SharedString::from(format!("screenshot-canvas-value-edit-{slider:?}")))
-                    .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                        let delta = match event.keystroke.key.as_str() {
-                            "up" => 1.,
-                            "down" => -1.,
-                            _ => return,
-                        };
-                        cx.stop_propagation();
-                        this.step_value(delta, window, cx);
-                    }))
+                    .id(SharedString::from(format!(
+                        "screenshot-canvas-value-edit-{slider:?}"
+                    )))
+                    .capture_key_down(cx.listener(
+                        |this, event: &gpui::KeyDownEvent, window, cx| {
+                            let delta = match event.keystroke.key.as_str() {
+                                "up" => 1.,
+                                "down" => -1.,
+                                _ => return,
+                            };
+                            cx.stop_propagation();
+                            this.step_value(delta, window, cx);
+                        },
+                    ))
                     .child(
-                        ui::TextInput::plain(&theme, SharedString::from(format!("screenshot-canvas-value-{slider:?}")), &input)
-                            .width(px(40.))
-                            .padding_x(px(4.))
-                            .height(px(18.))
-                            .radius(px(4.))
-                            .text_size(px(11.))
-                            .bg(Hsla::from(theme.gray_4))
-                            .border(Hsla::from(theme.blue_9)),
+                        ui::TextInput::plain(
+                            &theme,
+                            SharedString::from(format!("screenshot-canvas-value-{slider:?}")),
+                            &input,
+                        )
+                        .width(px(40.))
+                        .padding_x(px(4.))
+                        .height(px(18.))
+                        .radius(px(4.))
+                        .text_size(px(11.))
+                        .bg(Hsla::from(theme.gray_4))
+                        .border(Hsla::from(theme.blue_9)),
                     )
                     .into_any_element(),
             );
@@ -962,7 +1053,9 @@ impl ScreenshotEditorWindow {
         }
         Some(
             div()
-                .id(SharedString::from(format!("screenshot-canvas-value-{slider:?}")))
+                .id(SharedString::from(format!(
+                    "screenshot-canvas-value-{slider:?}"
+                )))
                 .min_w(px(28.))
                 .h(px(18.))
                 .px(px(5.))
@@ -990,9 +1083,15 @@ impl ScreenshotEditorWindow {
                         this.canvas.panel.value_press = Some((slider, this.raw_value(slider)));
                         match slider {
                             PanelSlider::Inset => this.begin_inset_drag(event, cx),
-                            PanelSlider::Padding => this.begin_slider(StyleSlider::Padding, event.position, window, cx),
-                            PanelSlider::Shadow => this.begin_slider(StyleSlider::Shadow, event.position, window, cx),
-                            PanelSlider::Corners => this.begin_slider(StyleSlider::Rounding, event.position, window, cx),
+                            PanelSlider::Padding => {
+                                this.begin_slider(StyleSlider::Padding, event.position, window, cx)
+                            }
+                            PanelSlider::Shadow => {
+                                this.begin_slider(StyleSlider::Shadow, event.position, window, cx)
+                            }
+                            PanelSlider::Corners => {
+                                this.begin_slider(StyleSlider::Rounding, event.position, window, cx)
+                            }
                         }
                     }),
                 )
@@ -1010,7 +1109,13 @@ impl ScreenshotEditorWindow {
         }
     }
 
-    fn restore_raw_value(&mut self, slider: PanelSlider, value: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn restore_raw_value(
+        &mut self,
+        slider: PanelSlider,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.raw_value(slider) == value {
             return;
         }
@@ -1089,12 +1194,13 @@ impl ScreenshotEditorWindow {
         )
     }
 
-
     pub(crate) fn start_panel_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.canvas.panel_closing = Some(std::time::Instant::now());
         self.canvas.panel_close_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
-                cx.background_executor().timer(std::time::Duration::from_millis(8)).await;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(8))
+                    .await;
                 let done = this
                     .update(cx, |this, cx| {
                         cx.notify();
@@ -1184,7 +1290,12 @@ impl ScreenshotEditorWindow {
                     (preset_width(active.is_some(), modified), PRESET_BUTTON),
                     cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.toggle_canvas_menu(CanvasMenu::Presets, CanvasAnchor::Presets, window, cx);
+                        this.toggle_canvas_menu(
+                            CanvasMenu::Presets,
+                            CanvasAnchor::Presets,
+                            window,
+                            cx,
+                        );
                     }),
                 ),
             ))
@@ -1210,7 +1321,10 @@ impl ScreenshotEditorWindow {
             })
             .child(
                 preset_button(&theme, "screenshot-canvas-add-preset", "icons/plus.svg")
-                    .tooltip(&theme, tr::screenshot_canvas::background::add_preset_tooltip())
+                    .tooltip(
+                        &theme,
+                        tr::screenshot_canvas::background::add_preset_tooltip(),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.add_preset(window, cx);
@@ -1249,43 +1363,44 @@ impl ScreenshotEditorWindow {
             BackgroundSource::Gradient { from, to, .. } => Some((*from, *to)),
             _ => None,
         };
-        let gradients = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(10.))
-            .children(background::GRADIENTS.iter().take(shown).enumerate().map(|(index, (from, to))| {
-                let (from, to) = (*from, *to);
-                ring(current_gradient == Some((from, to)))(
-                    div()
-                        .id(("screenshot-canvas-gradient", index))
-                        .size(px(SWATCH))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .bg(linear_gradient(
-                            f32::from(GRADIENT_ANGLE),
-                            linear_color_stop(color_to_hsla(from), 0.),
-                            linear_color_stop(color_to_hsla(to), 1.),
-                        )),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.pick_source(
-                        BackgroundSource::Gradient {
-                            from,
-                            to,
-                            angle: GRADIENT_ANGLE,
-                            noise_intensity: None,
-                            noise_scale: None,
-                            animated: None,
-                            animation_speed: None,
-                        },
-                        None,
-                        window,
-                        cx,
-                    );
-                }))
-            }));
+        let gradients = div().flex().flex_row().flex_wrap().gap(px(10.)).children(
+            background::GRADIENTS
+                .iter()
+                .take(shown)
+                .enumerate()
+                .map(|(index, (from, to))| {
+                    let (from, to) = (*from, *to);
+                    ring(current_gradient == Some((from, to)))(
+                        div()
+                            .id(("screenshot-canvas-gradient", index))
+                            .size(px(SWATCH))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .bg(linear_gradient(
+                                f32::from(GRADIENT_ANGLE),
+                                linear_color_stop(color_to_hsla(from), 0.),
+                                linear_color_stop(color_to_hsla(to), 1.),
+                            )),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.pick_source(
+                            BackgroundSource::Gradient {
+                                from,
+                                to,
+                                angle: GRADIENT_ANGLE,
+                                noise_intensity: None,
+                                noise_scale: None,
+                                animated: None,
+                                animation_speed: None,
+                            },
+                            None,
+                            window,
+                            cx,
+                        );
+                    }))
+                }),
+        );
         let more = div()
             .id("screenshot-canvas-gradients-more")
             .text_size(px(11.))
@@ -1302,15 +1417,13 @@ impl ScreenshotEditorWindow {
             }));
 
         let current_wallpaper = match &source {
-            BackgroundSource::Wallpaper { path: Some(path) } => editor_sidebar::wallpaper_id_for_path(path),
+            BackgroundSource::Wallpaper { path: Some(path) } => {
+                editor_sidebar::wallpaper_id_for_path(path)
+            }
             _ => None,
         };
-        let wallpapers = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(10.))
-            .children(PANEL_WALLPAPERS.iter().enumerate().map(|(index, id)| {
+        let wallpapers = div().flex().flex_row().flex_wrap().gap(px(10.)).children(
+            PANEL_WALLPAPERS.iter().enumerate().map(|(index, id)| {
                 let id = *id;
                 let thumb = self.canvas.panel.wallpapers.get(id).cloned();
                 ring(current_wallpaper == Some(id))(
@@ -1337,64 +1450,83 @@ impl ScreenshotEditorWindow {
                         cx,
                     );
                 }))
-            }));
+            }),
+        );
         let image_add = div().flex().flex_row().flex_wrap().gap(px(10.)).child(
-                div()
-                    .id("screenshot-canvas-wallpaper-add")
-                    .size(px(SWATCH))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.gray_7)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .child(gpui::svg().path("icons/plus.svg").size(px(14.)).text_color(theme.gray_10))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.pick_background_image(window, cx);
-                    })),
+            div()
+                .id("screenshot-canvas-wallpaper-add")
+                .size(px(SWATCH))
+                .rounded(px(8.))
+                .border_1()
+                .border_dashed()
+                .border_color(theme.gray_7)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(
+                    gpui::svg()
+                        .path("icons/plus.svg")
+                        .size(px(14.))
+                        .text_color(theme.gray_10),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.pick_background_image(window, cx);
+                })),
         );
 
         let original = self.bundle.join("original.png");
         let blurred_current = match &source {
-            BackgroundSource::Image { path: Some(path) } if std::path::Path::new(path) == original => {
+            BackgroundSource::Image { path: Some(path) }
+                if std::path::Path::new(path) == original =>
+            {
                 Some(self.project.background.blur)
             }
             _ => None,
         };
-        let blurred = div()
-            .flex()
-            .flex_row()
-            .gap(px(10.))
-            .children(background::BLUR_LEVELS.iter().enumerate().map(|(index, level)| {
-                let level = *level;
-                let path = original.to_string_lossy().into_owned();
-                ring(blurred_current.is_some_and(|blur| (blur - level).abs() < 0.5))(
-                    div()
-                        .id(("screenshot-canvas-blurred", index))
-                        .w(px(SWATCH))
-                        .h(px(34.))
-                        .rounded(px(8.))
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .bg(theme.gray_5)
-                        .flex()
-                        .items_center()
-                        .justify_center(),
-                )
-                .when_some(self.canvas.panel.blurred.get(index).cloned(), |tile, thumb| {
-                    tile.child(img(thumb).size_full())
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.pick_source(BackgroundSource::Image { path: Some(path.clone()) }, Some(level), window, cx);
-                }))
-            }));
+        let blurred = div().flex().flex_row().gap(px(10.)).children(
+            background::BLUR_LEVELS
+                .iter()
+                .enumerate()
+                .map(|(index, level)| {
+                    let level = *level;
+                    let path = original.to_string_lossy().into_owned();
+                    ring(blurred_current.is_some_and(|blur| (blur - level).abs() < 0.5))(
+                        div()
+                            .id(("screenshot-canvas-blurred", index))
+                            .w(px(SWATCH))
+                            .h(px(34.))
+                            .rounded(px(8.))
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .bg(theme.gray_5)
+                            .flex()
+                            .items_center()
+                            .justify_center(),
+                    )
+                    .when_some(
+                        self.canvas.panel.blurred.get(index).cloned(),
+                        |tile, thumb| tile.child(img(thumb).size_full()),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.pick_source(
+                            BackgroundSource::Image {
+                                path: Some(path.clone()),
+                            },
+                            Some(level),
+                            window,
+                            cx,
+                        );
+                    }))
+                }),
+        );
 
         let current_color = match &source {
-            BackgroundSource::Color { value, alpha } if *alpha > 0 => Some(value.map(|c| c.min(255) as u8)),
+            BackgroundSource::Color { value, alpha } if *alpha > 0 => {
+                Some(value.map(|c| c.min(255) as u8))
+            }
             _ => None,
         };
         let color_tile = |index: usize, value: [u8; 3]| {
@@ -1441,7 +1573,12 @@ impl ScreenshotEditorWindow {
                 .border_1()
                 .border_color(theme.gray_7)
                 .cursor_pointer()
-                .child(gpui::svg().path("icons/slash.svg").size(px(14.)).text_color(theme.red_9))
+                .child(
+                    gpui::svg()
+                        .path("icons/slash.svg")
+                        .size(px(14.))
+                        .text_color(theme.red_9),
+                )
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
                     this.pick_source(
@@ -1488,7 +1625,11 @@ impl ScreenshotEditorWindow {
             .inset_drag
             .unwrap_or(self.project.background.inset);
         let inset_fraction = inset_value as f32 / background::MAX_INSET as f32;
-        let auto_balance = self.canvas.info.as_ref().is_some_and(|info| info.edit.auto_balance);
+        let auto_balance = self
+            .canvas
+            .info
+            .as_ref()
+            .is_some_and(|info| info.edit.auto_balance);
         let auto_balance_toggle = div()
             .id("screenshot-canvas-auto-balance")
             .flex()
@@ -1550,20 +1691,30 @@ impl ScreenshotEditorWindow {
                     .gap(px(22.))
                     .child(
                         div().w(px(98.)).child(
-                            ui::Slider::new("screenshot-canvas-inset", inset_fraction, self.canvas.panel.inset_track.clone())
-                                .flex()
-                                .track(px(4.), theme.gray_4.into())
-                                .fill(theme.blue_9.into())
-                                .thumb(px(14.), gpui::white(), Some(theme.gray_6.into()))
-                                .on_drag_start(cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                            ui::Slider::new(
+                                "screenshot-canvas-inset",
+                                inset_fraction,
+                                self.canvas.panel.inset_track.clone(),
+                            )
+                            .flex()
+                            .track(px(4.), theme.gray_4.into())
+                            .fill(theme.blue_9.into())
+                            .thumb(px(14.), gpui::white(), Some(theme.gray_6.into()))
+                            .on_drag_start(cx.listener(
+                                |this, event: &MouseDownEvent, _window, cx| {
                                     this.begin_inset_drag(event, cx);
-                                })),
+                                },
+                            )),
                         ),
                     )
                     .child(auto_balance_toggle),
             );
 
-        let labelled = |id: &'static str, label: &'static str, kind: PanelSlider, slider: AnyElement, cx: &mut Context<Self>| {
+        let labelled = |id: &'static str,
+                        label: &'static str,
+                        kind: PanelSlider,
+                        slider: AnyElement,
+                        cx: &mut Context<Self>| {
             let value = self.render_value_box(kind, cx);
             hover_row(id, kind, cx)
                 .flex()
@@ -1572,7 +1723,9 @@ impl ScreenshotEditorWindow {
                 .child(value_label(label, value))
                 .child(slider)
         };
-        let padding_slider = self.slider(StyleSlider::Padding, None, cx).into_any_element();
+        let padding_slider = self
+            .slider(StyleSlider::Padding, None, cx)
+            .into_any_element();
         let padding_row = labelled(
             "screenshot-canvas-padding-row",
             tr::screenshot_editor::style::padding(),
@@ -1580,7 +1733,9 @@ impl ScreenshotEditorWindow {
             padding_slider,
             cx,
         );
-        let shadow_slider = self.slider(StyleSlider::Shadow, None, cx).into_any_element();
+        let shadow_slider = self
+            .slider(StyleSlider::Shadow, None, cx)
+            .into_any_element();
         let shadow_row = labelled(
             "screenshot-canvas-shadow-row",
             tr::screenshot_editor::style::shadow(),
@@ -1588,7 +1743,9 @@ impl ScreenshotEditorWindow {
             shadow_slider,
             cx,
         );
-        let corners_slider = self.slider(StyleSlider::Rounding, None, cx).into_any_element();
+        let corners_slider = self
+            .slider(StyleSlider::Rounding, None, cx)
+            .into_any_element();
         let corners_row = labelled(
             "screenshot-canvas-corners-row",
             tr::screenshot_canvas::background::corners(),
@@ -1612,13 +1769,19 @@ impl ScreenshotEditorWindow {
                 let selected = cell == alignment;
                 cells.push(
                     div()
-                        .id(SharedString::from(format!("screenshot-canvas-align-{col}-{row}")))
+                        .id(SharedString::from(format!(
+                            "screenshot-canvas-align-{col}-{row}"
+                        )))
                         .w(px(20.))
                         .h(px(13.))
                         .rounded(px(3.))
                         .cursor_pointer()
                         .border_1()
-                        .border_color(if selected { theme.gray_12 } else { theme.gray_7 })
+                        .border_color(if selected {
+                            theme.gray_12
+                        } else {
+                            theme.gray_7
+                        })
                         .when(selected, |cell| cell.border_2())
                         .hover(|style| style.bg(theme.gray_5))
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1628,7 +1791,14 @@ impl ScreenshotEditorWindow {
                         .into_any_element(),
                 );
             }
-            grid_rows.push(div().flex().flex_row().gap(px(7.)).children(cells).into_any_element());
+            grid_rows.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(7.))
+                    .children(cells)
+                    .into_any_element(),
+            );
         }
         let grid = div().flex().flex_col().gap(px(10.)).children(grid_rows);
         let ratio_cell = self.canvas.anchor(CanvasAnchor::BackgroundRatio);
@@ -1641,7 +1811,12 @@ impl ScreenshotEditorWindow {
                 (100., 24.),
                 cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
-                    this.toggle_canvas_menu(CanvasMenu::BackgroundRatio, CanvasAnchor::BackgroundRatio, window, cx);
+                    this.toggle_canvas_menu(
+                        CanvasMenu::BackgroundRatio,
+                        CanvasAnchor::BackgroundRatio,
+                        window,
+                        cx,
+                    );
                 }),
             ),
         );
@@ -1714,12 +1889,25 @@ impl ScreenshotEditorWindow {
             }
         }));
         let section = |title: Option<AnyElement>, gap: f32, body: AnyElement| {
-            div().flex().flex_col().gap(px(gap)).children(title).child(body).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(gap))
+                .children(title)
+                .child(body)
+                .into_any_element()
         };
         let pane = match tab {
             PanelTab::Wallpaper => section(None, 5., wallpapers.into_any_element()),
             PanelTab::Gradient => section(
-                Some(div().flex().flex_row().justify_end().child(more).into_any_element()),
+                Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .child(more)
+                        .into_any_element(),
+                ),
                 8.,
                 gradients.into_any_element(),
             ),
@@ -1775,7 +1963,10 @@ impl ScreenshotEditorWindow {
 
 /// A typed slider value: a finite number, else nothing (the value stays).
 fn parse_value(text: &str) -> Option<f64> {
-    text.trim().parse::<f64>().ok().filter(|value| value.is_finite())
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
 }
 
 #[cfg(test)]
@@ -1806,14 +1997,20 @@ mod tests {
         project.background.shadow = 0.;
         project.background.rounding = 0.;
         seed_first_background(&mut project);
-        assert_eq!(project.background.padding_mode, cap_project::PaddingMode::Even);
+        assert_eq!(
+            project.background.padding_mode,
+            cap_project::PaddingMode::Even
+        );
         let options = RenderOptions {
             screen_size: XY::new(600, 300),
             camera_size: None,
             preserve_screen_alpha: true,
         };
         let (width, height) = ProjectUniforms::get_base_size(&options, &project);
-        assert!(width.abs_diff(776) <= 2 && height.abs_diff(476) <= 2, "{width} x {height}");
+        assert!(
+            width.abs_diff(776) <= 2 && height.abs_diff(476) <= 2,
+            "{width} x {height}"
+        );
         assert!(project.background.shadow > 0. && project.background.shadow < 40.);
         let mut padded = project.clone();
         padded.background.padding = 12.;
@@ -1835,7 +2032,10 @@ mod tests {
     fn a_resize_moves_annotations_with_the_aligned_content() {
         let shift = alignment_shift((-150., 0.), (300., 200.), (600., 400.), (-200., 0.));
         assert_eq!(shift, (100., 0.));
-        assert_eq!(alignment_shift((-150., 20.), (300., 200.), (300., 200.), (-150., 20.)), (0., 0.));
+        assert_eq!(
+            alignment_shift((-150., 20.), (300., 200.), (300., 200.), (-150., 20.)),
+            (0., 0.)
+        );
     }
 
     struct PanelShell(gpui::Entity<ScreenshotEditorWindow>);
@@ -1927,14 +2127,25 @@ mod tests {
             let before = editor.canvas.presets.presets.len();
             editor.add_preset(window, cx);
             assert!(editor.canvas.panel.naming_preset);
-            assert_eq!(editor.canvas.presets.presets.len(), before, "nothing saved before a name");
+            assert_eq!(
+                editor.canvas.presets.presets.len(),
+                before,
+                "nothing saved before a name"
+            );
             let input = editor.canvas.panel.preset_name.clone().unwrap();
-            assert!(!input.read(cx).text().is_empty(), "the field starts with a suggested name");
+            assert!(
+                !input.read(cx).text().is_empty(),
+                "the field starts with a suggested name"
+            );
 
             input.update(cx, |input, cx| input.set_text("   ", cx));
             editor.commit_preset_name(cx);
             assert!(!editor.canvas.panel.naming_preset);
-            assert_eq!(editor.canvas.presets.presets.len(), before, "an empty name saves nothing");
+            assert_eq!(
+                editor.canvas.presets.presets.len(),
+                before,
+                "an empty name saves nothing"
+            );
 
             editor.add_preset(window, cx);
             input.update(cx, |input, cx| input.set_text("Named on Linux", cx));

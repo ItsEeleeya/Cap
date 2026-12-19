@@ -46,7 +46,7 @@ pub fn look_again_under_pointer(parent: gpui::AnyWindowHandle, cx: &mut gpui::Ap
     }
 
     let pixel = gpui::size(gpui::px(1.), gpui::px(1.));
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         gpui::WindowOptions {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds {
                 origin: gpui::point(gpui::px(0.), gpui::px(0.)),

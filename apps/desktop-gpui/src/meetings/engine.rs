@@ -176,10 +176,7 @@ pub enum EngineEvent {
         utterance: Utterance,
     },
     /// Lines the cloud's words replaced (Cloud shows local words first).
-    Removed {
-        doc_id: String,
-        ids: Vec<String>,
-    },
+    Removed { doc_id: String, ids: Vec<String> },
     Status {
         doc_id: String,
         status: EngineStatus,
@@ -844,7 +841,12 @@ impl CloudLane {
                         let Err(error) = &result else {
                             break result;
                         };
-                        tracing::warn!(?error, attempt, probe = job.probe, "cloud meeting transcription failed");
+                        tracing::warn!(
+                            ?error,
+                            attempt,
+                            probe = job.probe,
+                            "cloud meeting transcription failed"
+                        );
                         match error {
                             // Neither clears within a clip's retries.
                             CloudError::UpgradeRequired | CloudError::DailyLimit { .. } => {
@@ -894,7 +896,11 @@ fn source_index(source: Source) -> usize {
 }
 
 fn source_of(index: usize) -> Source {
-    if index == 0 { Source::Mic } else { Source::System }
+    if index == 0 {
+        Source::Mic
+    } else {
+        Source::System
+    }
 }
 
 enum Wake {
@@ -1055,7 +1061,12 @@ impl Worker {
                 None,
             );
             for job in left.into_iter().rev() {
-                self.open_gap_for(job.source, job.start_sample, job.samples.len() as u64, reason::UNAVAILABLE);
+                self.open_gap_for(
+                    job.source,
+                    job.start_sample,
+                    job.samples.len() as u64,
+                    reason::UNAVAILABLE,
+                );
             }
         }
         self.flush_batches(true);
@@ -1349,7 +1360,12 @@ impl Worker {
                 gap
             }
         };
-        tracing::info!(id = gap.id, reason = why, ms = timeline::samples_to_ms(gap.end_sample - gap.start_sample), "meeting audio kept for repair");
+        tracing::info!(
+            id = gap.id,
+            reason = why,
+            ms = timeline::samples_to_ms(gap.end_sample - gap.start_sample),
+            "meeting audio kept for repair"
+        );
         if let Some(wait) = wait {
             self.repair_waits.insert(gap.id.clone(), wait);
         }
@@ -1936,12 +1952,12 @@ impl Worker {
                     // CAP_GPUI_MEETING_STUB_MODEL answers stub clips when the
                     // meeting has no local words of its own.
                     self.config.fallback.clone().or_else(|| {
-                        std::env::var("CAP_GPUI_MEETING_STUB_MODEL").ok().map(|model| {
-                            LocalModel {
+                        std::env::var("CAP_GPUI_MEETING_STUB_MODEL")
+                            .ok()
+                            .map(|model| LocalModel {
                                 model,
                                 language: "en".into(),
-                            }
-                        })
+                            })
                     })
                 } else {
                     None
@@ -1980,7 +1996,10 @@ impl Worker {
             }
             _ => None,
         };
-        let key = (index, clip.parts.first().map_or(0, |p| p.source_start_sample));
+        let key = (
+            index,
+            clip.parts.first().map_or(0, |p| p.source_start_sample),
+        );
         let covers: Vec<(u64, u64)> = clip
             .parts
             .iter()
@@ -2032,7 +2051,8 @@ impl Worker {
         };
         // A refused sign-in is tried again at once with a new token, and
         // otherwise on the same slow schedule: the same key may work again.
-        let token_changed = bridge.sign_in && current_token().is_some_and(|t| Some(&t) != bridge.token.as_ref());
+        let token_changed =
+            bridge.sign_in && current_token().is_some_and(|t| Some(&t) != bridge.token.as_ref());
         let due = Instant::now() >= bridge.next_probe;
         if bridge.probing || !(due || token_changed) {
             return None;
@@ -2044,7 +2064,11 @@ impl Worker {
     fn send_clip(&mut self, clip: Clip) {
         match self.cloud_turn() {
             Some(probe) => {
-                let budget = if probe { Duration::ZERO } else { self.policy.budget };
+                let budget = if probe {
+                    Duration::ZERO
+                } else {
+                    self.policy.budget
+                };
                 if let Err(clip) = self.dispatch(clip, budget, probe) {
                     if probe && let Some(bridge) = self.bridge.as_mut() {
                         bridge.probing = false;
@@ -2081,7 +2105,8 @@ impl Worker {
         }
         if !matches!(result, Ok(_)) {
             for job in &clip.jobs {
-                self.repairing.remove(&(source_index(job.source), job.start_sample));
+                self.repairing
+                    .remove(&(source_index(job.source), job.start_sample));
             }
         }
         if probe && let Some(bridge) = self.bridge.as_mut() {
@@ -2130,8 +2155,11 @@ impl Worker {
                         .words
                         .iter()
                         .filter_map(|w| {
-                            let (v, a, b) =
-                                (w.voice()?, clip.source_ms(w.start_ms)?, clip.source_ms(w.end_ms)?);
+                            let (v, a, b) = (
+                                w.voice()?,
+                                clip.source_ms(w.start_ms)?,
+                                clip.source_ms(w.end_ms)?,
+                            );
                             Some((a, b.max(a + 1), v))
                         })
                         .collect();
@@ -2340,7 +2368,10 @@ impl Worker {
         let source = part.source;
         let start = at.max(part.offset_samples);
         let index = source_index(source);
-        if self.readers[index].as_ref().is_none_or(|(path, _)| *path != part.path) {
+        if self.readers[index]
+            .as_ref()
+            .is_none_or(|(path, _)| *path != part.path)
+        {
             match TrackReader::open(&part.path) {
                 Ok(reader) => self.readers[index] = Some((part.path.clone(), reader)),
                 Err(error) => {
@@ -2417,7 +2448,9 @@ impl Worker {
             for (start, len) in segments {
                 // Context only from the file that holds the segment: before
                 // it lies another file's end and an unsaved stretch.
-                let owner = self.part_at(gap.source, start).map_or(0, |p| p.offset_samples);
+                let owner = self
+                    .part_at(gap.source, start)
+                    .map_or(0, |p| p.offset_samples);
                 let from = start
                     .saturating_sub(REPAIR_CONTEXT_SAMPLES)
                     .max(floor)
@@ -2425,7 +2458,9 @@ impl Worker {
                     .min(start);
                 floor = from;
                 let mut samples = self.read_audio(gap.source, from, start + len - from)?;
-                let context: Vec<f32> = samples.drain(..((start - from) as usize).min(samples.len())).collect();
+                let context: Vec<f32> = samples
+                    .drain(..((start - from) as usize).min(samples.len()))
+                    .collect();
                 let short = len.saturating_sub(samples.len() as u64);
                 if short > 0 {
                     // While the meeting records, a short read is a file still
@@ -2433,7 +2468,8 @@ impl Worker {
                     // written, so what is there is all there will be.
                     if !self.finishing || samples.is_empty() {
                         for job in &jobs {
-                            self.repairing.remove(&(source_index(job.source), job.start_sample));
+                            self.repairing
+                                .remove(&(source_index(job.source), job.start_sample));
                         }
                         return None;
                     }
@@ -2445,7 +2481,8 @@ impl Worker {
                 }
                 let speech_ms = timeline::samples_to_ms(samples.len() as u64);
                 if !context.is_empty() {
-                    self.repair_context.insert((source_index(gap.source), start), context);
+                    self.repair_context
+                        .insert((source_index(gap.source), start), context);
                 }
                 jobs.push(SegmentJob {
                     source: gap.source,
@@ -2456,7 +2493,8 @@ impl Worker {
             }
         }
         for job in &jobs {
-            self.repairing.insert((source_index(job.source), job.start_sample));
+            self.repairing
+                .insert((source_index(job.source), job.start_sample));
         }
         Some(jobs)
     }
@@ -2476,7 +2514,8 @@ impl Worker {
             return false;
         };
         for job in &jobs {
-            self.repair_context.remove(&(source_index(job.source), job.start_sample));
+            self.repair_context
+                .remove(&(source_index(job.source), job.start_sample));
         }
         if jobs.is_empty() {
             self.close_gap(&gap.id);
@@ -2497,7 +2536,8 @@ impl Worker {
                 Ok(()) => sent += 1,
                 Err(clip) => {
                     for job in &clip.jobs {
-                        self.repairing.remove(&(source_index(job.source), job.start_sample));
+                        self.repairing
+                            .remove(&(source_index(job.source), job.start_sample));
                     }
                 }
             }
@@ -2532,7 +2572,9 @@ impl Worker {
         };
         for job in jobs {
             self.diarize(&job);
-            let context = self.repair_context.remove(&(source_index(job.source), job.start_sample));
+            let context = self
+                .repair_context
+                .remove(&(source_index(job.source), job.start_sample));
             let heard = match &context {
                 Some(context) => {
                     let mut samples = context.clone();
@@ -2552,7 +2594,8 @@ impl Worker {
                 Ok(words) => self.commit(job.source, job.start_sample, words),
                 Err(error) => {
                     tracing::warn!(%error, "meeting repair transcription failed");
-                    self.repairing.remove(&(source_index(job.source), job.start_sample));
+                    self.repairing
+                        .remove(&(source_index(job.source), job.start_sample));
                     return false;
                 }
             }
@@ -2595,7 +2638,10 @@ impl Worker {
         if self.gaps.is_empty() || (self.used_up() && self.local_model().is_none()) {
             return;
         }
-        tracing::info!(gaps = self.gaps.len(), "repairing the meeting from its saved audio");
+        tracing::info!(
+            gaps = self.gaps.len(),
+            "repairing the meeting from its saved audio"
+        );
         // A reader opened while the meeting ran stopped at the end of the
         // file as it was then; after Stop the files are complete.
         self.readers = [None, None];
@@ -2651,7 +2697,11 @@ impl Worker {
             if u.words.is_empty() {
                 spans.push((u.start_ms, u.end_ms.max(u.start_ms)));
             } else {
-                spans.extend(u.words.iter().map(|w| (w.start_ms, w.end_ms.max(w.start_ms))));
+                spans.extend(
+                    u.words
+                        .iter()
+                        .map(|w| (w.start_ms, w.end_ms.max(w.start_ms))),
+                );
             }
         }
         for spans in &mut heard {
@@ -2754,7 +2804,10 @@ impl Worker {
                 ?source,
                 frames = levels.len(),
                 stretches = missing.len(),
-                ms = missing.iter().map(|(_, len)| timeline::samples_to_ms(*len)).sum::<u64>(),
+                ms = missing
+                    .iter()
+                    .map(|(_, len)| timeline::samples_to_ms(*len))
+                    .sum::<u64>(),
                 "coverage sweep"
             );
             if !missing.is_empty() {
@@ -2764,14 +2817,20 @@ impl Worker {
                 }
             }
         }
-        tracing::info!(elapsed_ms = started.elapsed().as_millis() as u64, found, "coverage sweep done");
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            found,
+            "coverage sweep done"
+        );
         found
     }
 
     /// At the end of the meeting: every clip sent comes back before the
     /// final pass over the voices.
     fn await_cloud(&mut self) {
-        let patience = self.policy.budget + request_timeout(cloud::CLIP_MAX_SECONDS * 1000) + Duration::from_secs(30);
+        let patience = self.policy.budget
+            + request_timeout(cloud::CLIP_MAX_SECONDS * 1000)
+            + Duration::from_secs(30);
         while self.cloud_in_flight > 0 {
             match self.results.1.recv_timeout(patience) {
                 Ok(msg) => self.on_cloud(msg),
@@ -2786,14 +2845,21 @@ impl Worker {
     /// A lane never answered: its clips keep their local words, or their
     /// audio goes in the ledger.
     fn cloud_lost(&mut self) {
-        tracing::warn!(clips = self.cloud_in_flight, "cloud meeting transcription stopped answering");
+        tracing::warn!(
+            clips = self.cloud_in_flight,
+            "cloud meeting transcription stopped answering"
+        );
         self.cloud_in_flight = 0;
         self.lanes = [None, None];
         for ((index, _), covers) in std::mem::take(&mut self.inflight) {
             let source = source_of(index);
             let mut missing = Vec::new();
             for (start, len) in covers {
-                match self.provisional.get(&(index, start)).map(|p| p.words.clone()) {
+                match self
+                    .provisional
+                    .get(&(index, start))
+                    .map(|p| p.words.clone())
+                {
                     Some(words) => self.commit(source, start, words),
                     None => missing.push((start, len)),
                 }
@@ -2864,12 +2930,20 @@ pub(crate) fn sweep_missing(
     call: &[(u64, u64)],
     waiting: &[(u64, u64)],
 ) -> Vec<(u64, u64)> {
-    let mut sounding: Vec<f32> = levels.iter().map(|(_, db)| *db).filter(|db| *db > -100.0).collect();
+    let mut sounding: Vec<f32> = levels
+        .iter()
+        .map(|(_, db)| *db)
+        .filter(|db| *db > -100.0)
+        .collect();
     if sounding.is_empty() {
         return Vec::new();
     }
     sounding.sort_by(f32::total_cmp);
-    let track_end = levels.iter().map(|(at, _)| at + SWEEP_FRAME as u64).max().unwrap_or(0);
+    let track_end = levels
+        .iter()
+        .map(|(at, _)| at + SWEEP_FRAME as u64)
+        .max()
+        .unwrap_or(0);
     // The track's quiet: its pauses. A track that is nearly all speech has
     // few, so the bar never rises above plain speaking level.
     let quiet = sounding[sounding.len() / 20];
@@ -2883,7 +2957,10 @@ pub(crate) fn sweep_missing(
         }
         let end = at + SWEEP_FRAME as u64;
         match (stretches.last_mut(), last_loud) {
-            (Some(s), Some(prev)) if i - prev <= SWEEP_JOIN_FRAMES && *at <= s.1 + (SWEEP_JOIN_FRAMES * SWEEP_FRAME) as u64 => {
+            (Some(s), Some(prev))
+                if i - prev <= SWEEP_JOIN_FRAMES
+                    && *at <= s.1 + (SWEEP_JOIN_FRAMES * SWEEP_FRAME) as u64 =>
+            {
                 s.1 = end;
                 s.2 += 1;
             }
@@ -2895,7 +2972,12 @@ pub(crate) fn sweep_missing(
     // middle of continuous speech still shows, with its neighbours heard.
     let covered: Vec<(u64, u64)> = heard
         .iter()
-        .map(|(a, b)| (a.saturating_sub(SWEEP_HEARD_SLACK_MS), b + SWEEP_HEARD_SLACK_MS))
+        .map(|(a, b)| {
+            (
+                a.saturating_sub(SWEEP_HEARD_SLACK_MS),
+                b + SWEEP_HEARD_SLACK_MS,
+            )
+        })
         .collect();
     let loud_frames = |a_ms: u64, b_ms: u64| {
         let (from, to) = (timeline::ms_to_samples(a_ms), timeline::ms_to_samples(b_ms));
@@ -2921,9 +3003,13 @@ pub(crate) fn sweep_missing(
             }
             let (ps, pe) = (timeline::ms_to_samples(pa), timeline::ms_to_samples(pb));
             let from = ps.saturating_sub(SWEEP_PAD_SAMPLES);
-            let to = (pe + SWEEP_PAD_SAMPLES).min(track_end).max(pe.min(track_end));
+            let to = (pe + SWEEP_PAD_SAMPLES)
+                .min(track_end)
+                .max(pe.min(track_end));
             match missing.last_mut() {
-                Some((s, l)) if from <= *s + *l + timeline::RATE as u64 && to - *s <= SWEEP_MAX_SAMPLES => {
+                Some((s, l))
+                    if from <= *s + *l + timeline::RATE as u64 && to - *s <= SWEEP_MAX_SAMPLES =>
+                {
                     *l = (*l).max(to - *s);
                 }
                 _ => missing.push((from, to - from)),
@@ -2955,10 +3041,12 @@ fn cloud_stub(
     }
     if debug_cloud_down() {
         // CAP_GPUI_MEETING_CLOUD_FAULT_KIND=auth: the sign-in is refused instead.
-        return Some(Err(match std::env::var("CAP_GPUI_MEETING_CLOUD_FAULT_KIND").as_deref() {
-            Ok("auth") => CloudError::NotSignedIn,
-            _ => CloudError::Offline("debug cloud fault".into()),
-        }));
+        return Some(Err(
+            match std::env::var("CAP_GPUI_MEETING_CLOUD_FAULT_KIND").as_deref() {
+                Ok("auth") => CloudError::NotSignedIn,
+                _ => CloudError::Offline("debug cloud fault".into()),
+            },
+        ));
     }
     let local = local?;
     let words = crate::transcription::transcribe_samples_blocking(

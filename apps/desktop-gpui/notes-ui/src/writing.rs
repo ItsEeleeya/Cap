@@ -43,7 +43,7 @@ pub(crate) const FADE_IN: f32 = 0.35;
 pub(crate) const FADE_OUT: f32 = 0.32;
 
 pub(crate) struct Scene {
-    pub strokes: Vec<(Path<Pixels>, Hsla)>,
+    pub strokes: Vec<(Path, Hsla)>,
     pub quads: Vec<PaintQuad>,
 }
 

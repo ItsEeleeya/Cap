@@ -498,11 +498,18 @@ fn the_indicator_shows_the_first_health_concern_in_short() {
     use crate::meetings::health::Concern;
     let mut live = active(crate::meetings::ActiveState::Recording);
     assert_eq!(super::indicator::health_text(&live), None);
-    live.health = vec![Concern::NotHearingApp(Some("Zoom".into())), Concern::MicSilent];
+    live.health = vec![
+        Concern::NotHearingApp(Some("Zoom".into())),
+        Concern::MicSilent,
+    ];
     let text = super::indicator::health_text(&live).unwrap();
     assert!(text.contains("Zoom"), "{text}");
     live.health = vec![Concern::NoModel];
-    assert_eq!(super::indicator::health_text(&live), None, "the notes window says this one");
+    assert_eq!(
+        super::indicator::health_text(&live),
+        None,
+        "the notes window says this one"
+    );
 }
 
 #[test]

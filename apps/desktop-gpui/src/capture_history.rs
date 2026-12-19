@@ -1142,7 +1142,7 @@ fn open_panel<V: 'static + Render>(
         origin,
         size: gpui::size(px(frame.width as f32), px(frame.height as f32)),
     };
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),
@@ -3602,7 +3602,12 @@ mod tests {
     fn drag_copies_are_whole_private_files_that_stay_after_a_drag() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let key = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+        let key = dir
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let bundle = dir.path().join(format!("{key}.cap"));
         std::fs::create_dir_all(&bundle).unwrap();
         let file = bundle.join("original.png");
@@ -3621,13 +3626,28 @@ mod tests {
             std::fs::metadata(&root).map(|meta| meta.permissions().mode() & 0o777),
         );
         drop_drag_copies(&bundle);
-        assert!(copy.is_absolute() && copy.starts_with(&root), "{}", copy.display());
+        assert!(
+            copy.is_absolute() && copy.starts_with(&root),
+            "{}",
+            copy.display()
+        );
         assert!(!copy.starts_with(std::env::temp_dir()));
-        assert_eq!(copy.file_name().unwrap().to_string_lossy(), drag_out_name(&bundle, &file));
+        assert_eq!(
+            copy.file_name().unwrap().to_string_lossy(),
+            drag_out_name(&bundle, &file)
+        );
         assert_eq!(again, copy, "a later drag hands out the same file");
-        assert_eq!(read.as_deref(), Some(&bytes[..]), "the copy is whole and still there");
+        assert_eq!(
+            read.as_deref(),
+            Some(&bytes[..]),
+            "the copy is whole and still there"
+        );
         assert_eq!(root_mode.unwrap(), 0o700);
-        assert_eq!(listed.len(), 1, "no partial copies left beside it: {listed:?}");
+        assert_eq!(
+            listed.len(),
+            1,
+            "no partial copies left beside it: {listed:?}"
+        );
         assert!(!folder.exists());
     }
     const NOW: f64 = 1_800_000_000_000.;

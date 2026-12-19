@@ -100,9 +100,19 @@ pub(crate) fn frame(area: Rect, display: (f32, f32)) -> Option<Frame> {
     let hole = area.grow(GAP);
     let input = [
         (outer.x, outer.y, outer.width, hole.y - outer.y),
-        (outer.x, hole.bottom(), outer.width, outer.bottom() - hole.bottom()),
+        (
+            outer.x,
+            hole.bottom(),
+            outer.width,
+            outer.bottom() - hole.bottom(),
+        ),
         (outer.x, outer.y, hole.x - outer.x, outer.height),
-        (hole.right(), outer.y, outer.right() - hole.right(), outer.height),
+        (
+            hole.right(),
+            outer.y,
+            outer.right() - hole.right(),
+            outer.height,
+        ),
     ]
     .into_iter()
     .find(|(_, _, width, height)| *width >= 1. && *height >= 1.)
@@ -156,9 +166,7 @@ pub fn open(target: &ScreenCaptureTarget, session: &Entity<RecordingSession>, cx
         return;
     };
     let main = cx.global::<crate::app_windows::AppWindows>().main;
-    let Ok(scale) = main.update(cx, |_, window, _| {
-        super::capture_scale_factor(window)
-    }) else {
+    let Ok(scale) = main.update(cx, |_, window, _| super::capture_scale_factor(window)) else {
         return;
     };
     // Capture units to points: X11's are device pixels, Wayland's points.
@@ -184,7 +192,10 @@ pub fn open(target: &ScreenCaptureTarget, session: &Entity<RecordingSession>, cx
             .into_iter()
             .find(|output| uuid.is_some_and(|uuid| output.uuid().is_ok_and(|id| id == uuid)));
         if found.is_none() {
-            tracing::info!(?uuid, "recording area outline: no Wayland output for the display");
+            tracing::info!(
+                ?uuid,
+                "recording area outline: no Wayland output for the display"
+            );
             return;
         }
         found
@@ -264,7 +275,7 @@ fn open_x11(
     let frame = frame(area, display)?;
     let global = frame.window.offset(origin.0, origin.1);
     let handle = cx
-        .open_window(
+        .open_window_sync(
             window_options(WindowBounds::Windowed(points(global)), WindowKind::PopUp),
             |_, cx| cx.new(|_| OutlineView { area: frame.area }),
         )
@@ -322,12 +333,16 @@ fn open_layer(
     let kind = WindowKind::LayerShell(layer_options(frame));
     let mut options = window_options(WindowBounds::Windowed(points(frame.window)), kind);
     options.display_id = output;
-    let handle = match cx.open_window(options, |_, cx| cx.new(|_| OutlineView { area: frame.area })) {
+    let handle = match cx.open_window_sync(options, |_, cx| {
+        cx.new(|_| OutlineView { area: frame.area })
+    }) {
         Ok(handle) => handle,
         Err(error) => {
             // GNOME: a normal window would take the keyboard from the app
             // being recorded, and the desktop could stack anything over it.
-            tracing::info!("recording area outline: none, this desktop has no layer shell ({error:#})");
+            tracing::info!(
+                "recording area outline: none, this desktop has no layer shell ({error:#})"
+            );
             return None;
         }
     };
@@ -335,7 +350,9 @@ fn open_layer(
         .update(cx, |_, window, _| pass_clicks(window, frame))
         .unwrap_or(false);
     if !passive {
-        handle.update(cx, |_, window, _| window.remove_window()).ok();
+        handle
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
         return None;
     }
     tracing::info!(?frame, "recording area outline shown (layer shell)");
@@ -376,8 +393,16 @@ impl Render for OutlineView {
         div()
             .size_full()
             .relative()
-            .child(band(light).border_2().border_color(gpui::hsla(0., 0., 1., 0.7)))
-            .child(band(dark).border_1().border_color(gpui::hsla(0., 0., 0., 0.45)))
+            .child(
+                band(light)
+                    .border_2()
+                    .border_color(gpui::hsla(0., 0., 1., 0.7)),
+            )
+            .child(
+                band(dark)
+                    .border_1()
+                    .border_color(gpui::hsla(0., 0., 0., 0.45)),
+            )
     }
 }
 
@@ -429,8 +454,14 @@ mod tests {
                     (hole.bottom() * scale).round() as i32,
                 );
                 let recorded = pixels(area, scale);
-                assert!(ring_inner.0 < recorded.0 && ring_inner.1 < recorded.1, "{scale} {x}");
-                assert!(ring_inner.2 > recorded.2 && ring_inner.3 > recorded.3, "{scale} {x}");
+                assert!(
+                    ring_inner.0 < recorded.0 && ring_inner.1 < recorded.1,
+                    "{scale} {x}"
+                );
+                assert!(
+                    ring_inner.2 > recorded.2 && ring_inner.3 > recorded.3,
+                    "{scale} {x}"
+                );
             }
         }
     }

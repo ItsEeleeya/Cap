@@ -1558,12 +1558,20 @@ impl Render for CameraPreviewView {
                             gpui::DevicePixels(height as i32),
                         );
                         let fitted = gpui::ObjectFit::Cover.get_bounds(bounds, frame_size);
-                        window.paint_surface_fitted(
-                            bounds,
-                            fitted,
-                            gpui::Corners::all(px(radius)).clamp_radii_for_quad_size(bounds.size),
-                            buffer.clone(),
-                        );
+                        use core_foundation::base::TCFType;
+                        let ptr =
+                            buffer.as_concrete_TypeRef() as *mut objc2_core_video::CVPixelBuffer;
+                        if let Some(non_null) = std::ptr::NonNull::new(ptr) {
+                            let retained =
+                                unsafe { objc2_core_foundation::CFRetained::retain(non_null) };
+                            window.paint_surface_fitted(
+                                bounds,
+                                fitted,
+                                gpui::Corners::all(px(radius))
+                                    .clamp_radii_for_quad_size(bounds.size),
+                                retained,
+                            );
+                        }
                         paints.fetch_add(1, Ordering::Relaxed);
                     },
                 )

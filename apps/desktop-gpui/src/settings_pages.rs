@@ -1011,7 +1011,6 @@ impl SettingsWindow {
 
 const SCREENSHOT_SHORTCUTS: [&str; 3] = ["screenshotArea", "screenshotWindow", "screenshotDisplay"];
 
-
 const RECORDING_SHORTCUTS: [&str; 8] = [
     "startRecording",
     "startStudioRecording",
@@ -1315,14 +1314,16 @@ pub(crate) fn shortcut_label(action: &str) -> &'static str {
             tr::text_capture::shortcuts::without_line_breaks()
         }
         crate::pinned_screenshots::PIN_LAST_HOTKEY => tr::pinned_screenshots::shortcuts::pin_last(),
-        crate::pinned_screenshots::TOGGLE_PINS_HOTKEY => tr::pinned_screenshots::shortcuts::toggle(),
+        crate::pinned_screenshots::TOGGLE_PINS_HOTKEY => {
+            tr::pinned_screenshots::shortcuts::toggle()
+        }
         crate::pinned_screenshots::CLOSE_ALL_PINS_HOTKEY => {
             tr::pinned_screenshots::shortcuts::close_all()
         }
-        other => crate::screenshot_entry::ShotAction::from_store_key(other).map_or_else(
-            tr::settings::shortcuts::label::fallback,
-            |action| action.settings_label(),
-        ),
+        other => crate::screenshot_entry::ShotAction::from_store_key(other)
+            .map_or_else(tr::settings::shortcuts::label::fallback, |action| {
+                action.settings_label()
+            }),
     }
 }
 
@@ -2332,7 +2333,11 @@ impl SettingsWindow {
                             .size(px(12.))
                             .text_color(amber),
                     )
-                    .child(div().min_w_0().child(tr::shot_entry::shortcuts::not_disabled())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(tr::shot_entry::shortcuts::not_disabled()),
+                    ),
             )
             .child(
                 div()
@@ -2592,23 +2597,25 @@ impl SettingsWindow {
             cfg!(target_os = "linux").then(tr::url_api::settings::linux_stop_links),
             None,
             vec![
-                self.rows(vec![self.setting_row(
-                    tr::url_api::settings::label(),
-                    Some(tr::url_api::settings::description()),
-                    self.toggle(
-                        "url-scheme-api",
+                self.rows(vec![
+                    self.setting_row(
                         tr::url_api::settings::label(),
-                        crate::url_api::allowed(),
-                        cx,
-                        |_, cx| {
-                            if !crate::url_api::set_allowed(!crate::url_api::allowed()) {
-                                tracing::warn!("saving the URL scheme API switch failed");
-                            }
-                            cx.notify();
-                        },
-                    )
-                    .into_any_element(),
-                )])
+                        Some(tr::url_api::settings::description()),
+                        self.toggle(
+                            "url-scheme-api",
+                            tr::url_api::settings::label(),
+                            crate::url_api::allowed(),
+                            cx,
+                            |_, cx| {
+                                if !crate::url_api::set_allowed(!crate::url_api::allowed()) {
+                                    tracing::warn!("saving the URL scheme API switch failed");
+                                }
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                    ),
+                ])
                 .into_any_element(),
                 #[cfg(target_os = "linux")]
                 ui::Button::settings(
@@ -2905,9 +2912,10 @@ impl SettingsWindow {
             .rounded(px(6.))
             .cursor_pointer()
             .invisible()
-            .when(binding.is_some() && listening.is_none() && !not_in_build, |this| {
-                this.group_hover(group.clone(), |style| style.visible())
-            })
+            .when(
+                binding.is_some() && listening.is_none() && !not_in_build,
+                |this| this.group_hover(group.clone(), |style| style.visible()),
+            )
             .hover(|style| style.bg(theme.settings_hover()))
             .child(
                 svg()

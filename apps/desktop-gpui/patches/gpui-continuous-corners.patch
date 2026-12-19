@@ -1,0 +1,958 @@
+diff --git a/crates/gpui/Cargo.toml b/crates/gpui/Cargo.toml
+index c04dbb1..3611e84 100644
+--- a/crates/gpui/Cargo.toml
++++ b/crates/gpui/Cargo.toml
+@@ -54,6 +54,7 @@ wayland = []
+ x11 = []
+ profiler = ["dep:hdrhistogram"]
+ stacker = ["dep:stacksafe"]
++continuous-corners = []
+ hot-reload = [
+     "dep:async-io",
+     "dep:async-tungstenite",
+diff --git a/crates/gpui/src/debug_overlay.rs b/crates/gpui/src/debug_overlay.rs
+index 0cca543..0781c82 100644
+--- a/crates/gpui/src/debug_overlay.rs
++++ b/crates/gpui/src/debug_overlay.rs
+@@ -225,6 +225,8 @@ fn solid_quad(
+         border_color: transparent_black(),
+         corner_radii: Corners::default(),
+         border_widths: Edges::default(),
++        corner_smoothing: 0.0,
++        pad_corner_smoothing: 0,
+     }
+ }
+ 
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index 9133538..52a2d26 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -330,6 +330,11 @@ pub use view::ViewElement;
+ pub use view::{AnyView, AnyWeakView, EmptyView, View};
+ #[cfg(debug_assertions)]
+ pub use window::DebugBelow;
++#[cfg(feature = "continuous-corners")]
++pub use style::{
++    CornerCurve, default_corner_curve, default_corner_smoothing, set_default_corner_curve,
++    set_default_corner_smoothing,
++};
+ pub use window::MirroredText;
+ pub use streaming_image::{
+     StreamFrame, StreamingImage, StreamingImageFormat, StreamingImageId,
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index 5957d35..80e4892 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -1003,6 +1003,8 @@ pub struct Quad {
+     pub border_color: Hsla,
+     pub corner_radii: Corners<ScaledPixels>,
+     pub border_widths: Edges<ScaledPixels>,
++    pub corner_smoothing: f32,
++    pub pad_corner_smoothing: u32,
+ }
+ 
+ impl From<Quad> for Primitive {
+diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
+index 60fca5d..0fa6fbb 100644
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -17,6 +17,62 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ /// How to fit the image into the bounds of the element.
++#[cfg(feature = "continuous-corners")]
++#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
++pub enum CornerCurve {
++    /// Standard circular quarter-arc corners (`kCACornerCurveCircular`).
++    #[default]
++    Circular,
++    /// Continuous curvature corners (`kCACornerCurveContinuous`).
++    Continuous,
++}
++
++#[cfg(feature = "continuous-corners")]
++impl CornerCurve {
++    /// Default smoothing value associated with this corner curve.
++    pub const fn smoothing(self) -> f32 {
++        match self {
++            CornerCurve::Circular => 0.0,
++            CornerCurve::Continuous => 0.6,
++        }
++    }
++}
++
++#[cfg(feature = "continuous-corners")]
++static DEFAULT_CORNER_SMOOTHING: std::sync::atomic::AtomicU32 =
++    std::sync::atomic::AtomicU32::new(0);
++
++/// Returns the global default corner smoothing factor (`0.0` = circular, `0.6` = continuous).
++#[cfg(feature = "continuous-corners")]
++pub fn default_corner_smoothing() -> f32 {
++    f32::from_bits(DEFAULT_CORNER_SMOOTHING.load(std::sync::atomic::Ordering::Relaxed))
++}
++
++/// Sets the global default corner smoothing factor, clamped to `0.0..=1.0`.
++#[cfg(feature = "continuous-corners")]
++pub fn set_default_corner_smoothing(smoothing: f32) {
++    DEFAULT_CORNER_SMOOTHING.store(
++        smoothing.clamp(0.0, 1.0).to_bits(),
++        std::sync::atomic::Ordering::Relaxed,
++    );
++}
++
++/// Returns the global default corner curve (`CornerCurve::Circular` when smoothing is `0.0`).
++#[cfg(feature = "continuous-corners")]
++pub fn default_corner_curve() -> CornerCurve {
++    if default_corner_smoothing() > 0.0 {
++        CornerCurve::Continuous
++    } else {
++        CornerCurve::Circular
++    }
++}
++
++/// Sets the global default corner curve (`Circular` = `0.0`, `Continuous` = `0.6`).
++#[cfg(feature = "continuous-corners")]
++pub fn set_default_corner_curve(curve: CornerCurve) {
++    set_default_corner_smoothing(curve.smoothing());
++}
++
+ pub enum ObjectFit {
+     /// The image will be stretched to fill the bounds of the element.
+     Fill,
+@@ -279,6 +335,10 @@ pub struct Style {
+     #[refineable]
+     pub corner_radii: Corners<AbsoluteLength>,
+ 
++    /// The corner smoothing factor (0.0 = circular, 0.6 = continuous, 1.0 = max).
++    #[cfg(feature = "continuous-corners")]
++    pub corner_smoothing: Option<f32>,
++
+     /// Box shadow of the element
+     pub box_shadow: Vec<BoxShadow>,
+ 
+@@ -714,6 +774,8 @@ impl Default for Style {
+             border_color: None,
+             border_style: BorderStyle::default(),
+             corner_radii: Corners::default(),
++            #[cfg(feature = "continuous-corners")]
++            corner_smoothing: None,
+             box_shadow: Default::default(),
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
+diff --git a/crates/gpui/src/styled.rs b/crates/gpui/src/styled.rs
+index b3c697a..ba6fbd4 100644
+--- a/crates/gpui/src/styled.rs
++++ b/crates/gpui/src/styled.rs
+@@ -39,6 +39,31 @@ pub trait Styled: Sized {
+     gpui_macros::border_style_methods!();
+     gpui_macros::box_shadow_style_methods!();
+ 
++    /// Sets the corner curve style (`CornerCurve::Circular` or `CornerCurve::Continuous`).
++    #[cfg(feature = "continuous-corners")]
++    fn corner_curve(self, curve: crate::CornerCurve) -> Self {
++        self.corner_smoothing(curve.smoothing())
++    }
++
++    /// Sets the corner smoothing factor (`0.0` = circular, `0.6` = continuous, `1.0` = max).
++    #[cfg(feature = "continuous-corners")]
++    fn corner_smoothing(mut self, smoothing: f32) -> Self {
++        self.style().corner_smoothing = Some(smoothing.clamp(0.0, 1.0));
++        self
++    }
++
++    /// Enables continuous corner curvature (`CornerCurve::Continuous`).
++    #[cfg(feature = "continuous-corners")]
++    fn continuous_corners(self) -> Self {
++        self.corner_curve(crate::CornerCurve::Continuous)
++    }
++
++    /// Forces circular corners (`CornerCurve::Circular`).
++    #[cfg(feature = "continuous-corners")]
++    fn circular_corners(self) -> Self {
++        self.corner_curve(crate::CornerCurve::Circular)
++    }
++
+     /// Sets the display type of the element to `block`.
+     /// [Docs](https://tailwindcss.com/docs/display)
+     fn block(mut self) -> Self {
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 5ea7a27..0041208 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -5244,10 +5244,27 @@ impl Window {
+ 
+         let radii = &quad.corner_radii;
+         let widths = &quad.border_widths;
+-        let top_left = corner_inset(radii.top_left, widths.left, widths.top);
+-        let top_right = corner_inset(radii.top_right, widths.right, widths.top);
+-        let bottom_right = corner_inset(radii.bottom_right, widths.right, widths.bottom);
+-        let bottom_left = corner_inset(radii.bottom_left, widths.left, widths.bottom);
++        let smoothing_expansion = if quad.corner_smoothing > 0.0 {
++            1.0 + (1.528665 - 1.0) * (quad.corner_smoothing.clamp(0.0, 1.0) / 0.6)
++        } else {
++            1.0
++        };
++        let top_left = corner_inset(radii.top_left * smoothing_expansion, widths.left, widths.top);
++        let top_right = corner_inset(
++            radii.top_right * smoothing_expansion,
++            widths.right,
++            widths.top,
++        );
++        let bottom_right = corner_inset(
++            radii.bottom_right * smoothing_expansion,
++            widths.right,
++            widths.bottom,
++        );
++        let bottom_left = corner_inset(
++            radii.bottom_left * smoothing_expansion,
++            widths.left,
++            widths.bottom,
++        );
+ 
+         let antialias_inset = point(ScaledPixels(1.0), ScaledPixels(1.0));
+         Bounds::from_corners(
+@@ -5291,6 +5308,11 @@ impl Window {
+             corner_radii,
+             border_widths: snapped_border_widths,
+             border_style: quad.border_style,
++            #[cfg(feature = "continuous-corners")]
++            corner_smoothing: quad.corner_smoothing,
++            #[cfg(not(feature = "continuous-corners"))]
++            corner_smoothing: 0.0,
++            pad_corner_smoothing: 0,
+         };
+         self.insert_quad(quad);
+     }
+@@ -8614,6 +8636,9 @@ pub struct PaintQuad {
+     pub border_color: Hsla,
+     /// The style of the quad's borders.
+     pub border_style: BorderStyle,
++    /// The corner smoothing factor (0.0 = circular, 0.6 = continuous).
++    #[cfg(feature = "continuous-corners")]
++    pub corner_smoothing: f32,
+ }
+ 
+ impl PaintQuad {
+@@ -8648,6 +8673,21 @@ impl PaintQuad {
+             ..self
+         }
+     }
++
++    /// Sets the corner curve style of the quad (`Circular` or `Continuous`).
++    #[cfg(feature = "continuous-corners")]
++    pub fn corner_curve(self, curve: crate::CornerCurve) -> Self {
++        self.corner_smoothing(curve.smoothing())
++    }
++
++    /// Sets the corner smoothing factor of the quad (0.0 = circular, 0.6 = continuous).
++    #[cfg(feature = "continuous-corners")]
++    pub fn corner_smoothing(self, corner_smoothing: f32) -> Self {
++        PaintQuad {
++            corner_smoothing: corner_smoothing.clamp(0.0, 1.0),
++            ..self
++        }
++    }
+ }
+ 
+ /// Creates a quad with the given parameters.
+@@ -8666,6 +8706,8 @@ pub fn quad(
+         border_widths: border_widths.into(),
+         border_color: border_color.into(),
+         border_style,
++        #[cfg(feature = "continuous-corners")]
++        corner_smoothing: crate::default_corner_smoothing(),
+     }
+ }
+ 
+@@ -8678,6 +8720,8 @@ pub fn fill(bounds: impl Into<Bounds<Pixels>>, background: impl Into<Background>
+         border_widths: (0.).into(),
+         border_color: transparent_black(),
+         border_style: BorderStyle::default(),
++        #[cfg(feature = "continuous-corners")]
++        corner_smoothing: crate::default_corner_smoothing(),
+     }
+ }
+ 
+@@ -8694,6 +8738,8 @@ pub fn outline(
+         border_widths: (1.).into(),
+         border_color: border_color.into(),
+         border_style,
++        #[cfg(feature = "continuous-corners")]
++        corner_smoothing: crate::default_corner_smoothing(),
+     }
+ }
+ 
+diff --git a/crates/gpui/src/window/style.rs b/crates/gpui/src/window/style.rs
+index 838dfe6..0c98556 100644
+--- a/crates/gpui/src/window/style.rs
++++ b/crates/gpui/src/window/style.rs
+@@ -55,14 +55,20 @@ impl Style {
+                 None => Hsla::default(),
+             };
+             border_color.a = 0.;
+-            window.paint_quad(quad(
++            let bg_quad = quad(
+                 bounds,
+                 corner_radii,
+                 background_color.unwrap_or_default(),
+                 Edges::default(),
+                 border_color,
+                 self.border_style,
+-            ));
++            );
++            #[cfg(feature = "continuous-corners")]
++            let bg_quad = bg_quad.corner_smoothing(
++                self.corner_smoothing
++                    .unwrap_or_else(crate::default_corner_smoothing),
++            );
++            window.paint_quad(bg_quad);
+         }
+ 
+         window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
+@@ -73,14 +79,20 @@ impl Style {
+             let border_widths = self.border_widths.to_pixels(rem_size);
+             let mut background = self.border_color.unwrap_or_default();
+             background.a = 0.;
+-            window.paint_quad(quad(
++            let border_quad = quad(
+                 bounds,
+                 corner_radii,
+                 background,
+                 border_widths,
+                 self.border_color.unwrap_or_default(),
+                 self.border_style,
+-            ));
++            );
++            #[cfg(feature = "continuous-corners")]
++            let border_quad = border_quad.corner_smoothing(
++                self.corner_smoothing
++                    .unwrap_or_else(crate::default_corner_smoothing),
++            );
++            window.paint_quad(border_quad);
+         }
+ 
+         #[cfg(debug_assertions)]
+diff --git a/crates/gpui_renderer_d3d11/src/shaders.hlsl b/crates/gpui_renderer_d3d11/src/shaders.hlsl
+index 836d0e6..a17d3ab 100644
+--- a/crates/gpui_renderer_d3d11/src/shaders.hlsl
++++ b/crates/gpui_renderer_d3d11/src/shaders.hlsl
+@@ -300,6 +300,145 @@ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+     }
+ }
+ 
++float project_cubic_bezier(float2 p, float2 p0, float2 p1, float2 p2, float2 p3, float s_init) {
++    float2 c0 = p0;
++    float2 c1 = 3.0 * (p1 - p0);
++    float2 c2 = 3.0 * (p2 - 2.0 * p1 + p0);
++    float2 c3 = p3 - 3.0 * p2 + 3.0 * p1 - p0;
++
++    float s = clamp(s_init, 0.0, 1.0);
++    float s2;
++    float2 b;
++    float2 db;
++    float2 d2b;
++    float2 r;
++    float grad;
++    float hess;
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++
++    float2 d = p - b;
++    float dist = length(d);
++    float cross_val = d.x * db.y - d.y * db.x;
++    return cross_val >= 0.0 ? dist : -dist;
++}
++
++float bilerp_corner(float c00, float c10, float c01, float c11, float tx, float ty) {
++    float a = lerp(c00, c10, tx);
++    float b = lerp(c01, c11, tx);
++    return lerp(a, b, ty);
++}
++
++float quad_sdf_continuous(float2 corner_to_point, float2 half_size, float corner_radius, float corner_smoothing) {
++    float r = min(corner_radius, min(half_size.x, half_size.y));
++    if (r <= 0.0) {
++        return max(corner_to_point.x, corner_to_point.y);
++    }
++
++    float base_smoothing = clamp(corner_smoothing, 0.0, 1.0);
++    if (base_smoothing <= 1e-4) {
++        return quad_sdf_impl(corner_to_point + float2(r, r), r);
++    }
++
++    float u = -corner_to_point.x;
++    float v = -corner_to_point.y;
++
++    float target_p = 1.0 + (1.528665 - 1.0) * (base_smoothing / 0.6);
++    float denom = max(target_p - 1.0, 1e-6);
++
++    float px_extent = min(r * target_p, half_size.x);
++    float py_extent = min(r * target_p, half_size.y);
++    float tx = clamp(((px_extent / r) - 1.0) / denom, 0.0, 1.0);
++    float ty = clamp(((py_extent / r) - 1.0) / denom, 0.0, 1.0);
++
++    float2 p0 = float2(0.0, r * bilerp_corner(1.0, 1.0, 1.277984, 1.528665, tx, ty));
++    float2 p1 = float2(0.0, r * bilerp_corner(0.942337, 0.942337, 1.187061, 1.088493, tx, ty));
++    float2 p2 = float2(0.0, r * bilerp_corner(0.810506, 0.810506, 0.845180, 0.868407, tx, ty));
++    float2 p3 = float2(
++        r * bilerp_corner(0.075096, 0.075096, 0.075020, 0.074911, tx, ty),
++        r * bilerp_corner(0.620621, 0.620621, 0.629635, 0.631494, tx, ty)
++    );
++
++    float2 q0 = p3;
++    float2 q1 = float2(
++        r * bilerp_corner(0.169403, 0.169403, 0.161973, 0.169060, tx, ty),
++        r * bilerp_corner(0.382159, 0.382159, 0.379806, 0.372824, tx, ty)
++    );
++    float2 q2 = float2(
++        r * bilerp_corner(0.382159, 0.379806, 0.382159, 0.372824, tx, ty),
++        r * bilerp_corner(0.169403, 0.161973, 0.169403, 0.169060, tx, ty)
++    );
++    float2 q3 = float2(
++        r * bilerp_corner(0.620621, 0.629635, 0.620621, 0.631494, tx, ty),
++        r * bilerp_corner(0.075096, 0.075020, 0.075096, 0.074911, tx, ty)
++    );
++
++    float2 r0 = q3;
++    float2 r1 = float2(r * bilerp_corner(0.810506, 0.845180, 0.810506, 0.868407, tx, ty), 0.0);
++    float2 r2 = float2(r * bilerp_corner(0.942337, 1.187061, 0.942337, 1.088493, tx, ty), 0.0);
++    float2 r3 = float2(r * bilerp_corner(1.0, 1.277984, 1.0, 1.528665, tx, ty), 0.0);
++
++    if (u >= r3.x && v >= p0.y) {
++        return -min(u, v);
++    }
++    if (v >= p0.y) {
++        return -u;
++    }
++    if (u >= r3.x) {
++        return -v;
++    }
++
++    float2 n0 = float2(q0.y - q1.y, q1.x - q0.x);
++    float2 n1 = float2(q2.y - q3.y, q3.x - q2.x);
++    float2 uv = float2(u, v);
++
++    float side0 = (u - q0.x) * n0.y - (v - q0.y) * n0.x;
++    if (side0 < 0.0) {
++        float s0 = (p0.y - v) / max(p0.y - p3.y, 1e-6);
++        return project_cubic_bezier(uv, p0, p1, p2, p3, s0);
++    }
++
++    float side1 = (u - q3.x) * n1.y - (v - q3.y) * n1.x;
++    if (side1 > 0.0) {
++        float s0 = (u - r0.x) / max(r3.x - r0.x, 1e-6);
++        return project_cubic_bezier(uv, r0, r1, r2, r3, s0);
++    }
++
++    float2 dq = q3 - q0;
++    float len2 = max(dot(dq, dq), 1e-6);
++    float s0 = dot(uv - q0, dq) / len2;
++    return project_cubic_bezier(uv, q0, q1, q2, q3, s0);
++}
++
+ float quad_sdf(float2 pt, Bounds bounds, Corners corner_radii) {
+     float2 half_size = bounds.size / 2.;
+     float2 center = bounds.origin + half_size;
+@@ -491,6 +630,8 @@ struct Quad {
+     Hsla border_color;
+     Corners corner_radii;
+     Edges border_widths;
++    float corner_smoothing;
++    uint pad_corner_smoothing;
+ };
+ 
+ bool has_rounded_corners(Corners corner_radii) {
+@@ -592,9 +733,17 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+     // the point into the bottom right quadrant. Both components are <= 0.
+     float2 corner_to_point = abs(center_to_point) - half_size;
+ 
+-    // Vector from the point to the center of the rounded corner's circle, also
+-    // mirrored into bottom right quadrant.
+-    float2 corner_center_to_point = corner_to_point + corner_radius;
++    bool use_continuous_corner = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++
++    float2 effective_radii = float2(corner_radius, corner_radius);
++    if (use_continuous_corner) {
++        float smoothing = clamp(quad.corner_smoothing, 0.0, 1.0);
++        float target_expansion = 1.0 + (1.528665 - 1.0) * (smoothing / 0.6);
++        float r = min(corner_radius, min(half_size.x, half_size.y));
++        effective_radii = min(float2(r * target_expansion, r * target_expansion), half_size);
++    }
++
++    float2 corner_center_to_point = corner_to_point + effective_radii;
+ 
+     // Whether the nearest point on the border is rounded
+     bool is_near_rounded_corner =
+@@ -624,7 +773,17 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+     }
+ 
+     // Signed distance of the point to the outside edge of the quad's border
+-    float outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    float outer_sdf;
++    if (use_continuous_corner) {
++        outer_sdf = quad_sdf_continuous(
++            corner_to_point,
++            half_size,
++            corner_radius,
++            quad.corner_smoothing
++        );
++    } else {
++        outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    }
+ 
+     // Approximate signed distance of the point to the inside edge of the quad's
+     // border. It is negative outside this edge (within the border), and
+@@ -646,7 +805,7 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+         // Fast path for circular inner edge.
+         inner_sdf = -(outer_sdf + reduced_border.x);
+     } else {
+-        float2 ellipse_radii = max(float2(0.0, 0.0), float2(corner_radius, corner_radius) - reduced_border);
++        float2 ellipse_radii = max(float2(0.0, 0.0), effective_radii - reduced_border);
+         inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+     }
+ 
+diff --git a/crates/gpui_renderer_metal/src/shaders.metal b/crates/gpui_renderer_metal/src/shaders.metal
+index bc3f05a..ee2276f 100644
+--- a/crates/gpui_renderer_metal/src/shaders.metal
++++ b/crates/gpui_renderer_metal/src/shaders.metal
+@@ -40,6 +40,8 @@ float pick_corner_radius(float2 center_to_point, Corners_ScaledPixels corner_rad
+ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
+                Corners_ScaledPixels corner_radii);
+ float quad_sdf_impl(float2 center_to_point, float corner_radius);
++float project_cubic_bezier(float2 p, float2 p0, float2 p1, float2 p2, float2 p3, float s_init);
++float quad_sdf_continuous(float2 corner_to_point, float2 half_size, float corner_radius, float corner_smoothing);
+ float4 over(float4 below, float4 above);
+ float radians(float degrees);
+ 
+@@ -147,9 +149,17 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   // the point into the bottom right quadrant. Both components are <= 0.
+   float2 corner_to_point = fabs(center_to_point) - half_size;
+ 
+-  // Vector from the point to the center of the rounded corner's circle, also
+-  // mirrored into bottom right quadrant.
+-  float2 corner_center_to_point = corner_to_point + corner_radius;
++  bool use_continuous_corner = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++
++  float2 effective_radii = float2(corner_radius);
++  if (use_continuous_corner) {
++    float smoothing = clamp(quad.corner_smoothing, 0.0, 1.0);
++    float target_expansion = 1.0 + (1.528665 - 1.0) * (smoothing / 0.6);
++    float r = min(corner_radius, min(half_size.x, half_size.y));
++    effective_radii = min(float2(r * target_expansion), half_size);
++  }
++
++  float2 corner_center_to_point = corner_to_point + effective_radii;
+ 
+   // Whether the nearest point on the border is rounded
+   bool is_near_rounded_corner =
+@@ -180,7 +190,17 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   }
+ 
+   // Signed distance of the point to the outside edge of the quad's border
+-  float outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++  float outer_sdf;
++  if (use_continuous_corner) {
++    outer_sdf = quad_sdf_continuous(
++      corner_to_point,
++      half_size,
++      corner_radius,
++      quad.corner_smoothing
++    );
++  } else {
++    outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++  }
+ 
+   // Approximate signed distance of the point to the inside edge of the quad's
+   // border. It is negative outside this edge (within the border), and
+@@ -202,7 +222,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+     // Fast path for circular inner edge.
+     inner_sdf = -(outer_sdf + reduced_border.x);
+   } else {
+-    float2 ellipse_radii = max(float2(0.0), float2(corner_radius) - reduced_border);
++    float2 ellipse_radii = max(float2(0.0), effective_radii - reduced_border);
+     inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+   }
+ 
+@@ -1236,6 +1256,145 @@ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+     }
+ }
+ 
++float project_cubic_bezier(float2 p, float2 p0, float2 p1, float2 p2, float2 p3, float s_init) {
++    float2 c0 = p0;
++    float2 c1 = 3.0 * (p1 - p0);
++    float2 c2 = 3.0 * (p2 - 2.0 * p1 + p0);
++    float2 c3 = p3 - 3.0 * p2 + 3.0 * p1 - p0;
++
++    float s = clamp(s_init, 0.0, 1.0);
++    float s2;
++    float2 b;
++    float2 db;
++    float2 d2b;
++    float2 r;
++    float grad;
++    float hess;
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++
++    float2 d = p - b;
++    float dist = length(d);
++    float cross_val = d.x * db.y - d.y * db.x;
++    return cross_val >= 0.0 ? dist : -dist;
++}
++
++float bilerp_corner(float c00, float c10, float c01, float c11, float tx, float ty) {
++    float a = mix(c00, c10, tx);
++    float b = mix(c01, c11, tx);
++    return mix(a, b, ty);
++}
++
++float quad_sdf_continuous(float2 corner_to_point, float2 half_size, float corner_radius, float corner_smoothing) {
++    float r = min(corner_radius, min(half_size.x, half_size.y));
++    if (r <= 0.0) {
++        return max(corner_to_point.x, corner_to_point.y);
++    }
++
++    float base_smoothing = clamp(corner_smoothing, 0.0, 1.0);
++    if (base_smoothing <= 1e-4) {
++        return quad_sdf_impl(corner_to_point + r, r);
++    }
++
++    float u = -corner_to_point.x;
++    float v = -corner_to_point.y;
++
++    float target_p = 1.0 + (1.528665 - 1.0) * (base_smoothing / 0.6);
++    float denom = max(target_p - 1.0, 1e-6);
++
++    float px_extent = min(r * target_p, half_size.x);
++    float py_extent = min(r * target_p, half_size.y);
++    float tx = clamp(((px_extent / r) - 1.0) / denom, 0.0, 1.0);
++    float ty = clamp(((py_extent / r) - 1.0) / denom, 0.0, 1.0);
++
++    float2 p0 = float2(0.0, r * bilerp_corner(1.0, 1.0, 1.277984, 1.528665, tx, ty));
++    float2 p1 = float2(0.0, r * bilerp_corner(0.942337, 0.942337, 1.187061, 1.088493, tx, ty));
++    float2 p2 = float2(0.0, r * bilerp_corner(0.810506, 0.810506, 0.845180, 0.868407, tx, ty));
++    float2 p3 = float2(
++        r * bilerp_corner(0.075096, 0.075096, 0.075020, 0.074911, tx, ty),
++        r * bilerp_corner(0.620621, 0.620621, 0.629635, 0.631494, tx, ty)
++    );
++
++    float2 q0 = p3;
++    float2 q1 = float2(
++        r * bilerp_corner(0.169403, 0.169403, 0.161973, 0.169060, tx, ty),
++        r * bilerp_corner(0.382159, 0.382159, 0.379806, 0.372824, tx, ty)
++    );
++    float2 q2 = float2(
++        r * bilerp_corner(0.382159, 0.379806, 0.382159, 0.372824, tx, ty),
++        r * bilerp_corner(0.169403, 0.161973, 0.169403, 0.169060, tx, ty)
++    );
++    float2 q3 = float2(
++        r * bilerp_corner(0.620621, 0.629635, 0.620621, 0.631494, tx, ty),
++        r * bilerp_corner(0.075096, 0.075020, 0.075096, 0.074911, tx, ty)
++    );
++
++    float2 r0 = q3;
++    float2 r1 = float2(r * bilerp_corner(0.810506, 0.845180, 0.810506, 0.868407, tx, ty), 0.0);
++    float2 r2 = float2(r * bilerp_corner(0.942337, 1.187061, 0.942337, 1.088493, tx, ty), 0.0);
++    float2 r3 = float2(r * bilerp_corner(1.0, 1.277984, 1.0, 1.528665, tx, ty), 0.0);
++
++    if (u >= r3.x && v >= p0.y) {
++        return -min(u, v);
++    }
++    if (v >= p0.y) {
++        return -u;
++    }
++    if (u >= r3.x) {
++        return -v;
++    }
++
++    float2 n0 = float2(q0.y - q1.y, q1.x - q0.x);
++    float2 n1 = float2(q2.y - q3.y, q3.x - q2.x);
++    float2 uv = float2(u, v);
++
++    float side0 = (u - q0.x) * n0.y - (v - q0.y) * n0.x;
++    if (side0 < 0.0) {
++        float s0 = (p0.y - v) / max(p0.y - p3.y, 1e-6);
++        return project_cubic_bezier(uv, p0, p1, p2, p3, s0);
++    }
++
++    float side1 = (u - q3.x) * n1.y - (v - q3.y) * n1.x;
++    if (side1 > 0.0) {
++        float s0 = (u - r0.x) / max(r3.x - r0.x, 1e-6);
++        return project_cubic_bezier(uv, r0, r1, r2, r3, s0);
++    }
++
++    float2 dq = q3 - q0;
++    float len2 = max(dot(dq, dq), 1e-6);
++    float s0 = dot(uv - q0, dq) / len2;
++    return project_cubic_bezier(uv, q0, q1, q2, q3, s0);
++}
++
+ ClippedVertex clip_to_mask(float2 unit_vertex, Bounds_ScaledPixels bounds,
+                            Bounds_ScaledPixels mask) {
+   float2 bounds_origin = float2(bounds.origin.x, bounds.origin.y);
+diff --git a/crates/gpui_renderer_wgpu/src/shaders.wgsl b/crates/gpui_renderer_wgpu/src/shaders.wgsl
+index bc39c7b..d96b0ed 100644
+--- a/crates/gpui_renderer_wgpu/src/shaders.wgsl
++++ b/crates/gpui_renderer_wgpu/src/shaders.wgsl
+@@ -392,6 +392,145 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
+     }
+ }
+ 
++fn project_cubic_bezier(p: vec2<f32>, p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, p3: vec2<f32>, s_init: f32) -> f32 {
++    let c0 = p0;
++    let c1 = 3.0 * (p1 - p0);
++    let c2 = 3.0 * (p2 - 2.0 * p1 + p0);
++    let c3 = p3 - 3.0 * p2 + 3.0 * p1 - p0;
++
++    var s = clamp(s_init, 0.0, 1.0);
++    var s2: f32;
++    var b: vec2<f32>;
++    var db: vec2<f32>;
++    var d2b: vec2<f32>;
++    var r: vec2<f32>;
++    var grad: f32;
++    var hess: f32;
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++    d2b = 2.0 * c2 + 6.0 * c3 * s;
++    r = b - p;
++    grad = dot(r, db);
++    hess = max(dot(db, db) + dot(r, d2b), 1e-6);
++    s = clamp(s - grad / hess, 0.0, 1.0);
++
++    s2 = s * s;
++    b = c0 + c1 * s + c2 * s2 + c3 * (s2 * s);
++    db = c1 + 2.0 * c2 * s + 3.0 * c3 * s2;
++
++    let d = p - b;
++    let dist = length(d);
++    let cross_val = d.x * db.y - d.y * db.x;
++    return select(-dist, dist, cross_val >= 0.0);
++}
++
++fn bilerp_corner(c00: f32, c10: f32, c01: f32, c11: f32, tx: f32, ty: f32) -> f32 {
++    let a = mix(c00, c10, tx);
++    let b = mix(c01, c11, tx);
++    return mix(a, b, ty);
++}
++
++fn quad_sdf_continuous(corner_to_point: vec2<f32>, half_size: vec2<f32>, corner_radius: f32, corner_smoothing: f32) -> f32 {
++    let r = min(corner_radius, min(half_size.x, half_size.y));
++    if (r <= 0.0) {
++        return max(corner_to_point.x, corner_to_point.y);
++    }
++
++    let base_smoothing = clamp(corner_smoothing, 0.0, 1.0);
++    if (base_smoothing <= 1e-4) {
++        return quad_sdf_impl(corner_to_point + vec2<f32>(r), r);
++    }
++
++    let u = -corner_to_point.x;
++    let v = -corner_to_point.y;
++
++    let target_p = 1.0 + (1.528665 - 1.0) * (base_smoothing / 0.6);
++    let denom = max(target_p - 1.0, 1e-6);
++
++    let px_extent = min(r * target_p, half_size.x);
++    let py_extent = min(r * target_p, half_size.y);
++    let tx = clamp(((px_extent / r) - 1.0) / denom, 0.0, 1.0);
++    let ty = clamp(((py_extent / r) - 1.0) / denom, 0.0, 1.0);
++
++    let p0 = vec2<f32>(0.0, r * bilerp_corner(1.0, 1.0, 1.277984, 1.528665, tx, ty));
++    let p1 = vec2<f32>(0.0, r * bilerp_corner(0.942337, 0.942337, 1.187061, 1.088493, tx, ty));
++    let p2 = vec2<f32>(0.0, r * bilerp_corner(0.810506, 0.810506, 0.845180, 0.868407, tx, ty));
++    let p3 = vec2<f32>(
++        r * bilerp_corner(0.075096, 0.075096, 0.075020, 0.074911, tx, ty),
++        r * bilerp_corner(0.620621, 0.620621, 0.629635, 0.631494, tx, ty)
++    );
++
++    let q0 = p3;
++    let q1 = vec2<f32>(
++        r * bilerp_corner(0.169403, 0.169403, 0.161973, 0.169060, tx, ty),
++        r * bilerp_corner(0.382159, 0.382159, 0.379806, 0.372824, tx, ty)
++    );
++    let q2 = vec2<f32>(
++        r * bilerp_corner(0.382159, 0.379806, 0.382159, 0.372824, tx, ty),
++        r * bilerp_corner(0.169403, 0.161973, 0.169403, 0.169060, tx, ty)
++    );
++    let q3 = vec2<f32>(
++        r * bilerp_corner(0.620621, 0.629635, 0.620621, 0.631494, tx, ty),
++        r * bilerp_corner(0.075096, 0.075020, 0.075096, 0.074911, tx, ty)
++    );
++
++    let r0 = q3;
++    let r1 = vec2<f32>(r * bilerp_corner(0.810506, 0.845180, 0.810506, 0.868407, tx, ty), 0.0);
++    let r2 = vec2<f32>(r * bilerp_corner(0.942337, 1.187061, 0.942337, 1.088493, tx, ty), 0.0);
++    let r3 = vec2<f32>(r * bilerp_corner(1.0, 1.277984, 1.0, 1.528665, tx, ty), 0.0);
++
++    if (u >= r3.x && v >= p0.y) {
++        return -min(u, v);
++    }
++    if (v >= p0.y) {
++        return -u;
++    }
++    if (u >= r3.x) {
++        return -v;
++    }
++
++    let n0 = vec2<f32>(q0.y - q1.y, q1.x - q0.x);
++    let n1 = vec2<f32>(q2.y - q3.y, q3.x - q2.x);
++    let uv = vec2<f32>(u, v);
++
++    let side0 = (u - q0.x) * n0.y - (v - q0.y) * n0.x;
++    if (side0 < 0.0) {
++        let s0 = (p0.y - v) / max(p0.y - p3.y, 1e-6);
++        return project_cubic_bezier(uv, p0, p1, p2, p3, s0);
++    }
++
++    let side1 = (u - q3.x) * n1.y - (v - q3.y) * n1.x;
++    if (side1 > 0.0) {
++        let s0 = (u - r0.x) / max(r3.x - r0.x, 1e-6);
++        return project_cubic_bezier(uv, r0, r1, r2, r3, s0);
++    }
++
++    let dq = q3 - q0;
++    let len2 = max(dot(dq, dq), 1e-6);
++    let s0 = dot(uv - q0, dq) / len2;
++    return project_cubic_bezier(uv, q0, q1, q2, q3, s0);
++}
++
+ // Abstract away the final color transformation based on the
+ // target alpha compositing mode.
+ fn blend_color(color: vec4<f32>, alpha_factor: f32) -> vec4<f32> {
+@@ -530,6 +669,8 @@ struct Quad {
+     border_color: Hsla,
+     corner_radii: Corners,
+     border_widths: Edges,
++    corner_smoothing: f32,
++    pad_corner_smoothing: u32,
+ }
+ 
+ fn has_rounded_corners(corner_radii: Corners) -> bool {
+@@ -671,9 +812,17 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+     // the point into the bottom right quadrant. Both components are <= 0.
+     let corner_to_point = abs(center_to_point) - half_size;
+ 
+-    // Vector from the point to the center of the rounded corner's circle, also
+-    // mirrored into bottom right quadrant.
+-    let corner_center_to_point = corner_to_point + corner_radius;
++    let use_continuous_corner = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++
++    var effective_radii = vec2<f32>(corner_radius);
++    if (use_continuous_corner) {
++        let smoothing = clamp(quad.corner_smoothing, 0.0, 1.0);
++        let target_expansion = 1.0 + (1.528665 - 1.0) * (smoothing / 0.6);
++        let r = min(corner_radius, min(half_size.x, half_size.y));
++        effective_radii = min(vec2<f32>(r * target_expansion), half_size);
++    }
++
++    let corner_center_to_point = corner_to_point + effective_radii;
+ 
+     // Whether the nearest point on the border is rounded
+     let is_near_rounded_corner =
+@@ -706,7 +855,17 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+ 
+     // Signed distance of the point to the outside edge of the quad's border. It
+     // is positive outside this edge, and negative inside.
+-    let outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    var outer_sdf: f32;
++    if (use_continuous_corner) {
++        outer_sdf = quad_sdf_continuous(
++            corner_to_point,
++            half_size,
++            corner_radius,
++            quad.corner_smoothing
++        );
++    } else {
++        outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    }
+ 
+     // Approximate signed distance of the point to the inside edge of the quad's
+     // border. It is negative outside this edge (within the border), and
+@@ -728,7 +887,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+         // Fast path for circular inner edge.
+         inner_sdf = -(outer_sdf + reduced_border.x);
+     } else {
+-        let ellipse_radii = max(vec2<f32>(0.0), corner_radius - reduced_border);
++        let ellipse_radii = max(vec2<f32>(0.0), effective_radii - reduced_border);
+         inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+     }
+ 

@@ -119,7 +119,11 @@ pub(super) struct Hardware {
 }
 
 impl Hardware {
-    fn new(name: &'static str, vaapi: Option<VaapiFrames>, session: HardwareEncoderSession) -> Self {
+    fn new(
+        name: &'static str,
+        vaapi: Option<VaapiFrames>,
+        session: HardwareEncoderSession,
+    ) -> Self {
         Self {
             name,
             vaapi,
@@ -203,10 +207,7 @@ mod tests {
 
     #[test]
     fn import_tries_the_gpu_encoders_recording_uses_then_libx264() {
-        assert_eq!(
-            ladder(true, true),
-            ["h264_nvenc", "h264_vaapi", "libx264"]
-        );
+        assert_eq!(ladder(true, true), ["h264_nvenc", "h264_vaapi", "libx264"]);
         assert_eq!(ladder(true, false), ["h264_nvenc", "libx264"]);
         assert_eq!(ladder(false, true), ["h264_vaapi", "libx264"]);
         assert_eq!(ladder(false, false), ["libx264"]);

@@ -1512,7 +1512,9 @@ impl TapSink {
     fn open(&self) -> Result<cap_meeting_platform::SystemAudioTap, cap_meeting_platform::TapError> {
         let sink = self.clone();
         cap_meeting_platform::SystemAudioTap::start(true, move |chunk| {
-            if sink.dead_after.is_some_and(|after| sink.started.elapsed() >= after)
+            if sink
+                .dead_after
+                .is_some_and(|after| sink.started.elapsed() >= after)
                 && !sink.revived.load(Ordering::Relaxed)
             {
                 return;
@@ -3918,10 +3920,16 @@ mod tests {
         assert_eq!(parts[0].1, back as u64);
         let first = dir.path().join(audio_file_name(Source::System, ""));
         let first_ms = super::super::audio_file::probe_duration_ms(&first).unwrap();
-        assert!(first_ms < 2_500, "the first file holds no padding: {first_ms} ms");
+        assert!(
+            first_ms < 2_500,
+            "the first file holds no padding: {first_ms} ms"
+        );
         let second_ms = super::super::audio_file::probe_duration_ms(&parts[0].0).unwrap();
         assert!(second_ms < 1_500, "{second_ms} ms");
-        assert_eq!(summary.duration_ms, timeline::samples_to_ms(back as u64) + 1_000);
+        assert_eq!(
+            summary.duration_ms,
+            timeline::samples_to_ms(back as u64) + 1_000
+        );
     }
 
     #[test]

@@ -120,19 +120,34 @@ fn the_magnifier_shows_with_or_without_crosshair_lines() {
 #[test]
 fn c_copies_the_colour_under_the_magnifier_as_hex() {
     let plain = gpui::Modifiers::default();
-    assert_eq!(picker_key("c", &plain, false, false, false), PickerKey::CopyColor);
-    assert_eq!(picker_key("c", &plain, true, true, true), PickerKey::CopyColor);
+    assert_eq!(
+        picker_key("c", &plain, false, false, false),
+        PickerKey::CopyColor
+    );
+    assert_eq!(
+        picker_key("c", &plain, true, true, true),
+        PickerKey::CopyColor
+    );
     let command = gpui::Modifiers {
         platform: true,
         ..Default::default()
     };
-    assert_eq!(picker_key("c", &command, false, false, false), PickerKey::Pass);
+    assert_eq!(
+        picker_key("c", &command, false, false, false),
+        PickerKey::Pass
+    );
     // A 2 x 1 BGRA frame on a 2 x 1 pt display: #2C3561 then white.
-    let frame = image::RgbaImage::from_raw(2, 1, vec![0x61, 0x35, 0x2C, 255, 255, 255, 255, 255])
-        .unwrap();
+    let frame =
+        image::RgbaImage::from_raw(2, 1, vec![0x61, 0x35, 0x2C, 255, 255, 255, 255, 255]).unwrap();
     let image = RenderImage::new(smallvec::smallvec![image::Frame::new(frame)]);
-    assert_eq!(pixel_hex(&image, (0.5, 0.5), (2., 1.)).as_deref(), Some("#2C3561"));
-    assert_eq!(pixel_hex(&image, (1.5, 0.5), (2., 1.)).as_deref(), Some("#FFFFFF"));
+    assert_eq!(
+        pixel_hex(&image, (0.5, 0.5), (2., 1.)).as_deref(),
+        Some("#2C3561")
+    );
+    assert_eq!(
+        pixel_hex(&image, (1.5, 0.5), (2., 1.)).as_deref(),
+        Some("#FFFFFF")
+    );
     assert_eq!(pixel_hex(&image, (2.5, 0.5), (2., 1.)), None);
     assert_eq!(
         tr::capture_overlay::magnifier::hex_hint("#2C3561"),
@@ -166,10 +181,7 @@ fn the_crosshair_hold_key_is_command_or_win_and_ctrl_on_linux() {
     if cfg!(target_os = "linux") {
         assert!(hold_key_held(&control));
         assert!(!hold_key_held(&platform));
-        assert_eq!(
-            CrosshairMode::HoldPlatformKey.label(),
-            "While holding Ctrl"
-        );
+        assert_eq!(CrosshairMode::HoldPlatformKey.label(), "While holding Ctrl");
     } else {
         assert!(hold_key_held(&platform));
         assert!(!hold_key_held(&control));
@@ -372,13 +384,28 @@ fn a_real_right_click_is_not_taken_for_a_control_click() {
 #[test]
 fn only_screenshot_pickers_grab_the_screen_before_opening() {
     use crate::main_window::{Mode, TargetType};
-    assert_eq!(opening_grab(TargetType::Area, Mode::Screenshot, true), Some(OpeningGrab::Freeze));
-    assert_eq!(opening_grab(TargetType::Window, Mode::Screenshot, true), Some(OpeningGrab::Freeze));
+    assert_eq!(
+        opening_grab(TargetType::Area, Mode::Screenshot, true),
+        Some(OpeningGrab::Freeze)
+    );
+    assert_eq!(
+        opening_grab(TargetType::Window, Mode::Screenshot, true),
+        Some(OpeningGrab::Freeze)
+    );
     // Freeze off: the area picker's glass starts from a still; the window
     // picker draws on the live screen with nothing to wait for.
-    assert_eq!(opening_grab(TargetType::Area, Mode::Screenshot, false), Some(OpeningGrab::Backdrop));
-    assert_eq!(opening_grab(TargetType::Window, Mode::Screenshot, false), None);
-    assert_eq!(opening_grab(TargetType::Display, Mode::Screenshot, true), None);
+    assert_eq!(
+        opening_grab(TargetType::Area, Mode::Screenshot, false),
+        Some(OpeningGrab::Backdrop)
+    );
+    assert_eq!(
+        opening_grab(TargetType::Window, Mode::Screenshot, false),
+        None
+    );
+    assert_eq!(
+        opening_grab(TargetType::Display, Mode::Screenshot, true),
+        None
+    );
     // Recording pickers never wait.
     assert_eq!(opening_grab(TargetType::Area, Mode::Studio, true), None);
     assert_eq!(opening_grab(TargetType::Window, Mode::Instant, false), None);
@@ -418,8 +445,14 @@ fn freeze_and_magnifier_follow_the_still_grab() {
         crosshair: CrosshairMode::Always,
         ..CaptureSettings::default()
     };
-    assert_eq!(on.freeze_enabled(), crate::overlay_backdrop::still_supported());
-    assert_eq!(on.magnifier_enabled(), crate::overlay_backdrop::still_supported());
+    assert_eq!(
+        on.freeze_enabled(),
+        crate::overlay_backdrop::still_supported()
+    );
+    assert_eq!(
+        on.magnifier_enabled(),
+        crate::overlay_backdrop::still_supported()
+    );
     // macOS and Windows keep both whatever the session.
     if cfg!(any(target_os = "macos", windows)) {
         assert!(on.freeze_enabled() && on.magnifier_enabled());
@@ -502,11 +535,23 @@ fn a_selection_under_five_points_takes_nothing() {
 #[test]
 fn option_grows_the_selection_from_where_the_drag_started() {
     let display = (1000., 800.);
-    assert_eq!(centred_rect((500., 400.), (600., 450.), display), (400., 350., 200., 100.));
-    assert_eq!(centred_rect((500., 400.), (400., 350.), display), (400., 350., 200., 100.));
+    assert_eq!(
+        centred_rect((500., 400.), (600., 450.), display),
+        (400., 350., 200., 100.)
+    );
+    assert_eq!(
+        centred_rect((500., 400.), (400., 350.), display),
+        (400., 350., 200., 100.)
+    );
     // Kept on the display: the reach stops at the nearest edge.
-    assert_eq!(centred_rect((100., 100.), (400., 150.), display), (0., 50., 200., 100.));
-    assert_eq!(centred_rect((500., 400.), (500., 400.), display), (500., 400., 0., 0.));
+    assert_eq!(
+        centred_rect((100., 100.), (400., 150.), display),
+        (0., 50., 200., 100.)
+    );
+    assert_eq!(
+        centred_rect((500., 400.), (500., 400.), display),
+        (500., 400., 0., 0.)
+    );
 }
 
 #[test]
@@ -572,9 +617,15 @@ fn the_ring_empties_in_one_sweep_and_leaves_before_the_capture() {
 
     let full = ring_arc((100., 100.), 50., 1.);
     let first = full[0];
-    assert!((first.0 - 100.).abs() < 1e-3 && (first.1 - 50.).abs() < 1e-3, "{first:?}");
+    assert!(
+        (first.0 - 100.).abs() < 1e-3 && (first.1 - 50.).abs() < 1e-3,
+        "{first:?}"
+    );
     let last = *full.last().unwrap();
-    assert!((last.0 - 100.).abs() < 1e-3 && (last.1 - 50.).abs() < 1e-3, "{last:?}");
+    assert!(
+        (last.0 - 100.).abs() < 1e-3 && (last.1 - 50.).abs() < 1e-3,
+        "{last:?}"
+    );
     // Every point is on the circle.
     for (x, y) in &full {
         assert!((((x - 100.).powi(2) + (y - 100.).powi(2)).sqrt() - 50.).abs() < 1e-3);
@@ -606,27 +657,38 @@ fn magnifier_pixels_stay_inside_the_frame() {
     let corner = loupe_pixels((0, 0), (100, 80), cells);
     assert_eq!(corner[middle * cells as usize + middle], Some((0, 0)));
     assert_eq!(corner[0], None);
-    assert_eq!(corner.iter().filter(|pixel| pixel.is_some()).count(), filled);
+    assert_eq!(
+        corner.iter().filter(|pixel| pixel.is_some()).count(),
+        filled
+    );
 
     // The bottom-right corner.
     let corner = loupe_pixels((99, 79), (100, 80), cells);
     assert_eq!(corner[middle * cells as usize + middle], Some((99, 79)));
-    assert_eq!(corner.iter().filter(|pixel| pixel.is_some()).count(), filled);
-    assert!(corner
-        .iter()
-        .flatten()
-        .all(|(x, y)| *x < 100 && *y < 80));
+    assert_eq!(
+        corner.iter().filter(|pixel| pixel.is_some()).count(),
+        filled
+    );
+    assert!(corner.iter().flatten().all(|(x, y)| *x < 100 && *y < 80));
 
     // Wholly outside, nothing.
-    assert!(loupe_pixels((500, 500), (100, 80), cells)
-        .iter()
-        .all(Option::is_none));
+    assert!(
+        loupe_pixels((500, 500), (100, 80), cells)
+            .iter()
+            .all(Option::is_none)
+    );
 }
 
 #[test]
 fn the_pixel_under_the_pointer_follows_the_frame_scale() {
-    assert_eq!(pixel_under((10.4, 20.9), (1512., 982.), (3024, 1964)), (20, 41));
-    assert_eq!(pixel_under((10.4, 20.9), (1920., 1080.), (1920, 1080)), (10, 20));
+    assert_eq!(
+        pixel_under((10.4, 20.9), (1512., 982.), (3024, 1964)),
+        (20, 41)
+    );
+    assert_eq!(
+        pixel_under((10.4, 20.9), (1920., 1080.), (1920, 1080)),
+        (10, 20)
+    );
     assert_eq!(pixel_under((5., 5.), (0., 0.), (10, 10)), (5, 5));
 }
 
@@ -650,8 +712,14 @@ fn a_selection_maps_onto_frozen_pixels_and_is_clipped() {
             height: 24
         })
     );
-    assert_eq!(pixel_rect((2000., 0., 10., 10.), (1512., 982.), (3024, 1964)), None);
-    assert_eq!(pixel_rect((0., 0., 10., 10.), (0., 982.), (3024, 1964)), None);
+    assert_eq!(
+        pixel_rect((2000., 0., 10., 10.), (1512., 982.), (3024, 1964)),
+        None
+    );
+    assert_eq!(
+        pixel_rect((0., 0., 10., 10.), (0., 982.), (3024, 1964)),
+        None
+    );
 }
 
 #[test]
@@ -722,7 +790,12 @@ fn the_previous_area_survives_the_store_and_returns_to_its_display() {
 
 #[test]
 fn only_real_areas_are_remembered() {
-    assert!(PreviousArea::of(&ScreenCaptureTarget::Display { id: "1".parse().unwrap() }).is_none());
+    assert!(
+        PreviousArea::of(&ScreenCaptureTarget::Display {
+            id: "1".parse().unwrap()
+        })
+        .is_none()
+    );
     assert!(PreviousArea::of(&area(0., 0., 0.5, 10.)).is_none());
     assert!(PreviousArea::from_json(&json!({ "screenId": "1", "x": 0, "y": 0 })).is_none());
     assert!(
@@ -753,7 +826,10 @@ fn space_switches_to_window_picking_unless_dragging() {
         picker_key("space", &none, true, false, false),
         PickerKey::WindowMode
     );
-    assert_eq!(picker_key("space", &none, true, true, true), PickerKey::Pass);
+    assert_eq!(
+        picker_key("space", &none, true, true, true),
+        PickerKey::Pass
+    );
     assert_eq!(
         picker_key("space", &mods(true, false, false), false, false, false),
         PickerKey::Pass
@@ -801,7 +877,9 @@ fn the_cursor_goes_in_full_display_and_timer_captures_only() {
         show_cursor: true,
         ..CaptureSettings::default()
     };
-    let display = ScreenCaptureTarget::Display { id: "1".parse().unwrap() };
+    let display = ScreenCaptureTarget::Display {
+        id: "1".parse().unwrap(),
+    };
     let region = area(0., 0., 10., 10.);
     let plain = CaptureOptions::default();
     assert_eq!(plain.draws_cursor(&display, &on), cursor_supported());
@@ -944,12 +1022,21 @@ fn the_text_picker_says_it_copies_text_and_drops_screenshot_keys() {
 
 #[test]
 fn capture_strings_read_as_written_in_english() {
-    assert_eq!(tr::capture_overlay::action::previous_area(), "Same area again");
+    assert_eq!(
+        tr::capture_overlay::action::previous_area(),
+        "Same area again"
+    );
     assert_eq!(tr::capture_overlay::action::self_timer(), "Timer");
-    assert_eq!(tr::capture_overlay::crosshair::hold_command(), "While holding ⌘");
+    assert_eq!(
+        tr::capture_overlay::crosshair::hold_command(),
+        "While holding ⌘"
+    );
     assert_eq!(tr::capture_overlay::crosshair::always(), "Always");
     assert_eq!(tr::capture_overlay::crosshair::disabled(), "Off");
-    assert_eq!(tr::capture_overlay::settings::crosshair_label(), "Crosshair lines");
+    assert_eq!(
+        tr::capture_overlay::settings::crosshair_label(),
+        "Crosshair lines"
+    );
     assert_eq!(tr::capture_overlay::settings::timer_label(), "Timer length");
     assert_eq!(tr::capture_overlay::settings::timer_value(5), "5 seconds");
     assert_eq!(
@@ -978,11 +1065,20 @@ fn the_window_picker_takes_the_frontmost_window_under_the_pointer() {
         hovered("2", (1150., 640., 560., 380.)),
         hovered("1", (0., 30., 1920., 1050.)),
     ];
-    assert_eq!(window_at(&stack, (1300., 900.), 1.).map(|w| w.app_name.as_str()), Some("2"));
-    assert_eq!(window_at(&stack, (400., 900.), 1.).map(|w| w.app_name.as_str()), Some("1"));
+    assert_eq!(
+        window_at(&stack, (1300., 900.), 1.).map(|w| w.app_name.as_str()),
+        Some("2")
+    );
+    assert_eq!(
+        window_at(&stack, (400., 900.), 1.).map(|w| w.app_name.as_str()),
+        Some("1")
+    );
     assert_eq!(window_at(&stack, (400., 10.), 1.), None);
     // X11 bounds are physical pixels.
-    assert_eq!(window_at(&stack, (650., 450.), 2.).map(|w| w.app_name.as_str()), Some("2"));
+    assert_eq!(
+        window_at(&stack, (650., 450.), 2.).map(|w| w.app_name.as_str()),
+        Some("2")
+    );
 }
 
 #[test]
@@ -1002,7 +1098,10 @@ fn the_window_tint_matches_the_reference_samples() {
             blend(under[2], tint.b),
         ];
         for channel in 0..3 {
-            assert!((got[channel] - want[channel]).abs() <= 4., "{got:?} vs {want:?}");
+            assert!(
+                (got[channel] - want[channel]).abs() <= 4.,
+                "{got:?} vs {want:?}"
+            );
         }
     }
 }
@@ -1107,7 +1206,6 @@ fn capture_defaults_follow_the_shared_install_test() {
         assert_eq!(seeded.contains_key(MAGNIFIER_KEY), existing, "{name}");
     }
 }
-
 
 #[cfg(target_os = "linux")]
 #[test]

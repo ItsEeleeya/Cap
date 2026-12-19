@@ -1,4 +1,3 @@
-
 use cap_project::{AspectRatio, BackgroundSource, ProjectConfiguration, XY};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -68,7 +67,10 @@ impl Alignment {
 /// The panel's gradients: Cap's shared presets plus two, for 4 rows of 5.
 pub const GRADIENTS: [([u16; 3], [u16; 3]); 20] = {
     let shared = crate::editor_sidebar::GRADIENT_PRESETS;
-    let extra = [([255, 154, 158], [250, 208, 196]), ([33, 147, 176], [109, 213, 237])];
+    let extra = [
+        ([255, 154, 158], [250, 208, 196]),
+        ([33, 147, 176], [109, 213, 237]),
+    ];
     let mut all = [([0; 3], [0; 3]); 20];
     let mut index = 0;
     while index < shared.len() {
@@ -101,7 +103,10 @@ pub fn open_unstyled_as_none(config: &mut ProjectConfiguration) {
     let background = &config.background;
     let unstyled = matches!(
         background.source,
-        BackgroundSource::Color { value: [255, 255, 255], alpha: 255 }
+        BackgroundSource::Color {
+            value: [255, 255, 255],
+            alpha: 255
+        }
     ) && background.padding == 0.
         && background.rounding == 0.
         && background.border.is_none()
@@ -312,7 +317,11 @@ pub fn preset_names() -> Vec<String> {
 /// Presets… > Default Preset, when there is one.
 pub fn apply_default_preset(config: &mut ProjectConfiguration, image: (u32, u32)) -> bool {
     let presets = Presets::load();
-    match presets.default.as_deref().and_then(|name| presets.find(name)) {
+    match presets
+        .default
+        .as_deref()
+        .and_then(|name| presets.find(name))
+    {
         Some(preset) => {
             apply_preset_to_capture(preset, config, image);
             true
@@ -323,7 +332,11 @@ pub fn apply_default_preset(config: &mut ProjectConfiguration, image: (u32, u32)
 
 /// A preset on a new capture, its alignment included (the panel places the
 /// image itself when it applies one by hand).
-pub fn apply_preset_to_capture(preset: &BackgroundPreset, config: &mut ProjectConfiguration, image: (u32, u32)) {
+pub fn apply_preset_to_capture(
+    preset: &BackgroundPreset,
+    config: &mut ProjectConfiguration,
+    image: (u32, u32),
+) {
     preset.apply(config);
     if preset.alignment == Alignment::CENTER {
         return;
@@ -337,9 +350,10 @@ pub fn apply_preset_to_capture(preset: &BackgroundPreset, config: &mut ProjectCo
     let base = XY::new(base_w, base_h);
     let output = cap_rendering::ProjectUniforms::get_output_size(&options, config, base);
     let offset = cap_rendering::ProjectUniforms::display_offset(&options, config, base).coord;
-    config.background.display_position = preset
-        .alignment
-        .display_position((f64::from(output.0), f64::from(output.1)), (offset.x, offset.y));
+    config.background.display_position = preset.alignment.display_position(
+        (f64::from(output.0), f64::from(output.1)),
+        (offset.x, offset.y),
+    );
 }
 
 #[allow(dead_code)]
@@ -385,7 +399,10 @@ mod tests {
         let back: BackgroundPreset = serde_json::from_value(json.clone()).unwrap();
         let mut fresh = ProjectConfiguration::default();
         back.apply(&mut fresh);
-        assert_eq!(fresh.background.padding_mode, cap_project::PaddingMode::Even);
+        assert_eq!(
+            fresh.background.padding_mode,
+            cap_project::PaddingMode::Even
+        );
 
         let mut old = json;
         old.as_object_mut().unwrap().remove("paddingMode");
@@ -397,24 +414,39 @@ mod tests {
     fn an_unstyled_background_opens_as_none_and_a_styled_one_is_kept() {
         let mut imported = ProjectConfiguration::default();
         open_unstyled_as_none(&mut imported);
-        assert!(matches!(imported.background.source, BackgroundSource::Color { alpha: 0, .. }));
+        assert!(matches!(
+            imported.background.source,
+            BackgroundSource::Color { alpha: 0, .. }
+        ));
         assert_eq!(imported.background.shadow, 0.);
         let mut styled = ProjectConfiguration::default();
         styled.background.padding = 10.;
         open_unstyled_as_none(&mut styled);
-        assert!(matches!(styled.background.source, BackgroundSource::Color { alpha: 255, .. }));
+        assert!(matches!(
+            styled.background.source,
+            BackgroundSource::Color { alpha: 255, .. }
+        ));
         let mut ratio = ProjectConfiguration::default();
         ratio.aspect_ratio = Some(AspectRatio::Square);
         open_unstyled_as_none(&mut ratio);
-        assert!(matches!(ratio.background.source, BackgroundSource::Color { alpha: 255, .. }));
+        assert!(matches!(
+            ratio.background.source,
+            BackgroundSource::Color { alpha: 255, .. }
+        ));
     }
 
     #[test]
     fn the_panel_shows_twenty_distinct_gradients() {
         assert_eq!(GRADIENTS.len(), 20);
-        assert_eq!(&GRADIENTS[..18], &crate::editor_sidebar::GRADIENT_PRESETS[..]);
+        assert_eq!(
+            &GRADIENTS[..18],
+            &crate::editor_sidebar::GRADIENT_PRESETS[..]
+        );
         for (index, gradient) in GRADIENTS.iter().enumerate() {
-            assert!(!GRADIENTS[..index].contains(gradient), "gradient {index} repeats");
+            assert!(
+                !GRADIENTS[..index].contains(gradient),
+                "gradient {index} repeats"
+            );
         }
     }
 

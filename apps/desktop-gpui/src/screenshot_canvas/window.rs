@@ -1,4 +1,3 @@
-
 use gpui::{App, Context, Window};
 
 use super::settings::EditorSettings;
@@ -137,7 +136,8 @@ pub(crate) fn hide_until_first_frame(
     view.canvas.revealed = false;
     cx.spawn_in(window, async move |this, cx| {
         cx.background_executor().timer(REVEAL_FALLBACK).await;
-        this.update_in(cx, |this, window, cx| this.reveal_window(window, cx)).ok();
+        this.update_in(cx, |this, window, cx| this.reveal_window(window, cx))
+            .ok();
     })
     .detach();
     true
@@ -169,7 +169,9 @@ impl ScreenshotEditorWindow {
         self.canvas.reveal_scheduled = true;
         let entity = cx.entity().downgrade();
         window.on_next_frame(move |window, cx| {
-            entity.update(cx, |this, cx| this.reveal_window(window, cx)).ok();
+            entity
+                .update(cx, |this, cx| this.reveal_window(window, cx))
+                .ok();
         });
     }
 
@@ -178,7 +180,9 @@ impl ScreenshotEditorWindow {
         let handle = window.window_handle();
         cx.defer(move |cx| {
             super::combine::cancel_pending_capture(cx);
-            handle.update(cx, |_, window, _| window.remove_window()).ok();
+            handle
+                .update(cx, |_, window, _| window.remove_window())
+                .ok();
             crate::app_windows::screenshot_editor_closed(&bundle, cx);
         });
     }
@@ -203,7 +207,9 @@ const MAX_OPENING_HEIGHT: f32 = 1200.;
 /// downward, keeping the title bar where it is (AppKit's own resize keeps the
 /// bottom edge instead).
 #[cfg(target_os = "macos")]
-pub(crate) fn panel_growth(window: &Window) -> Option<(crate::platform::NativeWindow, (f64, f64, f64, f64))> {
+pub(crate) fn panel_growth(
+    window: &Window,
+) -> Option<(crate::platform::NativeWindow, (f64, f64, f64, f64))> {
     if f32::from(window.bounds().size.height) >= PANEL_WINDOW_HEIGHT {
         return None;
     }
@@ -236,7 +242,12 @@ fn panel_resize_height(height: f32, wayland: bool) -> Option<f32> {
 /// The grown window in AppKit coordinates (origin at the bottom): the top
 /// stays put, and the window stays inside the screen's visible frame, moving
 /// up or stopping short when the Dock or the screen edge is in the way.
-pub fn panel_frame(y: f64, height: f64, target: f64, visible: Option<(f64, f64, f64, f64)>) -> (f64, f64) {
+pub fn panel_frame(
+    y: f64,
+    height: f64,
+    target: f64,
+    visible: Option<(f64, f64, f64, f64)>,
+) -> (f64, f64) {
     let top = y + height;
     let Some((_, visible_y, _, visible_height)) = visible else {
         return (top - target, target);
@@ -301,7 +312,9 @@ mod tests {
     fn a_bundle_opens_at_the_scale_it_was_made_at() {
         let dir = tempfile::tempdir().unwrap();
         let bundle = dir.path();
-        image::RgbaImage::new(1920, 1080).save(bundle.join("original.png")).unwrap();
+        image::RgbaImage::new(1920, 1080)
+            .save(bundle.join("original.png"))
+            .unwrap();
         let info = |scale: f64| {
             std::fs::write(
                 bundle.join(crate::screenshot_output::CAPTURE_INFO_FILE),
@@ -336,12 +349,21 @@ mod tests {
     #[test]
     fn the_panel_grows_down_but_stays_above_the_dock() {
         // Room below: the top stays and the window grows down to 875.
-        assert_eq!(super::panel_frame(500., 504., 875., Some((0., 78., 1920., 972.))), (129., 875.));
+        assert_eq!(
+            super::panel_frame(500., 504., 875., Some((0., 78., 1920., 972.))),
+            (129., 875.)
+        );
         // A 1080 pt display with a Dock: the bottom stops at the Dock and the
         // window moves up instead.
-        assert_eq!(super::panel_frame(312., 504., 875., Some((0., 78., 1920., 972.))), (78., 875.));
+        assert_eq!(
+            super::panel_frame(312., 504., 875., Some((0., 78., 1920., 972.))),
+            (78., 875.)
+        );
         // Shorter than 875 to begin with: the window fills the visible height.
-        assert_eq!(super::panel_frame(200., 504., 875., Some((0., 50., 1280., 700.))), (50., 700.));
+        assert_eq!(
+            super::panel_frame(200., 504., 875., Some((0., 50., 1280., 700.))),
+            (50., 700.)
+        );
     }
 
     #[test]

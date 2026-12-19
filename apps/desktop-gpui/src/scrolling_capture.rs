@@ -2962,7 +2962,7 @@ fn open_panel<V: Render + 'static>(
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
 ) -> Option<WindowHandle<V>> {
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(gpui::Bounds {
                     origin: point(px(frame.x as f32), px(frame.y as f32)),
@@ -3104,7 +3104,7 @@ fn open_wayland_panel<V: Render + 'static>(
     let display_id = scap_targets::Display::from_id(display)
         .and_then(|display| crate::app_windows::gpui_display_id(Some(&display), cx));
     let handle = cx
-        .open_window(
+        .open_window_sync(
             WindowOptions {
                 window_bounds: Some(bounds),
                 display_id,

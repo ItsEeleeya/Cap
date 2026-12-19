@@ -119,7 +119,7 @@ pub fn start(permission: OSPermission, cx: &mut App) {
     }
     stop(cx);
 
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

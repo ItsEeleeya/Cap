@@ -219,7 +219,11 @@ impl SpeakerColours {
         }
         let mut alone = 0;
         for utterance in transcript.utterances() {
-            let Some(name) = utterance.speaker.as_deref().filter(|n| !n.trim().is_empty()) else {
+            let Some(name) = utterance
+                .speaker
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+            else {
                 continue;
             };
             names.entry(key(name)).or_insert_with(|| {
@@ -788,12 +792,7 @@ impl TranscriptView {
                     return None;
                 }
                 let transcript = m.transcript(&id)?;
-                let rows = build_rows(
-                    &transcript,
-                    started_at,
-                    self_name.as_deref(),
-                    &self.hidden,
-                );
+                let rows = build_rows(&transcript, started_at, self_name.as_deref(), &self.hidden);
                 let finals: Option<Vec<(String, String)>> = announce.then(|| {
                     transcript
                         .utterances()
@@ -1052,7 +1051,11 @@ impl TranscriptView {
     /// The last measured height of the page's n-th floating item (zero
     /// until it has been laid out).
     pub fn float_height(&self, index: usize) -> Pixels {
-        self.lead_height.borrow().get(index).copied().unwrap_or_default()
+        self.lead_height
+            .borrow()
+            .get(index)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Room after the page's last line, so it clears whatever floats over
@@ -2551,58 +2554,57 @@ impl TranscriptView {
                     .filter(|lit| turn.ids.iter().any(|id| lit.ids.contains(id)))
                     .map(|lit| lit.serial);
                 let row = div()
-                        .id(SharedString::from(format!("turn-{index}")))
-                        .mx(px(-10.))
-                        .my(px(2.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .rounded(px(8.))
-                        .when(selected, |el| el.bg(palette.accent_soft))
-                        .when(current_match && !selected, |el| el.bg(palette.hover))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .on_click(move |event, window, cx| {
-                            click_entity
-                                .update(cx, |this, cx| this.click_turn(index, event, window, cx));
-                        })
-                        .on_mouse_down(MouseButton::Right, {
-                            let entity = entity.clone();
-                            move |event, window, cx| {
-                                let at = event.position;
-                                entity
-                                    .update(cx, |this, cx| this.open_spell(index, at, window, cx));
-                            }
-                        })
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(label)
-                                .child(stamp)
-                                .when(turn.left_out, |el| {
-                                    el.child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(palette.faint)
-                                            .child(tr::documents::transcript::left_out()),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .line_height(px(22.))
-                                .text_color(if turn.left_out {
-                                    palette.muted
-                                } else {
-                                    palette.text
-                                })
-                                .when(turn.partial, |el| el.opacity(0.5))
-                                .when(turn.left_out && !turn.partial, |el| el.opacity(0.7))
-                                .child(text),
-                        );
+                    .id(SharedString::from(format!("turn-{index}")))
+                    .mx(px(-10.))
+                    .my(px(2.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .rounded(px(8.))
+                    .when(selected, |el| el.bg(palette.accent_soft))
+                    .when(current_match && !selected, |el| el.bg(palette.hover))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .on_click(move |event, window, cx| {
+                        click_entity
+                            .update(cx, |this, cx| this.click_turn(index, event, window, cx));
+                    })
+                    .on_mouse_down(MouseButton::Right, {
+                        let entity = entity.clone();
+                        move |event, window, cx| {
+                            let at = event.position;
+                            entity.update(cx, |this, cx| this.open_spell(index, at, window, cx));
+                        }
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(label)
+                            .child(stamp)
+                            .when(turn.left_out, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(palette.faint)
+                                        .child(tr::documents::transcript::left_out()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(22.))
+                            .text_color(if turn.left_out {
+                                palette.muted
+                            } else {
+                                palette.text
+                            })
+                            .when(turn.partial, |el| el.opacity(0.5))
+                            .when(turn.left_out && !turn.partial, |el| el.opacity(0.7))
+                            .child(text),
+                    );
                 let row = match lit {
                     Some(serial) if !selected => {
                         let wash = palette.accent_soft;
@@ -2612,7 +2614,12 @@ impl TranscriptView {
                             row.with_animation(
                                 ("turn-lit", serial),
                                 gpui::Animation::new(LIT_FADE).with_easing(gpui::ease_out_quint()),
-                                move |el, t| el.bg(gpui::Hsla { a: wash.a * t, ..wash }),
+                                move |el, t| {
+                                    el.bg(gpui::Hsla {
+                                        a: wash.a * t,
+                                        ..wash
+                                    })
+                                },
                             )
                             .into_any_element()
                         }
@@ -2986,14 +2993,6 @@ struct PageScroll {
     resizes: Rc<Cell<usize>>,
 }
 
-impl IntoElement for PageScroll {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for PageScroll {
     type RequestLayoutState = ();
     type PrepaintState = (AnyElement, Vec<AnyElement>);
@@ -3326,7 +3325,6 @@ impl Render for TranscriptView {
                             .into(),
                         ))
                         .role(gpui::Role::Status)
-                        .aria_live(gpui::Live::Polite)
                         // VoiceOver hears a live region's value; Narrator and
                         // Orca hear its name.
                         .when(cfg!(target_os = "macos"), |el| {

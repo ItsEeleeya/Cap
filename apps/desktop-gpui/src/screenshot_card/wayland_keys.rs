@@ -25,15 +25,17 @@ fn key_for(keystroke: &Keystroke) -> Option<Key> {
     if modifiers.shift || modifiers.platform || modifiers.function {
         return None;
     }
-    Some(match (modifiers.control, modifiers.alt, keystroke.key.as_str()) {
-        (true, false, "c") => Key::Copy,
-        (true, false, "s") => Key::Save,
-        (true, false, "e") => Key::Annotate,
-        (true, false, "u") => Key::Upload,
-        (true, true, "u") => Key::LinkOptions,
-        (false, false, "space") => Key::QuickLook,
-        _ => return None,
-    })
+    Some(
+        match (modifiers.control, modifiers.alt, keystroke.key.as_str()) {
+            (true, false, "c") => Key::Copy,
+            (true, false, "s") => Key::Save,
+            (true, false, "e") => Key::Annotate,
+            (true, false, "u") => Key::Upload,
+            (true, true, "u") => Key::LinkOptions,
+            (false, false, "space") => Key::QuickLook,
+            _ => return None,
+        },
+    )
 }
 
 pub(super) fn closes_preview(keystroke: &Keystroke) -> bool {
@@ -108,8 +110,18 @@ mod tests {
         for combo in ["space", "escape"] {
             assert!(closes_preview(&Keystroke::parse(combo).unwrap()), "{combo}");
         }
-        for combo in ["shift-space", "ctrl-space", "ctrl-escape", "alt-escape", "c", "enter"] {
-            assert!(!closes_preview(&Keystroke::parse(combo).unwrap()), "{combo}");
+        for combo in [
+            "shift-space",
+            "ctrl-space",
+            "ctrl-escape",
+            "alt-escape",
+            "c",
+            "enter",
+        ] {
+            assert!(
+                !closes_preview(&Keystroke::parse(combo).unwrap()),
+                "{combo}"
+            );
         }
     }
 

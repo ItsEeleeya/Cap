@@ -465,7 +465,12 @@ pub fn tips_shown_in(section: &Map<String, Value>) -> Vec<String> {
     section
         .get(TIPS_SHOWN)
         .and_then(Value::as_array)
-        .map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|keys| {
+            keys.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -533,7 +538,10 @@ fn move_export_location(card: &mut Map<String, Value>, output: &mut Map<String, 
     let Some(legacy) = card.remove(LEGACY_EXPORT_LOCATION) else {
         return false;
     };
-    let folder = legacy.as_str().map(str::trim).filter(|path| !path.is_empty());
+    let folder = legacy
+        .as_str()
+        .map(str::trim)
+        .filter(|path| !path.is_empty());
     let output_has_one = output
         .get(OUTPUT_EXPORT_PATH)
         .and_then(Value::as_str)
@@ -563,7 +571,9 @@ fn migrate_export_location() {
             true
         });
     }
-    store::update_store_section(SECTION, |section| section.remove(LEGACY_EXPORT_LOCATION).is_some());
+    store::update_store_section(SECTION, |section| {
+        section.remove(LEGACY_EXPORT_LOCATION).is_some()
+    });
     tracing::info!("screenshot card export folder moved to the output settings");
 }
 
@@ -682,7 +692,10 @@ mod tests {
         ] {
             assert!(!existing_install(&general), "{general:?}");
             let section = migrated_section(&Map::new(), &general).expect("written");
-            assert_eq!(Settings::parse(&section, None, false).after, AfterCapture::NEW_INSTALL);
+            assert_eq!(
+                Settings::parse(&section, None, false).after,
+                AfterCapture::NEW_INSTALL
+            );
         }
     }
 
@@ -691,7 +704,10 @@ mod tests {
         // 0.6.3 and earlier: no `postScreenshotBehaviour` key read as the
         // enum's default, `OpenEditor` (`store.rs`, `default = OpenEditor`),
         // so those people saw the editor after every screenshot.
-        assert_eq!(PostScreenshotBehaviour::default(), PostScreenshotBehaviour::OpenEditor);
+        assert_eq!(
+            PostScreenshotBehaviour::default(),
+            PostScreenshotBehaviour::OpenEditor
+        );
         assert_eq!(
             AfterCapture::from_legacy(None),
             AfterCapture::from_legacy(Some(PostScreenshotBehaviour::default()))
@@ -791,13 +807,22 @@ mod tests {
         assert_eq!((prefs.card_width(), prefs.card_height()), (210., 150.));
         let sizes: Vec<(f32, f32)> = (0..SIZE_STEPS.len())
             .map(|size| {
-                let prefs = CardPrefs { size, ..CardPrefs::default() };
+                let prefs = CardPrefs {
+                    size,
+                    ..CardPrefs::default()
+                };
                 (prefs.card_width(), prefs.card_height())
             })
             .collect();
         assert_eq!(
             sizes,
-            [(140., 100.), (168., 120.), (210., 150.), (250., 180.), (350., 250.)]
+            [
+                (140., 100.),
+                (168., 120.),
+                (210., 150.),
+                (250., 180.),
+                (350., 250.)
+            ]
         );
         assert!(!prefs.auto_close);
         assert_eq!(prefs.auto_close_action, AutoCloseAction::SaveAndClose);

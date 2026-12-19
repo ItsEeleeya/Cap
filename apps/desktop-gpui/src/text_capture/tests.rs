@@ -79,7 +79,10 @@ fn pieces_on_one_baseline_join_left_to_right() {
 #[test]
 fn an_indent_is_measured_against_the_text_size() {
     for (shift, breaks) in [(8., false), (16., false), (40., true)] {
-        let lines = vec![line("first line", 40., 0.), line("second line", 40. + shift, 1.)];
+        let lines = vec![
+            line("first line", 40., 0.),
+            line("second line", 40. + shift, 1.),
+        ];
         assert_eq!(
             format_lines(&lines, false).contains("\n\n"),
             breaks,
@@ -443,7 +446,10 @@ fn settings_read_back_what_was_stored() {
         Settings::default()
     );
     let blank = json!({ LANGUAGE_KEY: "  " });
-    assert_eq!(Settings::from_map(blank.as_object().unwrap()).language, None);
+    assert_eq!(
+        Settings::from_map(blank.as_object().unwrap()).language,
+        None
+    );
 }
 
 #[test]
@@ -1015,7 +1021,9 @@ fn install_command_follows_the_distribution() {
 fn the_tesseract_hint_shows_once() {
     let missing = anyhow::anyhow!(engine::MISSING.to_string());
     assert!(engine::needs_tesseract(&missing));
-    assert!(!engine::needs_tesseract(&anyhow::anyhow!("capturing the selection: denied")));
+    assert!(!engine::needs_tesseract(&anyhow::anyhow!(
+        "capturing the selection: denied"
+    )));
 
     let (first, remember) = tesseract_hint(false, Some("sudo apt install tesseract-ocr"));
     assert!(remember);
@@ -1024,7 +1032,10 @@ fn the_tesseract_hint_shows_once() {
         toast::Kind::NeedsTesseract { command: Some(ref command) } if command == "sudo apt install tesseract-ocr"
     ));
     let (unknown, _) = tesseract_hint(false, None);
-    assert!(matches!(unknown, toast::Kind::NeedsTesseract { command: None }));
+    assert!(matches!(
+        unknown,
+        toast::Kind::NeedsTesseract { command: None }
+    ));
     let (later, remember) = tesseract_hint(true, Some("sudo apt install tesseract-ocr"));
     assert!(!remember);
     assert!(matches!(later, toast::Kind::Failed));

@@ -126,10 +126,12 @@ pub fn watch_clicks_elsewhere(clicked: flume::Sender<()>) -> Option<ClickWatch> 
         })
     };
     // Presses in Cap's own windows; the event goes on as usual.
-    let here = block2::RcBlock::new(move |event: std::ptr::NonNull<AnyObject>| -> *mut AnyObject {
-        let _ = clicked.send(());
-        event.as_ptr()
-    });
+    let here = block2::RcBlock::new(
+        move |event: std::ptr::NonNull<AnyObject>| -> *mut AnyObject {
+            let _ = clicked.send(());
+            event.as_ptr()
+        },
+    );
     let mut monitors = Vec::new();
     unsafe {
         let global: *mut AnyObject = msg_send![
@@ -519,12 +521,23 @@ mod mac {
                 builder.add_method(
                     sel!(draggingSession:sourceOperationMaskForDraggingContext:),
                     operation_mask
-                        as unsafe extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, isize) -> usize,
+                        as unsafe extern "C" fn(
+                            *mut AnyObject,
+                            Sel,
+                            *mut AnyObject,
+                            isize,
+                        ) -> usize,
                 );
                 builder.add_method(
                     sel!(draggingSession:endedAtPoint:operation:),
                     drag_ended
-                        as unsafe extern "C" fn(*mut AnyObject, Sel, *mut AnyObject, NSPoint, usize),
+                        as unsafe extern "C" fn(
+                            *mut AnyObject,
+                            Sel,
+                            *mut AnyObject,
+                            NSPoint,
+                            usize,
+                        ),
                 );
             }
             if let Some(protocol) = AnyProtocol::get(c"NSDraggingSource") {
@@ -636,7 +649,10 @@ mod win {
                     }
                     MenuRow::Item(title, key) => {
                         let label = match key {
-                            Some(key) => format!("{title}\t{}", key.chips().join("+").replace("ctrl", "Ctrl")),
+                            Some(key) => format!(
+                                "{title}\t{}",
+                                key.chips().join("+").replace("ctrl", "Ctrl")
+                            ),
                             None => title.clone(),
                         };
                         let id = super::menu_tag(index, None) + 1;
@@ -671,7 +687,10 @@ mod win {
                 std::ptr::null(),
             );
             DestroyMenu(menu);
-            usize::try_from(picked).ok().filter(|picked| *picked > 0).map(|picked| picked - 1)
+            usize::try_from(picked)
+                .ok()
+                .filter(|picked| *picked > 0)
+                .map(|picked| picked - 1)
         }
     }
 }

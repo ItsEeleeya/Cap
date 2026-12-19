@@ -998,7 +998,7 @@ impl EditorWindow {
         }
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        let command = modifiers.secondary();
+        let command = modifiers.secondary(cx);
         let last = doc.words.len() - 1;
         let handled = match keystroke.key.as_str() {
             "f" if command => {

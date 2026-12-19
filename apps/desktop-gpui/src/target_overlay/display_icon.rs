@@ -70,19 +70,7 @@ impl DisplayIcon {
     pub(super) fn prepare(&self, size: (f32, f32), cx: &mut Context<OverlayWindow>) {
         let (icon, _, _) = self.shape(size).asset();
         let resource = gpui::Resource::Embedded(icon.into());
-        if cx
-            .peek_asset::<gpui::ImgResourceLoader>(&resource)
-            .is_some()
-        {
-            return;
-        }
-        let (task, _) = cx.fetch_asset::<gpui::ImgResourceLoader>(&resource);
-        cx.spawn(async move |view, cx| {
-            if task.await.is_ok() {
-                let _ = view.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
+        let _ = cx.fetch_asset::<gpui::ImgResourceLoader>(&resource);
     }
 
     pub(super) fn image(&self, size: (f32, f32)) -> gpui::Img {

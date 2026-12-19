@@ -1,4 +1,3 @@
-
 use gpui::{AnyElement, Context, IntoElement as _};
 use serde_json::{Map, Value};
 
@@ -39,9 +38,13 @@ impl Default for EditorSettings {
 impl EditorSettings {
     pub fn from_section(section: &Map<String, Value>) -> Self {
         let defaults = Self::default();
-        let flag = |key: &str, default: bool| section.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let flag =
+            |key: &str, default: bool| section.get(key).and_then(Value::as_bool).unwrap_or(default);
         Self {
-            remember_background_tool: flag(REMEMBER_BACKGROUND_TOOL, defaults.remember_background_tool),
+            remember_background_tool: flag(
+                REMEMBER_BACKGROUND_TOOL,
+                defaults.remember_background_tool,
+            ),
             background_tool_open: flag(BACKGROUND_TOOL_OPEN, defaults.background_tool_open),
             auto_expand_canvas: flag(AUTO_EXPAND_CANVAS, defaults.auto_expand_canvas),
             always_on_top: flag(ALWAYS_ON_TOP, defaults.always_on_top),
@@ -144,7 +147,10 @@ fn toggle_row(
 
 /// "Remember if background tool was opened": an Annotate row, after
 /// "Smooth drawing" in the reference.
-pub fn remember_background_row(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) -> AnyElement {
+pub fn remember_background_row(
+    view: &SettingsWindow,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
     toggle_row(
         view,
         "screenshot-editor-remember-background",
@@ -232,10 +238,16 @@ mod tests {
 
     #[test]
     fn an_empty_or_foreign_section_reads_as_the_defaults() {
-        assert_eq!(EditorSettings::from_section(&Map::new()), EditorSettings::default());
+        assert_eq!(
+            EditorSettings::from_section(&Map::new()),
+            EditorSettings::default()
+        );
         let mut section = Map::new();
         section.insert(ALWAYS_ON_TOP.into(), Value::String("yes".into()));
-        assert_eq!(EditorSettings::from_section(&section), EditorSettings::default());
+        assert_eq!(
+            EditorSettings::from_section(&section),
+            EditorSettings::default()
+        );
     }
 
     #[test]

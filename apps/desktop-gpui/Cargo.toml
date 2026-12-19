@@ -5,7 +5,7 @@
 # gpui's tree does not want.
 [workspace]
 resolver = "2"
-members = [".", "kernels", "i18n-build", "glass", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
+members = [".", "gpui-tokio", "kernels", "i18n-build", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
 
 [package]
 name = "cap-desktop-gpui"
@@ -23,13 +23,15 @@ path = "src/main.rs"
 name = "studio-finalization-benchmark"
 path = "../../crates/recording/examples/studio-finalization-benchmark.rs"
 
+[features]
+hot-reload = ["gpui/hot-reload"]
+
 [dependencies]
 memmap2 = "0.9"
 cap-audio = { path = "../../crates/audio" }
 cap-nano-metal = { path = "nano-metal" }
 cap-cli-install = { path = "../../crates/cli-install" }
 cap-gpui-kernels = { path = "kernels" }
-cap-glass = { path = "glass" }
 cap-meetings = { path = "meetings" }
 cap-meeting-platform = { path = "meeting-platform" }
 cap-calendar = { path = "calendar" }
@@ -37,17 +39,14 @@ cap-diarize = { path = "diarize" }
 cap-notes = { path = "notes" }
 cap-notes-ui = { path = "notes-ui" }
 iana-time-zone = "0.1"
-# gpui — the wingleeio/zed fork Comet ships. The pinned rev carries f596cde
-# ("destination alpha on transparent windows: Porter-Duff OVER, not additive"),
-# which our transparent rounded main-window shell depends on.
-gpui = { git = "https://github.com/wingleeio/zed", rev = "5d1f83d9f27a19bec1fb241dc33b42238af9cf8d" }
-gpui_platform = { git = "https://github.com/wingleeio/zed", rev = "5d1f83d9f27a19bec1fb241dc33b42238af9cf8d", features = [
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = ["profiler"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = [
     "wayland",
     "x11",
     "font-kit",
     "runtime_shaders",
 ] }
-gpui_tokio = { git = "https://github.com/wingleeio/zed", rev = "5d1f83d9f27a19bec1fb241dc33b42238af9cf8d" }
+gpui_tokio = { path = "gpui-tokio" }
 
 # Device enumeration reuses the crates cap-recording records with, so the
 # device identities here are byte-identical to the ones it expects.
@@ -206,7 +205,7 @@ cc = "1.4"
 tauri-winres = "0.3.5"
 
 [dev-dependencies]
-gpui = { git = "https://github.com/wingleeio/zed", rev = "5d1f83d9f27a19bec1fb241dc33b42238af9cf8d", features = ["test-support"] }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = ["test-support"] }
 # The editor smoke (`tests/editor_frame0.rs`) drives `EditorInstance`, whose
 # decoders, renderer and preview tasks are all tokio-spawned -- a current-thread
 # runtime would deadlock the moment the test thread blocks on a frame. Kept in
@@ -292,10 +291,8 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 moxcms = "0.8"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-# tests/accesskit_registry.rs drives AccessKit's Linux adapter against private
-# D-Bus daemons. Both are already in the tree through gpui.
-accesskit = "0.24"
-accesskit_unix = "0.21"
+accesskit = "0.25"
+accesskit_unix = "0.24"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 raw-window-handle = "0.6"
@@ -338,7 +335,9 @@ objc2-quartz-core = { version = "0.3.2", features = [
     "CATransaction",
     "objc2-core-foundation",
 ] }
+objc2-core-foundation = "=0.3.2"
 objc2-core-graphics = { version = "0.3.2", features = ["CGColor"] }
+objc2-core-video = "=0.3.2"
 # NSRect/NSPoint/NSSize for `setFrame:display:`. Already in the tree as
 # objc2-app-kit's own dependency, so this adds nothing to the build.
 objc2-foundation = { version = "0.3.2", features = [
@@ -381,22 +380,12 @@ cidre = { git = "https://github.com/CapSoftware/cidre", rev = "bf84b67079a8", fe
 parakeet-rs = "0.3.4"
 ort = { version = "2.0.0-rc.12", default-features = false, features = ["std"] }
 
-# Mirror of the root workspace patch: cap-recording's converter stack is built
-# and tested against the vendored wgpu-hal, not the crates.io release.
 [patch.crates-io]
 wgpu-hal = { path = "../../vendor/wgpu-hal" }
-# 0.21.1 plus the upstream fix that stops a registry which cannot start from
-# panicking AccessKit's D-Bus thread (accesskit #741, in 0.22.1, which needs a
-# newer accesskit than gpui pins).
-accesskit_unix = { path = "../../vendor/accesskit_unix" }
 
-# Local checkout of the pinned wingleeio/zed rev plus one commit: paint_surface
-# accepts 32BGRA CVPixelBuffers, which the editor preview's zero-copy path
-# hands it (see cap-rendering's RgbaToBgraSurfaceConverter).
-[patch."https://github.com/wingleeio/zed"]
-gpui = { path = "../../../zed-cap/crates/gpui" }
-gpui_platform = { path = "../../../zed-cap/crates/gpui_platform" }
-gpui_tokio = { path = "../../../zed-cap/crates/gpui_tokio" }
+[patch."https://github.com/zed-industries/gpui"]
+gpui = { path = "../../../gpui-cap/crates/gpui" }
+gpui_platform = { path = "../../../gpui-cap/crates/gpui_platform" }
 
 [profile.dev]
 # gpui is unusably slow when its dependencies are unoptimized; zed/comet both
@@ -418,10 +407,6 @@ debug = "line-tables-only"
 # unoptimized against 1.0ms here, and optimizing the whole app crate instead
 # turns a one-line edit into a 6-minute rebuild.
 [profile.dev.package.cap-gpui-kernels]
-opt-level = 3
-
-# The glass probe renders the CPU model of every scene it captures.
-[profile.dev.package.cap-glass]
 opt-level = 3
 
 # Incremental halves a one-line rebuild for about 2 GB of cache, and line tables

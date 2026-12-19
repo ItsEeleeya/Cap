@@ -835,7 +835,12 @@ impl OverlayWindow {
             } else {
                 modifiers.platform
             };
-        all_in_one::key_action(keystroke.key.as_str(), modifiers.secondary(), other)
+        let secondary = if cfg!(target_os = "macos") {
+            modifiers.platform
+        } else {
+            modifiers.control
+        };
+        all_in_one::key_action(keystroke.key.as_str(), secondary, other)
     }
 
     pub(super) fn render_all_in_one_menu(

@@ -49,7 +49,12 @@ pub fn first_card_bottom(work_area: Bounds<Pixels>, screen_bottom: Pixels) -> Pi
 
 /// How many cards fit above `lifted` between the top of the work area and
 /// the first card's bottom.
-pub fn max_cards(work_area: Bounds<Pixels>, screen_bottom: Pixels, card_height: f32, lifted: f32) -> usize {
+pub fn max_cards(
+    work_area: Bounds<Pixels>,
+    screen_bottom: Pixels,
+    card_height: f32,
+    lifted: f32,
+) -> usize {
     let room = f32::from(first_card_bottom(work_area, screen_bottom) - work_area.origin.y)
         - lifted
         - PADDING * 2.
@@ -211,7 +216,11 @@ impl Closed {
 
     /// The newest closed capture whose file still exists and is not already
     /// on screen.
-    pub fn pop(&mut self, on_screen: &[PathBuf], exists: impl Fn(&PathBuf) -> bool) -> Option<PathBuf> {
+    pub fn pop(
+        &mut self,
+        on_screen: &[PathBuf],
+        exists: impl Fn(&PathBuf) -> bool,
+    ) -> Option<PathBuf> {
         while let Some(png) = self.0.pop() {
             if exists(&png) && !on_screen.contains(&png) {
                 return Some(png);
@@ -246,7 +255,15 @@ mod tests {
 
     #[test]
     fn the_first_card_sits_40_in_and_101_above_the_screen_bottom() {
-        let left = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., 1, 0.);
+        let left = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            1,
+            0.,
+        );
         assert_eq!(left.origin.x, px(0.), "the window reaches the screen edge");
         assert_eq!(left.origin.x + px(card_inset(Side::Left)), px(EDGE));
         assert_eq!(
@@ -256,7 +273,15 @@ mod tests {
         assert_eq!(left.size.width, px(210. + EDGE + PADDING));
         assert_eq!(left.size.height, px(150. + PADDING * 2.));
 
-        let right = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Right, 210., 150., 1, 0.);
+        let right = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Right,
+            210.,
+            150.,
+            1,
+            0.,
+        );
         assert_eq!(right.origin.x + right.size.width, px(1440.));
         assert_eq!(
             right.origin.x + px(card_inset(Side::Right)) + px(210.),
@@ -282,25 +307,65 @@ mod tests {
 
     #[test]
     fn more_cards_grow_the_stack_upwards_160_apart() {
-        let one = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., 1, 0.);
-        let three = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., 3, 0.);
+        let one = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            1,
+            0.,
+        );
+        let three = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            3,
+            0.,
+        );
         assert_eq!(
             one.origin.y + one.size.height,
             three.origin.y + three.size.height
         );
         assert_eq!(three.size.height - one.size.height, px(2. * 160.));
-        let lifted = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., 1, 200.);
+        let lifted = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            1,
+            200.,
+        );
         assert_eq!(lifted.origin.y, one.origin.y - px(200.));
     }
 
     #[test]
     fn the_stack_never_leaves_the_work_area() {
-        let many = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., 40, 0.);
+        let many = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            40,
+            0.,
+        );
         assert!(many.origin.y >= px(25.));
         assert!(many.size.height <= px(875.));
         let limit = max_cards(work_area(), px(SCREEN_BOTTOM), 150., 0.);
         assert_eq!(limit, 4);
-        let fits = stack_bounds(work_area(), px(SCREEN_BOTTOM), Side::Left, 210., 150., limit, 0.);
+        let fits = stack_bounds(
+            work_area(),
+            px(SCREEN_BOTTOM),
+            Side::Left,
+            210.,
+            150.,
+            limit,
+            0.,
+        );
         assert!(fits.origin.y >= px(25.));
         let short = Bounds {
             origin: point(px(0.), px(0.)),

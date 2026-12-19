@@ -168,7 +168,7 @@ fn open_window(step: Option<Step>, recording: Option<StartSource>, cx: &mut App)
     }
     let (width, height) = window_size(cx);
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-    let handle = cx.open_window(
+    let handle = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

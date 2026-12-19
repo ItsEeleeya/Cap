@@ -113,49 +113,57 @@ pub const TRANSCRIPT_CONTEXT: &str = "DocumentsTranscript";
 pub const SEARCH_CONTEXT: &str = "DocumentsSearch";
 pub const ASK_THREAD_CONTEXT: &str = "AskThread";
 
+fn bind<A: gpui::Action>(keys: &str, action: A, context: Option<&str>, cx: &App) -> KeyBinding {
+    let predicate = context.map(|c| gpui::KeyBindingContextPredicate::parse(c).unwrap().into());
+    KeyBinding::load(keys, Box::new(action), predicate, false, None, cx).unwrap()
+}
+
 pub fn bind_keys(cx: &mut App) {
     let window = Some(KEY_CONTEXT);
     let transcript = Some(TRANSCRIPT_CONTEXT);
     let search = Some("DocumentsSearch > TextInput");
     let ask_thread = Some(ASK_THREAD_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("secondary-f", FocusSearch, window),
-        KeyBinding::new("secondary-k", FocusSearch, window),
-        KeyBinding::new(
+    let bindings = [
+        bind("secondary-f", FocusSearch, window, cx),
+        bind("secondary-k", FocusSearch, window, cx),
+        bind(
             "secondary-k",
             FocusSearch,
             Some("DocumentsWindow > NotesEditor"),
+            cx,
         ),
-        KeyBinding::new("secondary-\\", ToggleSidebar, window),
-        KeyBinding::new("secondary-n", NewNote, window),
-        KeyBinding::new("secondary-[", GoHome, window),
-        KeyBinding::new("secondary-1", ShowMyNotes, window),
-        KeyBinding::new("secondary-2", ShowGeneratedNotes, window),
-        KeyBinding::new("secondary-3", ShowTranscript, window),
-        KeyBinding::new("secondary-shift-r", ToggleRecording, window),
-        KeyBinding::new("secondary-enter", WriteNotes, window),
-        KeyBinding::new("secondary-j", ToggleAsk, window),
-        KeyBinding::new("secondary-shift-l", ShareNote, window),
-        KeyBinding::new(
+        bind("secondary-\\", ToggleSidebar, window, cx),
+        bind("secondary-n", NewNote, window, cx),
+        bind("secondary-[", GoHome, window, cx),
+        bind("secondary-1", ShowMyNotes, window, cx),
+        bind("secondary-2", ShowGeneratedNotes, window, cx),
+        bind("secondary-3", ShowTranscript, window, cx),
+        bind("secondary-shift-r", ToggleRecording, window, cx),
+        bind("secondary-enter", WriteNotes, window, cx),
+        bind("secondary-j", ToggleAsk, window, cx),
+        bind("secondary-shift-l", ShareNote, window, cx),
+        bind(
             "secondary-shift-l",
             ShareNote,
             Some("DocumentsWindow > NotesEditor"),
+            cx,
         ),
-        KeyBinding::new("secondary-w", CloseDocuments, window),
-        KeyBinding::new("escape", Dismiss, window),
-        KeyBinding::new("secondary-f", FindInTranscript, transcript),
-        KeyBinding::new("up", SelectionUp, transcript),
-        KeyBinding::new("down", SelectionDown, transcript),
-        KeyBinding::new("shift-up", ExtendSelectionUp, transcript),
-        KeyBinding::new("shift-down", ExtendSelectionDown, transcript),
-        KeyBinding::new("secondary-c", CopySelection, transcript),
-        KeyBinding::new("backspace", DeleteSelection, transcript),
-        KeyBinding::new("delete", DeleteSelection, transcript),
-        KeyBinding::new("down", SearchNext, search),
-        KeyBinding::new("up", SearchPrevious, search),
-        KeyBinding::new("secondary-c", AskCopy, ask_thread),
-        KeyBinding::new("secondary-a", AskSelectAll, ask_thread),
-    ]);
+        bind("secondary-w", CloseDocuments, window, cx),
+        bind("escape", Dismiss, window, cx),
+        bind("secondary-f", FindInTranscript, transcript, cx),
+        bind("up", SelectionUp, transcript, cx),
+        bind("down", SelectionDown, transcript, cx),
+        bind("shift-up", ExtendSelectionUp, transcript, cx),
+        bind("shift-down", ExtendSelectionDown, transcript, cx),
+        bind("secondary-c", CopySelection, transcript, cx),
+        bind("backspace", DeleteSelection, transcript, cx),
+        bind("delete", DeleteSelection, transcript, cx),
+        bind("down", SearchNext, search, cx),
+        bind("up", SearchPrevious, search, cx),
+        bind("secondary-c", AskCopy, ask_thread, cx),
+        bind("secondary-a", AskSelectAll, ask_thread, cx),
+    ];
+    cx.bind_keys(bindings);
 }
 
 /// Open the notes window. With no note asked for it lands on the note being

@@ -340,14 +340,6 @@ struct FieldText {
     field: Entity<LineField>,
 }
 
-impl IntoElement for FieldText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 struct FieldPrepaint {
     line: Option<ShapedLine>,
     placeholder: bool,

@@ -931,7 +931,8 @@ fn feed_addresses_are_written_owner_only_from_the_start() {
 fn an_unreadable_sources_file_is_kept_aside_not_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(CALENDARS_FILE);
-    let cut_short = r#"{"sources":[{"id":"x","name":"","config":{"kind":"ics","url":"https://calendar.exa"#;
+    let cut_short =
+        r#"{"sources":[{"id":"x","name":"","config":{"kind":"ics","url":"https://calendar.exa"#;
     std::fs::write(&path, cut_short).unwrap();
     let mut state = CalendarState::in_dir(dir.path().to_path_buf());
     state.ensure_loaded();
@@ -985,7 +986,10 @@ fn calendars_saved_by_a_newer_version_survive_an_older_one() {
     let saved = saved["sources"].as_array().unwrap();
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[0]["id"], "system");
-    assert_eq!(saved[1], newer["sources"][2], "a calendar this version can't read is written back as it was");
+    assert_eq!(
+        saved[1], newer["sources"][2],
+        "a calendar this version can't read is written back as it was"
+    );
 
     let mut reloaded = CalendarState::in_dir(dir.path().to_path_buf());
     reloaded.ensure_loaded();

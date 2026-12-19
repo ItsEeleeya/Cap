@@ -28,13 +28,23 @@ static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 /// until it is here, or if it fails, the speaker model's labels are kept.
 const NEMOTRON_DIR: &str = "nemotron-3-diarization";
 const NEMOTRON_GRAPH: &str = "model_quantized.onnx";
-const NEMOTRON_URL: &str = "https://github.com/CapSoftware/transcription-models/releases/download/speaker-v2";
+const NEMOTRON_URL: &str =
+    "https://github.com/CapSoftware/transcription-models/releases/download/speaker-v2";
 const NEMOTRON_FILES: [(&str, &str, u64); 2] = [
-    (NEMOTRON_GRAPH, "fff7d18c7439c9fdc1c6c4dfec924cb42d3344264ca879780dfaf7ee886e6c1e", 364_375),
-    ("model_quantized.onnx_data", "002d7483e1c865c35c82220fdb378f185ff213c6d35922b38ae421c8ec72c338", 120_479_872),
+    (
+        NEMOTRON_GRAPH,
+        "fff7d18c7439c9fdc1c6c4dfec924cb42d3344264ca879780dfaf7ee886e6c1e",
+        364_375,
+    ),
+    (
+        "model_quantized.onnx_data",
+        "002d7483e1c865c35c82220fdb378f185ff213c6d35922b38ae421c8ec72c338",
+        120_479_872,
+    ),
 ];
 /// The licence and notice that travel with the weights (OpenMDW-1.1 asks for both).
-const NEMOTRON_LICENSE: &str = include_str!("../../licenses/nemotron-3-diarization/LICENSE-OpenMDW-1.1.txt");
+const NEMOTRON_LICENSE: &str =
+    include_str!("../../licenses/nemotron-3-diarization/LICENSE-OpenMDW-1.1.txt");
 const NEMOTRON_NOTICE: &str = include_str!("../../licenses/nemotron-3-diarization/NOTICE.txt");
 static NEMOTRON_DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static NEMOTRON_FAILED: AtomicBool = AtomicBool::new(false);

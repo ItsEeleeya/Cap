@@ -75,7 +75,21 @@ actions!(
 pub const KEY_CONTEXT: &str = "NotesEditor";
 pub const FIELD_CONTEXT: &str = "NotesField";
 
-fn bind<A: Action>(keys: &str, action: A, context: &str) -> KeyBinding {
+#[cfg(target_os = "macos")]
+macro_rules! secondary {
+    ($rest:literal) => {
+        concat!("cmd-", $rest)
+    };
+}
+
+#[cfg(not(target_os = "macos"))]
+macro_rules! secondary {
+    ($rest:literal) => {
+        concat!("ctrl-", $rest)
+    };
+}
+
+fn bind<A: Action>(keys: &'static str, action: A, context: &str) -> KeyBinding {
     KeyBinding::new(keys, action, Some(context))
 }
 
@@ -108,33 +122,33 @@ fn editor_bindings() -> Vec<KeyBinding> {
         bind("shift-down", SelectDown, c),
         bind("shift-pageup", SelectPageUp, c),
         bind("shift-pagedown", SelectPageDown, c),
-        bind("secondary-b", ToggleBold, c),
-        bind("secondary-i", ToggleItalic, c),
-        bind("secondary-u", ToggleUnderline, c),
-        bind("secondary-shift-s", ToggleStrikethrough, c),
-        bind("secondary-e", ToggleCode, c),
-        bind("secondary-shift-h", ToggleHighlight, c),
-        bind("secondary-alt-1", Heading1, c),
-        bind("secondary-alt-2", Heading2, c),
-        bind("secondary-alt-3", Heading3, c),
-        bind("secondary-alt-0", Paragraph, c),
-        bind("secondary-shift-7", OrderedList, c),
-        bind("secondary-shift-8", BulletList, c),
-        bind("secondary-shift-9", TaskList, c),
-        bind("secondary-shift-.", Quote, c),
-        bind("secondary-alt-c", CodeBlock, c),
-        bind("secondary-k", EditLink, c),
-        bind("secondary-enter", ToggleCheckbox, c),
-        bind("secondary-z", Undo, c),
-        bind("secondary-shift-z", Redo, c),
-        bind("secondary-x", Cut, c),
-        bind("secondary-c", Copy, c),
-        bind("secondary-v", Paste, c),
-        bind("secondary-shift-v", PastePlain, c),
-        bind("secondary-a", SelectAll, c),
-        bind("secondary-f", Find, c),
-        bind("secondary-g", FindNext, c),
-        bind("secondary-shift-g", FindPrevious, c),
+        bind(secondary!("b"), ToggleBold, c),
+        bind(secondary!("i"), ToggleItalic, c),
+        bind(secondary!("u"), ToggleUnderline, c),
+        bind(secondary!("shift-s"), ToggleStrikethrough, c),
+        bind(secondary!("e"), ToggleCode, c),
+        bind(secondary!("shift-h"), ToggleHighlight, c),
+        bind(secondary!("alt-1"), Heading1, c),
+        bind(secondary!("alt-2"), Heading2, c),
+        bind(secondary!("alt-3"), Heading3, c),
+        bind(secondary!("alt-0"), Paragraph, c),
+        bind(secondary!("shift-7"), OrderedList, c),
+        bind(secondary!("shift-8"), BulletList, c),
+        bind(secondary!("shift-9"), TaskList, c),
+        bind(secondary!("shift-."), Quote, c),
+        bind(secondary!("alt-c"), CodeBlock, c),
+        bind(secondary!("k"), EditLink, c),
+        bind(secondary!("enter"), ToggleCheckbox, c),
+        bind(secondary!("z"), Undo, c),
+        bind(secondary!("shift-z"), Redo, c),
+        bind(secondary!("x"), Cut, c),
+        bind(secondary!("c"), Copy, c),
+        bind(secondary!("v"), Paste, c),
+        bind(secondary!("shift-v"), PastePlain, c),
+        bind(secondary!("a"), SelectAll, c),
+        bind(secondary!("f"), Find, c),
+        bind(secondary!("g"), FindNext, c),
+        bind(secondary!("shift-g"), FindPrevious, c),
     ];
     if cfg!(target_os = "macos") {
         out.extend([
@@ -203,12 +217,12 @@ fn field_bindings() -> Vec<KeyBinding> {
         bind("right", MoveRight, c),
         bind("shift-left", SelectLeft, c),
         bind("shift-right", SelectRight, c),
-        bind("secondary-a", SelectAll, c),
-        bind("secondary-c", Copy, c),
-        bind("secondary-x", Cut, c),
-        bind("secondary-v", Paste, c),
-        bind("secondary-g", FindNext, c),
-        bind("secondary-shift-g", FindPrevious, c),
+        bind(secondary!("a"), SelectAll, c),
+        bind(secondary!("c"), Copy, c),
+        bind(secondary!("x"), Cut, c),
+        bind(secondary!("v"), Paste, c),
+        bind(secondary!("g"), FindNext, c),
+        bind(secondary!("shift-g"), FindPrevious, c),
     ];
     if cfg!(target_os = "macos") {
         out.extend([

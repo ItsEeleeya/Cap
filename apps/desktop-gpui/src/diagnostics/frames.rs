@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, time::Duration};
 
-use gpui::profiler::{FrameTimingCollector, set_frame_trace_enabled};
+use gpui::profiler::{FrameEvent, FrameTimingCollector};
 use serde::Serialize;
 
 const MAX_FRAMES: usize = 240;
@@ -26,9 +26,7 @@ struct Sample {
 }
 
 pub struct Trace {
-    acquired: bool,
     collector: FrameTimingCollector,
-    buffered_frames: usize,
     recent: VecDeque<Sample>,
 }
 
@@ -41,39 +39,24 @@ impl Default for Trace {
 impl Trace {
     pub fn new() -> Self {
         Self {
-            acquired: set_frame_trace_enabled(true),
             collector: FrameTimingCollector::new(),
-            buffered_frames: 0,
             recent: VecDeque::with_capacity(MAX_FRAMES),
         }
     }
 
     pub fn collect(&mut self) -> Frames {
         let timings = self.collector.collect_unseen();
-        self.buffered_frames = self.buffered_frames.saturating_add(timings.len());
-        // GPUI advances the cursor but retains up to 16 MiB of timings. Disabling
-        // tracing frees that buffer and resets the sequence shared by all collectors.
-        if self.acquired && self.buffered_frames >= RECYCLE_AFTER_FRAMES {
-            set_frame_trace_enabled(false);
-            self.acquired = set_frame_trace_enabled(true);
-            self.collector = FrameTimingCollector::new();
-            self.buffered_frames = 0;
-        }
-        update(
-            &mut self.recent,
-            timings.iter().map(|frame| Sample {
-                draw_ms: milliseconds(frame.draw_duration()),
-                dirty_to_draw_ms: frame.dirty_to_draw_duration().map(milliseconds),
-            }),
-        )
-    }
-}
-
-impl Drop for Trace {
-    fn drop(&mut self) {
-        if self.acquired {
-            set_frame_trace_enabled(false);
-        }
+        let samples: Vec<Sample> = timings
+            .iter()
+            .filter_map(|event| match event {
+                FrameEvent::Draw(frame) => Some(Sample {
+                    draw_ms: milliseconds(frame.draw_duration()),
+                    dirty_to_draw_ms: frame.dirty_to_draw_duration().map(milliseconds),
+                }),
+                FrameEvent::Present(_) => None,
+            })
+            .collect();
+        update(&mut self.recent, samples.into_iter())
     }
 }
 

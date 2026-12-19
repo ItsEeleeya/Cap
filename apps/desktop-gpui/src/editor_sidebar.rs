@@ -4003,37 +4003,35 @@ impl EditorWindow {
         let enabled = border.as_ref().is_some_and(|border| border.enabled);
         let color = border.map_or(UI_BORDER_FALLBACK.color, |border| border.color);
 
+        let border_control = ui::Toggle::plain(&theme, "border-enabled", enabled)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let next = !enabled;
+                this.sidebar.border_open.set_open(next);
+                this.animate_collapsibles(window, cx);
+                this.edit_background(
+                    "border-enabled",
+                    |project| {
+                        let mut border = project
+                            .background
+                            .border
+                            .clone()
+                            .unwrap_or(UI_BORDER_FALLBACK);
+                        border.enabled = next;
+                        project.background.border = Some(border);
+                        true
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element();
+
         div()
             .flex()
             .flex_col()
             .child(
-                ui::Field::inline(&theme, tr::editor::sidebar::border::title()).value(
-                    ui::Toggle::plain(&theme, "border-enabled", enabled)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let next = !enabled;
-                            this.sidebar.border_open.set_open(next);
-                            // gpui renders on invalidation only, so the
-                            // height transition needs someone to ask for
-                            // the frames.
-                            this.animate_collapsibles(window, cx);
-                            this.edit_background(
-                                "border-enabled",
-                                |project| {
-                                    let mut border = project
-                                        .background
-                                        .border
-                                        .clone()
-                                        .unwrap_or(UI_BORDER_FALLBACK);
-                                    border.enabled = next;
-                                    project.background.border = Some(border);
-                                    true
-                                },
-                                window,
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
-                ),
+                ui::Field::inline(&theme, tr::editor::sidebar::border::title())
+                    .value(border_control),
             )
             .child(collapsible(
                 &self.sidebar.border_open,
@@ -4075,34 +4073,30 @@ impl EditorWindow {
             .as_ref()
             .is_some_and(|notch| notch.enabled);
 
+        let notch_control = ui::Toggle::plain(&theme, "notch-enabled", enabled)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let next = !enabled;
+                this.sidebar.notch_open.set_open(next);
+                this.animate_collapsibles(window, cx);
+                this.edit_background(
+                    "notch-enabled",
+                    |project| {
+                        let mut notch = project.background.notch.unwrap_or(UNPLACED_NOTCH);
+                        notch.enabled = next;
+                        project.background.notch = Some(notch);
+                        true
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .into_any_element();
+
         div()
             .flex()
             .flex_col()
             .child(
-                ui::Field::inline(&theme, tr::editor::sidebar::notch::title()).value(
-                    ui::Toggle::plain(&theme, "notch-enabled", enabled)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let next = !enabled;
-                            this.sidebar.notch_open.set_open(next);
-                            // gpui renders on invalidation only, so the
-                            // height transition needs someone to ask for
-                            // the frames.
-                            this.animate_collapsibles(window, cx);
-                            this.edit_background(
-                                "notch-enabled",
-                                |project| {
-                                    let mut notch =
-                                        project.background.notch.unwrap_or(UNPLACED_NOTCH);
-                                    notch.enabled = next;
-                                    project.background.notch = Some(notch);
-                                    true
-                                },
-                                window,
-                                cx,
-                            );
-                        }))
-                        .into_any_element(),
-                ),
+                ui::Field::inline(&theme, tr::editor::sidebar::notch::title()).value(notch_control),
             )
             .child(collapsible(
                 &self.sidebar.notch_open,

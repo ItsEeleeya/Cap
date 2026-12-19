@@ -702,7 +702,7 @@ fn open(prompt: Prompt, cx: &mut App) {
         })
         .unwrap_or(Rect::new(0., 0., model::PROMPT_WIDTH, model::PROMPT_HEIGHT));
     let app_id = prompt.app_id.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             #[cfg(target_os = "linux")]
             app_id: Some(crate::app_windows::app_id().into()),

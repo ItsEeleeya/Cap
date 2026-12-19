@@ -23,9 +23,9 @@ mod preparing;
 pub(crate) use preparing::{Arrival, PendingCapture};
 mod preview;
 pub mod settings;
+pub(crate) mod settings_ui;
 mod tips;
 mod tooltip;
-pub(crate) mod settings_ui;
 mod typing;
 mod view;
 #[cfg(target_os = "linux")]
@@ -254,7 +254,11 @@ fn tooltip_text(label: &str, chips: &[&str]) -> String {
 /// How far above its place a dropping card is drawn at `now`.
 fn drop_offset(card: &Card, now: Instant) -> f32 {
     card.drop.map_or(0., |(since, from)| {
-        from * anim::damped(now.saturating_duration_since(since), anim::DROP_OMEGA, anim::DROP_ZETA)
+        from * anim::damped(
+            now.saturating_duration_since(since),
+            anim::DROP_OMEGA,
+            anim::DROP_ZETA,
+        )
     })
 }
 
@@ -466,7 +470,8 @@ pub(crate) fn set_menu_open(id: u64, open: bool, cx: &mut App) {
 }
 
 fn existing_model(cx: &App) -> Option<Entity<Stack>> {
-    cx.try_global::<StackGlobal>().map(|global| global.0.clone())
+    cx.try_global::<StackGlobal>()
+        .map(|global| global.0.clone())
 }
 
 /// A screenshot was written. Shows its card and runs the after-capture save
@@ -615,22 +620,21 @@ fn run_auto_actions(model: Entity<Stack>, cx: &mut App) {
                         let file = PathBuf::from(&step["save_as:".len()..]);
                         model.update(cx, |stack, cx| stack.save_to_file(id, file, cx));
                     }
-                    (step, Some(_)) if step.starts_with("key:") => {
-                        match key(&step["key:".len()..]) {
-                            Some(key) => {
-                                let id = model
-                                    .read(cx)
-                                    .keys
-                                    .combo(key)
-                                    .unwrap_or_else(|| key.hotkey())
-                                    .id();
-                                let held = hotkey_event(id, true, cx);
-                                hotkey_event(id, false, cx);
-                                tracing::info!(?key, held, "screenshot card key step");
-                            }
-                            None => tracing::warn!(step, "unknown card key"),
+                    (step, Some(_)) if step.starts_with("key:") => match key(&step["key:".len()..])
+                    {
+                        Some(key) => {
+                            let id = model
+                                .read(cx)
+                                .keys
+                                .combo(key)
+                                .unwrap_or_else(|| key.hotkey())
+                                .id();
+                            let held = hotkey_event(id, true, cx);
+                            hotkey_event(id, false, cx);
+                            tracing::info!(?key, held, "screenshot card key step");
                         }
-                    }
+                        None => tracing::warn!(step, "unknown card key"),
+                    },
                     (step, None) => tracing::warn!(step, "no screenshot card for this step"),
                     (step, _) => tracing::warn!(step, "unknown screenshot card step"),
                 }
@@ -823,10 +827,7 @@ const OPEN_EDIT_TRIES: usize = 10;
 /// save, a drag) is the image as it is on screen, redactions and all. An
 /// error when the editor cannot write them, rather than handing on what it
 /// would hide.
-pub(crate) async fn take_open_edits(
-    bundle: &Path,
-    cx: &mut gpui::AsyncApp,
-) -> Result<(), String> {
+pub(crate) async fn take_open_edits(bundle: &Path, cx: &mut gpui::AsyncApp) -> Result<(), String> {
     for _ in 0..OPEN_EDIT_TRIES {
         let Some(written) =
             cx.update(|cx| crate::app_windows::save_open_screenshot_edits(bundle, cx))
@@ -1810,10 +1811,7 @@ pub fn restore_last(cx: &mut App) {
     let model = model(cx);
     let (plan, on_screen) = model.update(cx, |stack, _| {
         // A card kept only while its save finishes is closed, not on screen.
-        let on_screen: Vec<PathBuf> = stack
-            .visible_cards()
-            .map(|card| card.png.clone())
-            .collect();
+        let on_screen: Vec<PathBuf> = stack.visible_cards().map(|card| card.png.clone()).collect();
         let session = stack.closed.pop(&on_screen, |path| path.exists());
         (
             plan_restore(session, hooks.latest_capture.is_some()),
@@ -2056,7 +2054,12 @@ pub fn edited(png: &Path, image: &Path, cx: &mut App) {
         return;
     };
     model.update(cx, |stack, cx| {
-        let Some(id) = stack.cards.iter().find(|card| card.png == png).map(|card| card.id) else {
+        let Some(id) = stack
+            .cards
+            .iter()
+            .find(|card| card.png == png)
+            .map(|card| card.id)
+        else {
             return;
         };
         if let Some(card) = stack.card_mut(id) {
@@ -2465,7 +2468,11 @@ fn sync_note(model: &Entity<Stack>, cx: &mut App) {
 }
 
 /// Puts a small window at `bounds` (screen points) without reopening it.
-fn move_window<V: 'static>(handle: WindowHandle<V>, bounds: gpui::Bounds<gpui::Pixels>, cx: &mut App) {
+fn move_window<V: 'static>(
+    handle: WindowHandle<V>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    cx: &mut App,
+) {
     // X11: these are override-redirect windows, moved through the X server.
     #[cfg(target_os = "linux")]
     if handle
@@ -2763,7 +2770,9 @@ fn open_window(model: &Entity<Stack>, shape: Shape, cx: &mut App) {
     let screen_bottom = display
         .as_ref()
         .and_then(|display| crate::app_windows::x11_monitor_area(display, cx))
-        .map_or(screen_bottom, |monitor| monitor.origin.y + monitor.size.height);
+        .map_or(screen_bottom, |monitor| {
+            monitor.origin.y + monitor.size.height
+        });
     let limit = layout::max_cards(work_area, screen_bottom, card_height, shape.lifted);
     model.update(cx, |stack, cx| {
         stack.limit = limit;
@@ -2812,9 +2821,10 @@ fn open_window(model: &Entity<Stack>, shape: Shape, cx: &mut App) {
     let layer = cap_recording::screenshot::uses_wayland_portal()
         .then(|| {
             let view_model = model.clone();
-            cx.open_window(options(wayland_layer_kind(bounds, work_area)), |window, cx| {
-                cx.new(|cx| CardView::new(view_model, window, cx))
-            })
+            cx.open_window_sync(
+                options(wayland_layer_kind(bounds, work_area)),
+                |window, cx| cx.new(|cx| CardView::new(view_model, window, cx)),
+            )
             .inspect_err(|error| {
                 tracing::info!("cards open as normal windows here (no layer shell): {error:#}")
             })
@@ -2827,7 +2837,7 @@ fn open_window(model: &Entity<Stack>, shape: Shape, cx: &mut App) {
         Some(handle) => Ok(handle),
         None => {
             let view_model = model.clone();
-            cx.open_window(options(WindowKind::PopUp), |window, cx| {
+            cx.open_window_sync(options(WindowKind::PopUp), |window, cx| {
                 cx.new(|cx| CardView::new(view_model, window, cx))
             })
         }
@@ -2849,7 +2859,11 @@ fn open_window(model: &Entity<Stack>, shape: Shape, cx: &mut App) {
             on: display_key(display.as_ref()),
         });
     });
-    tracing::info!(cards = shape.cards, folded = shape.folded, "screenshot cards shown");
+    tracing::info!(
+        cards = shape.cards,
+        folded = shape.folded,
+        "screenshot cards shown"
+    );
     let native = handle
         .update(cx, |_, window, _| {
             platform::apply_panel_behavior(
@@ -2984,7 +2998,11 @@ impl Stack {
         };
         // An overflowed card sliding out sits in the bottom slot, out of the
         // flow, so the window never needs room past the limit.
-        let cards = if self.limit > 0 { cards.min(self.limit) } else { cards };
+        let cards = if self.limit > 0 {
+            cards.min(self.limit)
+        } else {
+            cards
+        };
         Some(Shape {
             folded: self.folded,
             cards: if self.folded { 1 } else { cards },
@@ -3077,7 +3095,8 @@ impl Stack {
                 cx.background_executor()
                     .timer(anim::TOOLTIP_DELAY.saturating_sub(anim::TOOLTIP_OPEN_EARLY))
                     .await;
-                this.update(cx, |stack, cx| stack.show_tip(&key, tip, due, cx)).ok();
+                this.update(cx, |stack, cx| stack.show_tip(&key, tip, due, cx))
+                    .ok();
             }));
         } else if self.tip_owner.as_ref() == Some(&key) {
             self.tip_owner = None;
@@ -3195,9 +3214,7 @@ impl Stack {
 
     fn fade_out_tip(&mut self, handle: WindowHandle<tooltip::TipView>, cx: &mut Context<Self>) {
         let now = Instant::now();
-        handle
-            .update(cx, |view, _, cx| view.fade_out(now, cx))
-            .ok();
+        handle.update(cx, |view, _, cx| view.fade_out(now, cx)).ok();
         self.tip_fading.push(handle);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(tooltip::OUT).await;
@@ -3220,7 +3237,13 @@ impl Stack {
         self.key_row_pending = None;
         let fading = std::mem::take(&mut self.tip_fading);
         let key_row = self.key_row.take().map(|(_, handle)| handle);
-        for handle in self.tip_window.take().into_iter().chain(key_row).chain(fading) {
+        for handle in self
+            .tip_window
+            .take()
+            .into_iter()
+            .chain(key_row)
+            .chain(fading)
+        {
             tooltip::close(handle, cx);
         }
     }
@@ -3237,7 +3260,10 @@ impl Stack {
         };
         let in_flow_below = order[position + 1..]
             .iter()
-            .filter(|other| self.card(**other).is_some_and(|card| card.slot_bottom.is_none()))
+            .filter(|other| {
+                self.card(**other)
+                    .is_some_and(|card| card.slot_bottom.is_none())
+            })
             .count();
         let lift = self.card(id).map_or(0., |card| drop_offset(card, now));
         if let Some(card) = self.card_mut(id) {
@@ -3707,7 +3733,8 @@ impl Stack {
                     })
                 });
                 if !grown {
-                    this.update(cx, |stack, cx| stack.start_fold_slide(true, cx)).ok();
+                    this.update(cx, |stack, cx| stack.start_fold_slide(true, cx))
+                        .ok();
                 }
             });
             return;
@@ -3741,7 +3768,11 @@ impl Stack {
     fn start_fold_slide(&mut self, hiding: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         self.fold_anim = Some((now, hiding));
-        let length = if hiding { anim::HIDE } else { anim::RESTORE_TIME };
+        let length = if hiding {
+            anim::HIDE
+        } else {
+            anim::RESTORE_TIME
+        };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(length).await;
             this.update(cx, |stack, cx| {
@@ -4361,8 +4392,10 @@ impl Stack {
                 }
                 Err(error) => (Err(error), Then::Stay),
             };
-            this.update(cx, |stack, cx| stack.finish(id, Job::Upload, result, then, cx))
-                .ok();
+            this.update(cx, |stack, cx| {
+                stack.finish(id, Job::Upload, result, then, cx)
+            })
+            .ok();
         });
         if let Some(card) = self.card_mut(id) {
             card.job = Some(task);
@@ -4395,7 +4428,10 @@ impl Stack {
     fn watch_preview(&mut self, cx: &mut Context<Self>) {
         self.drop_preview_watch(cx);
         self.preview_esc = crate::hotkeys::hold(
-            &[global_hotkey::hotkey::HotKey::new(None, global_hotkey::hotkey::Code::Escape)],
+            &[global_hotkey::hotkey::HotKey::new(
+                None,
+                global_hotkey::hotkey::Code::Escape,
+            )],
             cx,
         );
         let (clicked, clicks) = flume::unbounded();
@@ -4467,7 +4503,8 @@ impl Stack {
                         }
                     }
                 };
-                let handle = preview::open(png, side, bounds, center, placed.display_id, on_close, cx);
+                let handle =
+                    preview::open(png, side, bounds, center, placed.display_id, on_close, cx);
                 if let (Some(handle), Some(model)) = (handle, weak.upgrade()) {
                     tracing::info!(id, "screenshot preview shown");
                     model.update(cx, |stack, cx| {
@@ -4509,7 +4546,11 @@ impl Stack {
             return;
         }
         if let Some(card) = self.card(id) {
-            let path = card.saved_to.clone().filter(|path| path.exists()).unwrap_or_else(|| card.content().to_path_buf());
+            let path = card
+                .saved_to
+                .clone()
+                .filter(|path| path.exists())
+                .unwrap_or_else(|| card.content().to_path_buf());
             crate::library::reveal_path(&path, cx);
         }
     }
@@ -4748,8 +4789,7 @@ impl Stack {
             return false;
         }
         cx.spawn(async move |cx| {
-            if open
-                && let Err(error) = crate::screenshot_output::take_open_edits(&bundle, cx).await
+            if open && let Err(error) = crate::screenshot_output::take_open_edits(&bundle, cx).await
             {
                 crate::screenshot_canvas::stale_edit::refused(&bundle, &error);
                 return;
@@ -4919,7 +4959,10 @@ impl Stack {
             .clone()
             .filter(|file| copied_from(file, &content))
             .unwrap_or(content);
-        let image = card.sharp.clone().unwrap_or_else(|| card.content().to_path_buf());
+        let image = card
+            .sharp
+            .clone()
+            .unwrap_or_else(|| card.content().to_path_buf());
         let aspect = f64::from(card.aspect.unwrap_or(1. / settings::CARD_ASPECT).max(0.1));
         Some((file, image, (DRAG_WIDTH, (DRAG_WIDTH / aspect).round())))
     }
@@ -4965,7 +5008,14 @@ impl Stack {
         }
     }
 
-    pub fn swipe(&mut self, id: u64, phase: gpui::TouchPhase, dx: f32, dy: f32, cx: &mut Context<Self>) {
+    pub fn swipe(
+        &mut self,
+        id: u64,
+        phase: gpui::TouchPhase,
+        dx: f32,
+        dy: f32,
+        cx: &mut Context<Self>,
+    ) {
         let side = self.prefs.side;
         let Some(card) = self.card_mut(id) else {
             return;
@@ -5075,7 +5125,10 @@ pub(crate) fn dim_opacity(dim: Option<(Instant, f32, f32, Duration, bool)>, now:
         return 1.;
     };
     let p = if spring {
-        anim::spring(now.saturating_duration_since(since), anim::DRAG_SPRING_OMEGA)
+        anim::spring(
+            now.saturating_duration_since(since),
+            anim::DRAG_SPRING_OMEGA,
+        )
     } else {
         anim::EASE.at(anim::progress(since, now, length))
     };
@@ -5238,7 +5291,8 @@ pub(crate) fn evict_images(paths: Vec<PathBuf>, cx: &mut App) {
     }
     cx.defer(move |cx| {
         for path in paths {
-            gpui::ImageSource::from(path).evict(None, cx);
+            let resource = gpui::Resource::Path(std::sync::Arc::from(path));
+            cx.remove_asset::<gpui::ImgResourceLoader>(&resource);
         }
     });
 }
@@ -5486,7 +5540,11 @@ mod restore_last_tests {
     }
 
     fn shots() -> Vec<Shot> {
-        vec![shot("older", 1_000.), shot("newest", 3_000.), shot("middle", 2_000.)]
+        vec![
+            shot("older", 1_000.),
+            shot("newest", 3_000.),
+            shot("middle", 2_000.),
+        ]
     }
 
     #[test]
@@ -5958,7 +6016,11 @@ mod editor_done_tests {
         editor(Some(Err("busy".to_string())));
         assert!(hand_off(cx));
         cx.run_until_parked();
-        assert_eq!(ran.get(), 0, "an editor that cannot write holds the hand-out");
+        assert_eq!(
+            ran.get(),
+            0,
+            "an editor that cannot write holds the hand-out"
+        );
 
         editor(Some(Ok(())));
         assert!(hand_off(cx));
@@ -6161,10 +6223,14 @@ mod editor_done_tests {
         for job in jobs {
             job.join().unwrap();
         }
-        let copy = image::open(out.join("file").join("Shot.png")).unwrap().to_rgba8();
-        assert!(sources
-            .iter()
-            .any(|source| image::open(source).unwrap().to_rgba8() == copy));
+        let copy = image::open(out.join("file").join("Shot.png"))
+            .unwrap()
+            .to_rgba8();
+        assert!(
+            sources
+                .iter()
+                .any(|source| image::open(source).unwrap().to_rgba8() == copy)
+        );
         assert!(image::open(out.join("sharp-64.png")).is_ok());
         assert!(image::open(out.join("blurred-64.png")).is_ok());
     }
@@ -6233,7 +6299,9 @@ mod editor_done_tests {
         let bundle = dir.path();
         let original = bundle.join("original.png");
         image::RgbaImage::new(4, 4).save(&original).unwrap();
-        cap_project::ProjectConfiguration::default().write(bundle).unwrap();
+        cap_project::ProjectConfiguration::default()
+            .write(bundle)
+            .unwrap();
 
         // No edit: the saved link, as before.
         save_link(bundle, None);
@@ -6265,7 +6333,9 @@ mod editor_done_tests {
         image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]))
             .save(&edited_png)
             .unwrap();
-        cap_project::ProjectConfiguration::default().write(bundle).unwrap();
+        cap_project::ProjectConfiguration::default()
+            .write(bundle)
+            .unwrap();
         let source = share_source(bundle, &original);
         assert_eq!(source.link, None);
         assert_eq!(source.video_id.as_deref(), Some("shot1"));
@@ -6479,7 +6549,6 @@ mod picker_capture_tests {
     }
 }
 
-
 #[cfg(test)]
 mod share_turn_tests {
     use super::*;
@@ -6488,7 +6557,10 @@ mod share_turn_tests {
 
     fn sha(bytes: &[u8]) -> String {
         use sha2::Digest as _;
-        sha2::Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// Uploads go nowhere: each is recorded with the bytes it carried and the
@@ -7127,7 +7199,10 @@ mod share_turn_tests {
     }
 
     fn saved(bundle: &Path) -> cap_project::SharingMeta {
-        RecordingMeta::load_for_project(bundle).unwrap().sharing.unwrap()
+        RecordingMeta::load_for_project(bundle)
+            .unwrap()
+            .sharing
+            .unwrap()
     }
 
     /// A shared capture is redacted and Done, and the update of its link
@@ -7411,7 +7486,11 @@ mod share_turn_tests {
         let uploads = ops.uploads.lock().unwrap().clone();
         assert_eq!(uploads.len(), 2, "{uploads:?}");
         assert_eq!(uploads[0].0, sha(&std::fs::read(&original).unwrap()));
-        assert_eq!(uploads[1].0, sha(&std::fs::read(&edited).unwrap()), "the edit lands last");
+        assert_eq!(
+            uploads[1].0,
+            sha(&std::fs::read(&edited).unwrap()),
+            "the edit lands last"
+        );
         let record = saved(bundle);
         assert_eq!(returned_link(&card), record.link);
         assert_eq!(record.content_hash, edit_fingerprint(&edited));
@@ -7495,7 +7574,11 @@ mod share_turn_tests {
         let uploads = ops.uploads.lock().unwrap().clone();
         assert_eq!(uploads.len(), 2, "{uploads:?}");
         assert_eq!(uploads[1].0, sha(&std::fs::read(&edited).unwrap()));
-        assert_eq!(uploads[1].1.as_deref(), Some("shot1"), "into the same record");
+        assert_eq!(
+            uploads[1].1.as_deref(),
+            Some("shot1"),
+            "into the same record"
+        );
         let record = saved(bundle);
         assert_eq!(record.id, "shot1");
         assert_eq!(record.content_hash, edit_fingerprint(&edited));
@@ -7533,7 +7616,11 @@ mod share_turn_tests {
         let uploads = ops.uploads.lock().unwrap().clone();
         assert_eq!(uploads.len(), 2, "{uploads:?}");
         assert_eq!(uploads[0].1.as_deref(), Some("saved"));
-        assert_eq!(uploads[1], (sha(&a_bytes), Some("saved".into())), "A goes up again");
+        assert_eq!(
+            uploads[1],
+            (sha(&a_bytes), Some("saved".into())),
+            "A goes up again"
+        );
         let record = saved(bundle);
         assert_eq!(record.id, "saved");
         assert_eq!(record.content_hash, edit_fingerprint(&a));
@@ -7649,7 +7736,11 @@ mod share_turn_tests {
         assert_eq!(older, Ok(Shared::Superseded));
         let uploads = ops.uploads.lock().unwrap().clone();
         assert_eq!(uploads.len(), 2, "{uploads:?}");
-        assert_eq!(uploads[1].1.as_deref(), Some("shot1"), "into the first upload's record");
+        assert_eq!(
+            uploads[1].1.as_deref(),
+            Some("shot1"),
+            "into the first upload's record"
+        );
         let record = saved(bundle);
         assert_eq!(record.id, "shot1");
         assert_eq!(returned_link(&newer), "https://cap.link/shot1");

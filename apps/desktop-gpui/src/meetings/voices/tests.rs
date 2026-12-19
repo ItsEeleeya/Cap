@@ -303,15 +303,31 @@ fn farm_voices_cut_out_a_person_the_embeddings_heard_as_one() {
         let start = i * 5_000;
         lines.extend(speak(&mut v, Source::System, start, &[(1, 5_000)]));
         for w in words(start, 5_000) {
-            v.farm_word(Source::System, w.start_ms, w.end_ms, if i < 3 { 0 } else { 1 });
+            v.farm_word(
+                Source::System,
+                w.start_ms,
+                w.end_ms,
+                if i < 3 { 0 } else { 1 },
+            );
         }
     }
     let done = v.finish().expect("the model was loaded");
     let moved: BTreeMap<String, u32> = done.assign.iter().cloned().collect();
     let now = |l: &Utterance| moved.get(&l.id).copied().or(l.speaker_id);
-    let first: Vec<_> = lines.iter().filter(|l| l.start_ms < 15_000).map(now).collect();
-    let last: Vec<_> = lines.iter().filter(|l| l.start_ms >= 15_000).map(now).collect();
-    assert!(first.iter().all(|s| *s == first[0]) && last.iter().all(|s| *s == last[0]), "{first:?} {last:?}");
+    let first: Vec<_> = lines
+        .iter()
+        .filter(|l| l.start_ms < 15_000)
+        .map(now)
+        .collect();
+    let last: Vec<_> = lines
+        .iter()
+        .filter(|l| l.start_ms >= 15_000)
+        .map(now)
+        .collect();
+    assert!(
+        first.iter().all(|s| *s == first[0]) && last.iter().all(|s| *s == last[0]),
+        "{first:?} {last:?}"
+    );
     assert_ne!(first[0], last[0], "the second person gets their own voice");
 }
 
@@ -360,7 +376,9 @@ impl cap_diarize::nemotron::NemoModel for Alternate {
     }
 }
 
-fn two_minute_call(schedule: cap_diarize::nemotron::Schedule) -> (Voices, Vec<Utterance>, FinalVoices) {
+fn two_minute_call(
+    schedule: cap_diarize::nemotron::Schedule,
+) -> (Voices, Vec<Utterance>, FinalVoices) {
     let mut v = voices(0, None).with_nemotron(Box::new(Alternate { step: 0 }), schedule);
     let mut lines = Vec::new();
     for i in 0..12u64 {
@@ -374,11 +392,20 @@ fn two_minute_call(schedule: cap_diarize::nemotron::Schedule) -> (Voices, Vec<Ut
 fn after_stop_nemotron_moves_the_same_lines_as_live_nemotron_only_later() {
     use cap_diarize::nemotron::Schedule;
     let (mut live, _, live_done) = two_minute_call(Schedule::Live);
-    assert!(live.take_late().is_none(), "live Nemotron is already in the final pass");
-    assert!(!live_done.assign.is_empty(), "Nemotron splits the call the embeddings heard as one");
+    assert!(
+        live.take_late().is_none(),
+        "live Nemotron is already in the final pass"
+    );
+    assert!(
+        !live_done.assign.is_empty(),
+        "Nemotron splits the call the embeddings heard as one"
+    );
 
     let (mut later, lines, later_done) = two_minute_call(Schedule::AfterStop);
-    assert!(later_done.assign.is_empty(), "the final pass does not wait for Nemotron");
+    assert!(
+        later_done.assign.is_empty(),
+        "the final pass does not wait for Nemotron"
+    );
     let late = later
         .take_late()
         .expect("Nemotron hears the meeting after Stop")
@@ -388,7 +415,8 @@ fn after_stop_nemotron_moves_the_same_lines_as_live_nemotron_only_later() {
     assert_eq!(late.voices.pass.speakers, live_done.pass.speakers);
     assert_eq!(late.voices.pass.user, live_done.pass.user);
     // each moved line names the voice it had when the meeting finished
-    let finished: BTreeMap<String, Option<u32>> = lines.iter().map(|l| (l.id.clone(), l.speaker_id)).collect();
+    let finished: BTreeMap<String, Option<u32>> =
+        lines.iter().map(|l| (l.id.clone(), l.speaker_id)).collect();
     assert_eq!(late.expect.len(), late.voices.assign.len());
     for (id, was) in &late.expect {
         assert_eq!(finished[id], *was, "{id}");
@@ -397,16 +425,27 @@ fn after_stop_nemotron_moves_the_same_lines_as_live_nemotron_only_later() {
 
 #[test]
 fn the_farm_standing_in_means_no_after_stop_pass() {
-    let mut v = voices(0, None).with_nemotron(Box::new(Alternate { step: 0 }), cap_diarize::nemotron::Schedule::AfterStop);
+    let mut v = voices(0, None).with_nemotron(
+        Box::new(Alternate { step: 0 }),
+        cap_diarize::nemotron::Schedule::AfterStop,
+    );
     for i in 0..6u64 {
         let start = i * 5_000;
         speak(&mut v, Source::System, start, &[(1, 5_000)]);
         for w in words(start, 5_000) {
-            v.farm_word(Source::System, w.start_ms, w.end_ms, if i < 3 { 0 } else { 1 });
+            v.farm_word(
+                Source::System,
+                w.start_ms,
+                w.end_ms,
+                if i < 3 { 0 } else { 1 },
+            );
         }
     }
     let done = v.finish().expect("the model was loaded");
-    assert!(!done.assign.is_empty(), "the farm's voices are in the final pass");
+    assert!(
+        !done.assign.is_empty(),
+        "the farm's voices are in the final pass"
+    );
     assert!(v.take_late().is_none());
 }
 
@@ -424,12 +463,24 @@ fn a_segment_repaired_late_gets_its_voice_and_goes_through_the_final_pass() {
     let late = speak(&mut v, Source::System, 6_000, &[(1, 2_000)]);
     assert_eq!(late.len(), 1);
     assert!(late[0].speaker_id.is_some(), "a repaired line has a voice");
-    assert_eq!(v.current(Source::System), live, "live captions keep the voice heard last");
+    assert_eq!(
+        v.current(Source::System),
+        live,
+        "live captions keep the voice heard last"
+    );
     let done = v.finish().expect("the model was loaded");
     let moved: BTreeMap<String, u32> = done.assign.iter().cloned().collect();
     let voice = |u: &Utterance| moved.get(&u.id).copied().or(u.speaker_id);
-    assert_eq!(voice(&late[0]), voice(&first[0]), "the final pass puts it with the same person");
-    assert_ne!(voice(&late[0]), voice(&second[0]), "and not with the other one");
+    assert_eq!(
+        voice(&late[0]),
+        voice(&first[0]),
+        "the final pass puts it with the same person"
+    );
+    assert_ne!(
+        voice(&late[0]),
+        voice(&second[0]),
+        "and not with the other one"
+    );
 }
 
 #[test]
@@ -470,9 +521,14 @@ fn a_late_segment_reaches_nemotron_after_stop() {
     }
     let repaired = speak(&mut v, Source::System, 50_000, &[(1, 10_000)]);
     v.finish().expect("the model was loaded");
-    let late = v.take_late().expect("Nemotron hears the meeting after Stop");
+    let late = v
+        .take_late()
+        .expect("Nemotron hears the meeting after Stop");
     let ids: Vec<&str> = late.lines.iter().map(|l| l.id.as_str()).collect();
-    assert!(ids.contains(&repaired[0].id.as_str()), "the repaired line is among the lines Nemotron may move");
+    assert!(
+        ids.contains(&repaired[0].id.as_str()),
+        "the repaired line is among the lines Nemotron may move"
+    );
     let _ = lines;
 }
 
