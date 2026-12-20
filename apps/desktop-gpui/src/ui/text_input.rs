@@ -2064,7 +2064,8 @@ impl TextInputState {
 
         match event.click_count {
             0 | 1 => {
-                if event.modifiers.alt
+                if self.multi_line
+                    && event.modifiers.alt
                     && !event.modifiers.shift
                     && !event.modifiers.platform
                     && !event.modifiers.control
@@ -3274,8 +3275,10 @@ impl RenderOnce for TextInput {
             self.border
         };
 
-        let alt_cursor = !disabled
+        let alt_cursor = multi_line
+            && !disabled
             && ((window.modifiers().alt
+                && !window.modifiers().shift
                 && !window.modifiers().platform
                 && !window.modifiers().control)
                 || state.read(cx).is_rectangular_drag());
@@ -3421,6 +3424,7 @@ struct TextBody {
 }
 
 struct BodyPrepaint {
+    hitbox: gpui::Hitbox,
     placeholder: Option<gpui::ShapedLine>,
     selection: Vec<gpui::PaintQuad>,
     caret_bounds: Option<Bounds<Pixels>>,
@@ -3791,6 +3795,7 @@ impl Element for TextBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
         let wrap_width = (self.multi_line && !self.fit_content).then_some(bounds.size.width);
         self.ensure_layout(self.layout_key(window, cx), wrap_width, window, cx);
 
@@ -3825,6 +3830,7 @@ impl Element for TextBody {
         let state = self.state.read(cx);
         let Some(layout) = layout.as_ref() else {
             return BodyPrepaint {
+                hitbox,
                 placeholder,
                 selection: Vec::new(),
                 caret_bounds: None,
@@ -3942,6 +3948,7 @@ impl Element for TextBody {
         });
 
         BodyPrepaint {
+            hitbox,
             placeholder,
             selection,
             caret_bounds,
@@ -3998,7 +4005,18 @@ impl Element for TextBody {
             );
         }
 
-        if !self.disabled {
+        if self.multi_line && !self.disabled {
+            let mods = window.modifiers();
+            let alt_cursor = (mods.alt && !mods.shift && !mods.platform && !mods.control)
+                || self.state.read(cx).is_rectangular_drag();
+            window.set_cursor_style(
+                if alt_cursor {
+                    gpui::CursorStyle::Crosshair
+                } else {
+                    gpui::CursorStyle::IBeam
+                },
+                &prepaint.hitbox,
+            );
             let state = self.state.clone();
             window.on_modifiers_changed(
                 move |_event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App| {
