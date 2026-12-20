@@ -46,7 +46,7 @@ mod color_picker;
 mod editor_button;
 mod field;
 pub mod glass;
-mod glass_switch;
+mod glass_lens;
 mod hint;
 mod hover_fade;
 pub mod hover_label;
@@ -64,6 +64,8 @@ mod segmented;
 mod select;
 mod selection_header;
 mod slider;
+pub mod solarium_controls;
+pub(crate) mod solarium_segmented;
 pub mod start_pill;
 mod surface;
 mod tab_rail;
@@ -98,6 +100,10 @@ pub use field::{Field, Subfield};
 pub use hint::{Hint, Hints, Side as HintSide};
 pub use hover_fade::{blend as hover_blend, hover_fade};
 
+#[cfg(feature = "solarium-controls-test")]
+#[allow(unused_imports)]
+pub use crate::platform::glass_lens::GlassReflection;
+
 pub use kbd::{KbdChip, KbdSize, kbd_symbol};
 pub use kept_text::{KeptText, SharedTextCache, TextCache, kept_text};
 #[allow(unused_imports)]
@@ -124,6 +130,11 @@ pub use slider::{
     Slider, SliderDrag, SliderTrack, fraction_from_x, snap_to_step, value_at as slider_value_at,
     value_from_fraction,
 };
+#[cfg(feature = "solarium-controls-test")]
+pub use solarium_segmented::{
+    SegmentSizing, SegmentedOrientation, SolariumSegmentItem as SegmentItem,
+    SolariumTabBar as TabBar,
+};
 #[allow(unused_imports)]
 pub use surface::{Card, Popover, Section, SettingRow};
 #[allow(unused_imports)]
@@ -133,9 +144,7 @@ pub use text_input::{
     TextInput, TextInputEvent, TextInputState, bind_keys as bind_text_input_keys,
     text_input_has_focus,
 };
-#[allow(unused_imports)]
-pub use glass_switch::Switch as GlassSwitch;
-pub use toggle::Toggle;
+pub use toggle::{Toggle, ToggleSize};
 #[allow(unused_imports)]
 pub use tooltip::{TOOLTIP_SHOW_DELAY, Tooltip, TooltipStyle};
 pub use windows_caption::{

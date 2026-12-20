@@ -1,0 +1,15 @@
+[package]
+name = "cap-native-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { git = "https://github.com/wingleeio/zed", rev = "5d1f83d9f27a19bec1fb241dc33b42238af9cf8d" }
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+raw-window-handle = "0.6"

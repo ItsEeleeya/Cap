@@ -21,13 +21,17 @@ mod camera_loading;
 mod camera_picture;
 mod camera_window;
 mod caption_export;
-mod capture_overlay;
 mod capture_history;
+mod capture_overlay;
 mod capture_wallpaper;
 mod controls_window;
+#[cfg(all(test, target_os = "macos"))]
+mod corner_curve_test;
 mod crash_capture;
 mod deeplink;
 mod desktop_icons;
+#[cfg(feature = "solarium-controls-test")]
+mod dev;
 mod dev_restore;
 mod devices;
 mod diagnostics;
@@ -57,6 +61,7 @@ mod editor_timeline;
 mod editor_voice_eq;
 mod editor_window;
 mod encoder_recovery;
+mod experimental;
 mod feeds;
 mod focus_border;
 mod foreign_window;
@@ -75,20 +80,20 @@ mod library;
 mod library_window;
 #[cfg(target_os = "linux")]
 mod linux_app_menu;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-mod linux_dialog;
 #[cfg(target_os = "linux")]
 mod linux_close_key;
-#[cfg(target_os = "linux")]
-mod linux_display;
-#[cfg(target_os = "linux")]
-mod linux_controls_place;
 #[cfg(target_os = "linux")]
 mod linux_controls_gnome;
 #[cfg(target_os = "linux")]
 mod linux_controls_kwin;
 #[cfg(target_os = "linux")]
+mod linux_controls_place;
+#[cfg(target_os = "linux")]
 mod linux_controls_x11;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+mod linux_dialog;
+#[cfg(target_os = "linux")]
+mod linux_display;
 #[cfg(target_os = "linux")]
 mod linux_hand_off;
 #[cfg(target_os = "linux")]
@@ -117,7 +122,10 @@ mod meetings;
 mod meetings_ui;
 mod menus;
 mod mode_select_window;
-#[allow(dead_code, reason = "shared by the screenshot features as they adopt it")]
+#[allow(
+    dead_code,
+    reason = "shared by the screenshot features as they adopt it"
+)]
 mod motion;
 mod notch_crop;
 mod notifications;
@@ -125,6 +133,8 @@ mod onboarding_audio;
 mod onboarding_doodles;
 mod onboarding_window;
 mod overlay_backdrop;
+#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+mod parakeet_split;
 mod permission_guide;
 mod permission_help;
 mod permissions;
@@ -138,16 +148,16 @@ mod picker_ui_benchmark;
 mod pinned_screenshots;
 mod platform;
 mod power;
-mod print_screen;
 mod presets;
+mod print_screen;
 mod project_save;
 mod recording;
 mod recording_options;
 mod recordings_overlay;
 mod screenshot;
 mod screenshot_annotations;
-mod screenshot_card;
 mod screenshot_canvas;
+mod screenshot_card;
 mod screenshot_crop;
 mod screenshot_editor;
 mod screenshot_entry;
@@ -180,8 +190,6 @@ mod teleprompter_window;
 mod text_capture;
 mod theme;
 mod transcript;
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-mod parakeet_split;
 mod transcription;
 mod tray;
 mod ui;
@@ -193,15 +201,15 @@ mod url_commands;
 #[cfg(target_os = "linux")]
 mod wayland_clipboard;
 #[cfg(target_os = "linux")]
+mod wayland_cursor_grant;
+#[cfg(target_os = "linux")]
+mod wayland_drag;
+#[cfg(target_os = "linux")]
 mod wayland_shortcuts;
 mod window_arrange;
 mod window_shot;
 #[cfg(target_os = "linux")]
-mod wayland_drag;
-#[cfg(target_os = "linux")]
 mod x11_drag;
-#[cfg(target_os = "linux")]
-mod wayland_cursor_grant;
 #[cfg(target_os = "linux")]
 mod x11_query;
 
@@ -459,6 +467,9 @@ fn main() {
     // A copy of Cap started to self-test a hardware H264 encoder runs only
     // that test and exits, before logging, crash capture or single-instance.
     cap_enc_ffmpeg::isolated_self_test::run_child_or_register_host();
+    crate::experimental::sync_redesign_defaults(
+        crate::experimental::is_desktop_redesign_enabled_cached(),
+    );
 
     #[cfg(target_os = "linux")]
     if let Some(status) = single_instance::stop_review::run_from_args() {
@@ -761,6 +772,8 @@ fn main() {
         upload::queue::init(cx);
         upload::instant_cleanup::init(cx);
         automation::init(cx);
+        #[cfg(feature = "solarium-controls-test")]
+        dev::solarium_controls::open(cx);
 
         // The app menu (and with it ⌘W/⌘M/⌘Q) and the status-bar item. Both
         // reach into the window registry, so they come after it -- and the menu
@@ -1080,7 +1093,9 @@ fn main() {
             && !target.is_empty()
         {
             match resolve_auto_screenshot_editor(&target) {
-                Some(path) if std::env::var_os("CAP_GPUI_AUTO_SCREENSHOT_EDITOR_NO_DONE").is_some() => {
+                Some(path)
+                    if std::env::var_os("CAP_GPUI_AUTO_SCREENSHOT_EDITOR_NO_DONE").is_some() =>
+                {
                     app_windows::open_screenshot_editor_without_done(path, cx)
                 }
                 Some(path) => app_windows::open_screenshot_editor(path, cx),

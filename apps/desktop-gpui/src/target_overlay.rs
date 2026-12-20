@@ -1307,7 +1307,10 @@ fn snap_area_to_ratio(
     let value = ratio_value(ratio);
     // At 125% or 150% whole points are not whole pixels (267 pt is 400.5 px),
     // so the ratio is kept in pixels there; 1x and 2x round points as before.
-    let step = if pixels_per_point.is_finite() && pixels_per_point > 0. && pixels_per_point.fract() != 0. {
+    let step = if pixels_per_point.is_finite()
+        && pixels_per_point > 0.
+        && pixels_per_point.fract() != 0.
+    {
         pixels_per_point
     } else {
         1.
@@ -2023,10 +2026,9 @@ impl OverlayWindow {
             .raw_handle()
             .logical_bounds()
             .map(|bounds| (bounds.position().x(), bounds.position().y()));
-        let pointer = display_origin
-            .and_then(|origin| {
-                crate::capture_overlay::pointer_on_display(origin, logical, f64::from(capture_scale))
-            });
+        let pointer = display_origin.and_then(|origin| {
+            crate::capture_overlay::pointer_on_display(origin, logical, f64::from(capture_scale))
+        });
         let locked_area = locked_area_for(
             &area_screen,
             logical,
@@ -3416,7 +3418,10 @@ impl OverlayWindow {
                     .justify_center()
                     .items_center()
                     .rounded(px(crate::focus_border::WINDOW_RADIUS))
-                    .bg(Theme::with_alpha(rgb(Theme::TARGET_HIGHLIGHT), HIGHLIGHT_WASH))
+                    .bg(Theme::with_alpha(
+                        rgb(Theme::TARGET_HIGHLIGHT),
+                        HIGHLIGHT_WASH,
+                    ))
                     .border_2()
                     .border_color(Theme::with_alpha(rgb(Theme::TARGET_HIGHLIGHT), 0.9))
                     .child(
@@ -3474,7 +3479,8 @@ impl OverlayWindow {
                 // none of the windows in front of it.
                 if cfg!(target_os = "macos") && crate::capture_overlay::armed_timer(cx).is_none() {
                     let modifiers = crate::capture_overlay::keys_at_capture(modifiers);
-                    let options = crate::capture_overlay::CaptureOptions::from_modifiers(&modifiers);
+                    let options =
+                        crate::capture_overlay::CaptureOptions::from_modifiers(&modifiers);
                     cx.defer(move |cx| crate::capture_overlay::capture_desktop(id, options, cx));
                     return;
                 }
@@ -3814,7 +3820,8 @@ impl OverlayWindow {
             )
             .child(
                 div().flex_shrink_0().child(
-                    crate::ui::GlassSwitch::new("window-focus-toggle", focus, theme.is_dark())
+                    crate::ui::Toggle::glass(&theme, "window-focus-toggle", focus)
+                        .size(crate::ui::ToggleSize::Md)
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             let focus = this.select.read(cx).focus_window;
@@ -3874,11 +3881,12 @@ impl OverlayWindow {
                         )
                         .child(
                             div().flex_shrink_0().child(
-                                crate::ui::GlassSwitch::new(
+                                crate::ui::Toggle::glass(
+                                    &theme,
                                     "window-focus-center-toggle",
                                     center,
-                                    theme.is_dark(),
                                 )
+                                .size(crate::ui::ToggleSize::Md)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         cx.stop_propagation();
@@ -4703,84 +4711,76 @@ impl OverlayWindow {
                         gpui::CursorStyle::Crosshair
                     })
                 })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
-                            this.pointer_modifiers = event.modifiers;
-                            this.area_mouse_down(event.position, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
-                            if !this.screenshot_aids(cx) {
-                                return;
-                            }
-                            // gpui reports a press with ⌃ held as a
-                            // secondary one: it starts a selection as any
-                            // press does.
-                            if crate::capture_overlay::control_click_now() {
-                                this.pointer_modifiers =
-                                    crate::capture_overlay::with_control(event.modifiers);
-                                this.area_mouse_down(event.position, cx);
-                                return;
-                            }
-                            // A right-click leaves the screenshot picker
-                            // with nothing taken.
-                            this.drag = None;
-                            this.dismiss(cx);
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            // A release with ⌃ held arrives as a secondary
-                            // one. A real secondary press has already closed
-                            // the picker, so a drag still going is the
-                            // primary button's.
-                            if this.screenshot_aids(cx) && this.drag.is_some() {
-                                this.pointer_modifiers =
-                                    crate::capture_overlay::with_control(event.modifiers);
-                                this.area_mouse_up(
-                                    event.position,
-                                    snap_off(&event.modifiers),
-                                    cx,
-                                );
-                            }
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                        this.track_pointer(event.position, event.modifiers, window, cx);
-                        this.area_hover_at(event.position, window, cx);
-                        let point = (f32::from(event.position.x), f32::from(event.position.y));
-                        if this.all_in_one_shown(cx) {
-                            this.hud_track(point, cx);
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
+                        this.pointer_modifiers = event.modifiers;
+                        this.area_mouse_down(event.position, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _window, cx| {
+                        if !this.screenshot_aids(cx) {
+                            return;
                         }
-                        this.shift_changed_while_drawing(point, cx);
-                        this.area_mouse_move(event.position, snap_off(&event.modifiers), cx);
-                    }))
-                    .on_modifiers_changed(cx.listener(
-                        |this, event: &gpui::ModifiersChangedEvent, window, cx| {
-                            if let Some(pointer) = this.pointer {
-                                let position = gpui::point(px(pointer.0), px(pointer.1));
-                                this.track_pointer(position, event.modifiers, window, cx);
-                                if this.shift_changed_while_drawing(pointer, cx) {
-                                    this.area_mouse_move(
-                                        position,
-                                        snap_off(&event.modifiers),
-                                        cx,
-                                    );
-                                }
-                            }
-                        },
-                    ))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                            this.pointer_modifiers = event.modifiers;
+                        // gpui reports a press with ⌃ held as a
+                        // secondary one: it starts a selection as any
+                        // press does.
+                        if crate::capture_overlay::control_click_now() {
+                            this.pointer_modifiers =
+                                crate::capture_overlay::with_control(event.modifiers);
+                            this.area_mouse_down(event.position, cx);
+                            return;
+                        }
+                        // A right-click leaves the screenshot picker
+                        // with nothing taken.
+                        this.drag = None;
+                        this.dismiss(cx);
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                        // A release with ⌃ held arrives as a secondary
+                        // one. A real secondary press has already closed
+                        // the picker, so a drag still going is the
+                        // primary button's.
+                        if this.screenshot_aids(cx) && this.drag.is_some() {
+                            this.pointer_modifiers =
+                                crate::capture_overlay::with_control(event.modifiers);
                             this.area_mouse_up(event.position, snap_off(&event.modifiers), cx);
-                        }),
-                    )
+                        }
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    this.track_pointer(event.position, event.modifiers, window, cx);
+                    this.area_hover_at(event.position, window, cx);
+                    let point = (f32::from(event.position.x), f32::from(event.position.y));
+                    if this.all_in_one_shown(cx) {
+                        this.hud_track(point, cx);
+                    }
+                    this.shift_changed_while_drawing(point, cx);
+                    this.area_mouse_move(event.position, snap_off(&event.modifiers), cx);
+                }))
+                .on_modifiers_changed(cx.listener(
+                    |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                        if let Some(pointer) = this.pointer {
+                            let position = gpui::point(px(pointer.0), px(pointer.1));
+                            this.track_pointer(position, event.modifiers, window, cx);
+                            if this.shift_changed_while_drawing(pointer, cx) {
+                                this.area_mouse_move(position, snap_off(&event.modifiers), cx);
+                            }
+                        }
+                    },
+                ))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseUpEvent, _window, cx| {
+                        this.pointer_modifiers = event.modifiers;
+                        this.area_mouse_up(event.position, snap_off(&event.modifiers), cx);
+                    }),
+                )
             })
             .when(interactive && self.drag.is_some(), |root| {
                 root.child(self.drag_beyond_display(cx))
@@ -6613,8 +6613,8 @@ impl OverlayWindow {
                 };
                 self.area_snapped = None;
                 // ⇧ held from the start keeps one axis at the start point.
-                self.axis_lock = (self.screenshot_aids(cx) && self.pointer_modifiers.shift)
-                    .then_some(point);
+                self.axis_lock =
+                    (self.screenshot_aids(cx) && self.pointer_modifiers.shift).then_some(point);
                 Some(AreaDrag::Draw {
                     anchor: point,
                     previous,
@@ -7017,8 +7017,8 @@ impl OverlayWindow {
         if let Some(crop) = self.crop {
             // A click with no drag is not a selection: it fits the area to
             // the window under it instead.
-            let collapsed = self.all_in_one_shown(cx)
-                && crate::all_in_one::usable_selection(crop).is_none();
+            let collapsed =
+                self.all_in_one_shown(cx) && crate::all_in_one::usable_selection(crop).is_none();
             if clicked || collapsed || crop.width < 2. || crop.height < 2. {
                 self.crop = None;
                 self.area_snapped = None;
@@ -7209,7 +7209,9 @@ impl OverlayWindow {
     pub(crate) fn crosshair_shown(&self) -> bool {
         self.capture_settings
             .crosshair
-            .shows(crate::capture_overlay::hold_key_held(&self.pointer_modifiers))
+            .shows(crate::capture_overlay::hold_key_held(
+                &self.pointer_modifiers,
+            ))
     }
 
     fn render_capture_aids(&self, window: &Window, cx: &App) -> Vec<gpui::AnyElement> {
@@ -7279,8 +7281,7 @@ impl OverlayWindow {
             None => {
                 if let Some(label) = label {
                     aids.push(
-                        crate::capture_overlay::readout(corner, display, label)
-                            .into_any_element(),
+                        crate::capture_overlay::readout(corner, display, label).into_any_element(),
                     );
                 }
             }
@@ -7399,10 +7400,7 @@ fn scrolling_window_crop(
     } else {
         1.
     };
-    let bounds = picked
-        .bounds
-        .scaled(1. / scale)
-        .intersected(display_size)?;
+    let bounds = picked.bounds.scaled(1. / scale).intersected(display_size)?;
     bounds
         .is_valid_for(crate::scrolling_capture::MIN_SIDE as f32)
         .then_some(bounds)
@@ -7412,12 +7410,7 @@ fn screenshot_draw_release(ctx: ScreenshotDrawContext<'_>) -> ScreenshotDrawRele
     if ctx.scrolling {
         if ctx.is_click {
             return match ctx.picked.and_then(|picked| {
-                scrolling_window_crop(
-                    picked,
-                    ctx.display_id,
-                    ctx.display_size,
-                    ctx.capture_scale,
-                )
+                scrolling_window_crop(picked, ctx.display_id, ctx.display_size, ctx.capture_scale)
             }) {
                 Some(bounds) => ScreenshotDrawRelease::SelectArea(bounds),
                 None => ScreenshotDrawRelease::StayArmed,
@@ -8417,7 +8410,8 @@ mod snap_to_ratio_tests {
             width: 640.,
             height: 361.,
         };
-        let (height_led, _) = snap_area_to_ratio(rect, (0., 0.), display, false, false, 1.).unwrap();
+        let (height_led, _) =
+            snap_area_to_ratio(rect, (0., 0.), display, false, false, 1.).unwrap();
         assert_eq!((height_led.width, height_led.height), (642., 361.));
         let (width_held, _) = snap_area_to_ratio(rect, (0., 0.), display, true, false, 1.).unwrap();
         assert_eq!((width_held.width, width_held.height), (640., 360.));
@@ -8441,7 +8435,8 @@ mod snap_to_ratio_tests {
             None
         );
         let fits = AreaRect { x: 1000., ..rect };
-        let (snapped, _) = snap_area_to_ratio(fits, (1000., 100.), display, false, false, 1.).unwrap();
+        let (snapped, _) =
+            snap_area_to_ratio(fits, (1000., 100.), display, false, false, 1.).unwrap();
         assert!(snapped.right() <= display.0);
     }
 

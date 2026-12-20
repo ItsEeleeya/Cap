@@ -412,8 +412,52 @@ pub(crate) struct PagesState {
     testing_webhook: bool,
 
     pub(crate) meetings: crate::meetings_ui::settings::PageState,
+    #[cfg(all(
+        target_os = "macos",
+        feature = "experimental-redesign",
+        feature = "gpui-native-host"
+    ))]
+    native_demo: NativeDemoState,
 
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+#[cfg(all(
+    target_os = "macos",
+    feature = "experimental-redesign",
+    feature = "gpui-native-host"
+))]
+struct NativeDemoState {
+    button_clicks: usize,
+    switch_on: bool,
+    slider_value: f64,
+    text: String,
+    submitted_text: Option<String>,
+    demo_scale: f32,
+    demo_rotate_deg: f32,
+    demo_translate_x: f32,
+    demo_opacity: f32,
+}
+
+#[cfg(all(
+    target_os = "macos",
+    feature = "experimental-redesign",
+    feature = "gpui-native-host"
+))]
+impl Default for NativeDemoState {
+    fn default() -> Self {
+        Self {
+            button_clicks: 0,
+            switch_on: true,
+            slider_value: 42.0,
+            text: "Hello AppKit".to_string(),
+            submitted_text: None,
+            demo_scale: 1.0,
+            demo_rotate_deg: 0.0,
+            demo_translate_x: 0.0,
+            demo_opacity: 1.0,
+        }
+    }
 }
 
 impl PagesState {
@@ -540,6 +584,12 @@ impl PagesState {
             invalid_token: None,
             testing_webhook: false,
             meetings: crate::meetings_ui::settings::PageState::new(window, cx),
+            #[cfg(all(
+                target_os = "macos",
+                feature = "experimental-redesign",
+                feature = "gpui-native-host"
+            ))]
+            native_demo: NativeDemoState::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -1011,7 +1061,6 @@ impl SettingsWindow {
 
 const SCREENSHOT_SHORTCUTS: [&str; 3] = ["screenshotArea", "screenshotWindow", "screenshotDisplay"];
 
-
 const RECORDING_SHORTCUTS: [&str; 8] = [
     "startRecording",
     "startStudioRecording",
@@ -1315,14 +1364,16 @@ pub(crate) fn shortcut_label(action: &str) -> &'static str {
             tr::text_capture::shortcuts::without_line_breaks()
         }
         crate::pinned_screenshots::PIN_LAST_HOTKEY => tr::pinned_screenshots::shortcuts::pin_last(),
-        crate::pinned_screenshots::TOGGLE_PINS_HOTKEY => tr::pinned_screenshots::shortcuts::toggle(),
+        crate::pinned_screenshots::TOGGLE_PINS_HOTKEY => {
+            tr::pinned_screenshots::shortcuts::toggle()
+        }
         crate::pinned_screenshots::CLOSE_ALL_PINS_HOTKEY => {
             tr::pinned_screenshots::shortcuts::close_all()
         }
-        other => crate::screenshot_entry::ShotAction::from_store_key(other).map_or_else(
-            tr::settings::shortcuts::label::fallback,
-            |action| action.settings_label(),
-        ),
+        other => crate::screenshot_entry::ShotAction::from_store_key(other)
+            .map_or_else(tr::settings::shortcuts::label::fallback, |action| {
+                action.settings_label()
+            }),
     }
 }
 
@@ -2332,7 +2383,11 @@ impl SettingsWindow {
                             .size(px(12.))
                             .text_color(amber),
                     )
-                    .child(div().min_w_0().child(tr::shot_entry::shortcuts::not_disabled())),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(tr::shot_entry::shortcuts::not_disabled()),
+                    ),
             )
             .child(
                 div()
@@ -2592,23 +2647,25 @@ impl SettingsWindow {
             cfg!(target_os = "linux").then(tr::url_api::settings::linux_stop_links),
             None,
             vec![
-                self.rows(vec![self.setting_row(
-                    tr::url_api::settings::label(),
-                    Some(tr::url_api::settings::description()),
-                    self.toggle(
-                        "url-scheme-api",
+                self.rows(vec![
+                    self.setting_row(
                         tr::url_api::settings::label(),
-                        crate::url_api::allowed(),
-                        cx,
-                        |_, cx| {
-                            if !crate::url_api::set_allowed(!crate::url_api::allowed()) {
-                                tracing::warn!("saving the URL scheme API switch failed");
-                            }
-                            cx.notify();
-                        },
-                    )
-                    .into_any_element(),
-                )])
+                        Some(tr::url_api::settings::description()),
+                        self.toggle(
+                            "url-scheme-api",
+                            tr::url_api::settings::label(),
+                            crate::url_api::allowed(),
+                            cx,
+                            |_, cx| {
+                                if !crate::url_api::set_allowed(!crate::url_api::allowed()) {
+                                    tracing::warn!("saving the URL scheme API switch failed");
+                                }
+                                cx.notify();
+                            },
+                        )
+                        .into_any_element(),
+                    ),
+                ])
                 .into_any_element(),
                 #[cfg(target_os = "linux")]
                 ui::Button::settings(
@@ -2905,9 +2962,10 @@ impl SettingsWindow {
             .rounded(px(6.))
             .cursor_pointer()
             .invisible()
-            .when(binding.is_some() && listening.is_none() && !not_in_build, |this| {
-                this.group_hover(group.clone(), |style| style.visible())
-            })
+            .when(
+                binding.is_some() && listening.is_none() && !not_in_build,
+                |this| this.group_hover(group.clone(), |style| style.visible()),
+            )
             .hover(|style| style.bg(theme.settings_hover()))
             .child(
                 svg()
@@ -3524,7 +3582,7 @@ impl SettingsWindow {
         // the only implementation, so the 0.6.0 page's experimental switch has
         // nothing to switch. The store key (`enableNativeCameraPreview`) stays
         // readable in `store.rs` and is left untouched in the store.
-        vec![
+        let mut sections = vec![
             self.section(
                 tr::settings::experimental::reliability(),
                 None,
@@ -3553,7 +3611,43 @@ impl SettingsWindow {
                 ],
             )
             .into_any_element(),
-        ]
+        ];
+        #[cfg(feature = "experimental-redesign")]
+        if crate::experimental::is_desktop_redesign_unlocked() {
+            sections.push(
+                self.section(
+                    "Desktop redesign",
+                    None,
+                    None,
+                    vec![
+                        self.rows(vec![
+                            self.setting_row(
+                                "Enable Cap Desktop Redesign",
+                                Some("Try the in-progress native desktop redesign."),
+                                self.toggle(
+                                    "experimental-desktop-redesign",
+                                    "Enable Cap Desktop Redesign",
+                                    self.settings.experimental_desktop_redesign,
+                                    cx,
+                                    |this, cx| {
+                                        let value = !this.settings.experimental_desktop_redesign;
+                                        this.settings.experimental_desktop_redesign = value;
+                                        crate::experimental::set_desktop_redesign_enabled_cached(
+                                            value,
+                                        );
+                                        this.write_bool("experimentalDesktopRedesign", value, cx);
+                                    },
+                                )
+                                .into_any_element(),
+                            ),
+                        ])
+                        .into_any_element(),
+                    ],
+                )
+                .into_any_element(),
+            );
+        }
+        sections
     }
 }
 
@@ -9088,6 +9182,348 @@ fn license_expiry_label(expiry_ms: Option<f64>) -> Option<String> {
             .map(|date| date.format("%-m/%-d/%Y").to_string())
             .unwrap_or_else(|| ms.to_string()),
     )
+}
+
+#[cfg(all(
+    target_os = "macos",
+    feature = "experimental-redesign",
+    feature = "gpui-native-host"
+))]
+impl SettingsWindow {
+    pub(crate) fn render_native_demo(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use cap_native_host::{
+            NativeLayer, NativeTransform, native_button, native_slider, native_switch,
+            native_text_field, native_view,
+        };
+        use objc2::MainThreadOnly as _;
+        use objc2_app_kit::{
+            NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
+            NSVisualEffectView,
+        };
+        use objc2_core_graphics::CGColor;
+        use objc2_foundation::NSRect;
+
+        let theme = self.theme;
+        let state = &self.pages.native_demo;
+
+        let badge = |text: String| {
+            div()
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(6.))
+                .bg(theme.settings_fill())
+                .text_size(px(12.))
+                .font_family(MONO_FONT)
+                .text_color(theme.settings_text())
+                .child(text)
+        };
+        let row_pair = |badge_text: String, control: gpui::AnyElement| {
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.))
+                .child(badge(badge_text))
+                .child(control)
+                .into_any_element()
+        };
+
+        let submitted_suffix = state
+            .submitted_text
+            .as_deref()
+            .map(|s| format!(" (submitted: {s})"))
+            .unwrap_or_default();
+
+        let controls_section = self
+            .section(
+                "AppKit Controls",
+                Some("Hosted NSButton, NSSwitch, NSSlider, and NSTextField synced to GPUI state."),
+                None,
+                vec![
+                    self.rows(vec![
+                        self.setting_row(
+                            "NSButton",
+                            Some("Native push button wired to a GPUI counter."),
+                            row_pair(
+                                format!("Clicks: {}", state.button_clicks),
+                                native_button("native-demo-button", "Increment")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pages.native_demo.button_clicks += 1;
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            ),
+                        ),
+                        self.setting_row(
+                            "NSSwitch",
+                            Some("Native macOS toggle switch synced to GPUI state."),
+                            row_pair(
+                                if state.switch_on { "ON" } else { "OFF" }.to_string(),
+                                native_switch("native-demo-switch", state.switch_on)
+                                    .on_change(cx.listener(|this, on, _, cx| {
+                                        this.pages.native_demo.switch_on = *on;
+                                        cx.notify();
+                                    }))
+                                    .into_any_element(),
+                            ),
+                        ),
+                        self.setting_row(
+                            "NSSlider",
+                            Some("Continuous native slider (0..100)."),
+                            row_pair(
+                                format!("{:.1}", state.slider_value),
+                                div()
+                                    .w(px(180.))
+                                    .child(
+                                        native_slider("native-demo-slider", state.slider_value)
+                                            .range(0.0, 100.0)
+                                            .on_change(cx.listener(|this, value, _, cx| {
+                                                this.pages.native_demo.slider_value = *value;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .into_any_element(),
+                            ),
+                        ),
+                        self.setting_row(
+                            "NSTextField",
+                            Some("Native single-line text field with Tab loop & live sync."),
+                            row_pair(
+                                format!("{}{}", state.text, submitted_suffix),
+                                div()
+                                    .w(px(200.))
+                                    .child(
+                                        native_text_field("native-demo-text-field", &state.text)
+                                            .placeholder("Type here...")
+                                            .stretch()
+                                            .on_change(cx.listener(|this, text: &String, _, cx| {
+                                                this.pages.native_demo.text = text.clone();
+                                                cx.notify();
+                                            }))
+                                            .on_submit(cx.listener(
+                                                |this, text: &String, _, cx| {
+                                                    this.pages.native_demo.submitted_text =
+                                                        Some(text.clone());
+                                                    cx.notify();
+                                                },
+                                            )),
+                                    )
+                                    .into_any_element(),
+                            ),
+                        ),
+                    ])
+                    .into_any_element(),
+                ],
+            )
+            .into_any_element();
+
+        let chip_actions: &[(&'static str, &'static str, fn(&mut NativeDemoState))] = &[
+            ("demo-scale-down", "Scale -", |s| {
+                s.demo_scale = (s.demo_scale - 0.15).max(0.5);
+            }),
+            ("demo-scale-up", "Scale +", |s| {
+                s.demo_scale = (s.demo_scale + 0.15).min(1.6);
+            }),
+            ("demo-rotate-left", "Rotate -15°", |s| {
+                s.demo_rotate_deg -= 15.0;
+            }),
+            ("demo-rotate-right", "Rotate +15°", |s| {
+                s.demo_rotate_deg += 15.0;
+            }),
+            ("demo-translate-left", "Move -20", |s| {
+                s.demo_translate_x -= 20.0;
+            }),
+            ("demo-translate-right", "Move +20", |s| {
+                s.demo_translate_x += 20.0;
+            }),
+            ("demo-opacity-toggle", "Toggle Opacity", |s| {
+                s.demo_opacity = if s.demo_opacity > 0.8 { 0.45 } else { 1.0 };
+            }),
+            ("demo-transform-reset", "Reset", |s| {
+                s.demo_scale = 1.0;
+                s.demo_rotate_deg = 0.0;
+                s.demo_translate_x = 0.0;
+                s.demo_opacity = 1.0;
+            }),
+        ];
+
+        let transform = NativeTransform::identity()
+            .with_scale(state.demo_scale)
+            .with_rotate_deg(state.demo_rotate_deg)
+            .with_translate(px(state.demo_translate_x), px(0.));
+
+        let custom_nsview = native_view("native-demo-custom-nsview", |mtm| {
+            let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::ZERO);
+            view.setWantsLayer(true);
+            if let Some(layer) = view.layer() {
+                let bg = CGColor::new_generic_rgb(0.22, 0.52, 0.96, 0.9);
+                let border = CGColor::new_generic_rgb(1.0, 1.0, 1.0, 0.45);
+                layer.setBackgroundColor(Some(&bg));
+                layer.setBorderColor(Some(&border));
+                layer.setBorderWidth(1.5);
+                layer.setCornerRadius(12.0);
+            }
+            view
+        });
+
+        let transform_section = self
+            .section(
+                "Hosted NSView Transform & Opacity",
+                Some("GPUI controls driving CALayer CATransform3D and alpha via CATransaction."),
+                None,
+                vec![
+                    self.card(true)
+                        .flex()
+                        .flex_col()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .children(chip_actions.iter().map(|&(id, label, apply)| {
+                                    div()
+                                        .id(id)
+                                        .px(px(10.))
+                                        .py(px(5.))
+                                        .rounded(px(6.))
+                                        .bg(theme.settings_fill())
+                                        .hover(move |style| style.bg(theme.settings_hover()))
+                                        .cursor_pointer()
+                                        .text_size(px(12.))
+                                        .text_color(theme.settings_text())
+                                        .child(label)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            apply(&mut this.pages.native_demo);
+                                            cx.notify();
+                                        }))
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .h(px(110.))
+                                .px(px(24.))
+                                .rounded(px(10.))
+                                .bg(theme.settings_fill())
+                                .child(
+                                    custom_nsview
+                                        .w(px(140.))
+                                        .h(px(56.))
+                                        .opacity(state.demo_opacity)
+                                        .transform(transform)
+                                        .accessibility_label("Transformed Custom NSView"),
+                                )
+                                .child(badge(format!(
+                                    "scale={:.2} rot={:.0}° dx={:.0} alpha={:.2}",
+                                    state.demo_scale,
+                                    state.demo_rotate_deg,
+                                    state.demo_translate_x,
+                                    state.demo_opacity
+                                ))),
+                        )
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element();
+
+        let below_backdrop = native_view("native-demo-visual-effect", |mtm| {
+            let view =
+                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), NSRect::ZERO);
+            view.setMaterial(NSVisualEffectMaterial::HUDWindow);
+            view.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+            view.setState(NSVisualEffectState::Active);
+            view.setWantsLayer(true);
+            if let Some(layer) = view.layer() {
+                layer.setCornerRadius(12.0);
+                layer.setMasksToBounds(true);
+            }
+            view
+        });
+
+        let below_section = self
+            .section(
+                "Layer::Below NSVisualEffectView",
+                Some("Hosted beneath GPUI's Metal view so GPUI text and badges render on top."),
+                None,
+                vec![
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(96.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(theme.settings_divider())
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(below_backdrop.layer(NativeLayer::Below).size_full()),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .size_full()
+                                .px(px(16.))
+                                .py(px(14.))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.))
+                                        .child(
+                                            div()
+                                                .text_size(px(14.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.settings_text())
+                                                .child("GPUI Foreground Content"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(theme.settings_muted())
+                                                .child(
+                                                    "Drawn over a Layer::Below NSVisualEffectView",
+                                                ),
+                                        ),
+                                )
+                                .child(badge("Layer::Below".to_string())),
+                        )
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element();
+
+        vec![controls_section, transform_section, below_section]
+    }
+}
+
+#[cfg(all(
+    feature = "experimental-redesign",
+    not(all(target_os = "macos", feature = "gpui-native-host"))
+))]
+impl SettingsWindow {
+    pub(crate) fn render_native_demo(&self, _cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        vec![
+            self.section(
+                "Native Demo",
+                Some("AppKit native control hosting is only available on macOS."),
+                None,
+                Vec::new(),
+            )
+            .into_any_element(),
+        ]
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@
 //! the main thread, and every caller sits inside a `Window` update, so that
 //! holds by construction.
 
+pub mod glass_lens;
+
 /// `MAIN_PANEL_LEVEL` in `windows.rs`: above normal windows and the Dock's
 /// auto-hide reveal, below context menus.
 pub const MAIN_WINDOW_LEVEL: isize = 100;
@@ -276,7 +278,10 @@ fn portal_file_response_and_choice(
             (path, picked)
         }
         Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => (Ok(None), None),
-        Err(error) => (Err(LinuxFileDialogError::NativeResponse(error.to_string())), None),
+        Err(error) => (
+            Err(LinuxFileDialogError::NativeResponse(error.to_string())),
+            None,
+        ),
     }
 }
 
@@ -4659,7 +4664,13 @@ mod stub {
         };
         x11rb::connect(None)
             .ok()
-            .and_then(|(connection, _)| connection.get_window_attributes(window_id).ok()?.reply().ok())
+            .and_then(|(connection, _)| {
+                connection
+                    .get_window_attributes(window_id)
+                    .ok()?
+                    .reply()
+                    .ok()
+            })
             .is_some_and(|attributes| attributes.map_state == MapState::VIEWABLE)
     }
 
@@ -4672,7 +4683,15 @@ mod stub {
         let (connection, _) = x11rb::connect(None)?;
         if click_through {
             connection
-                .shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, window_id, 0, 0, &[])?
+                .shape_rectangles(
+                    SO::SET,
+                    SK::INPUT,
+                    ClipOrdering::UNSORTED,
+                    window_id,
+                    0,
+                    0,
+                    &[],
+                )?
                 .check()?;
         } else {
             // No mask: the input shape is the window's whole area again.
@@ -4927,7 +4946,12 @@ pub use stub::*;
 
 /// The level a picker overlay takes: shielding for a screenshot picker once
 /// Screen Recording is granted, the recording pickers' level otherwise.
-pub fn picker_level_for(screenshot: bool, screen_granted: bool, shielding: isize, picker: isize) -> isize {
+pub fn picker_level_for(
+    screenshot: bool,
+    screen_granted: bool,
+    shielding: isize,
+    picker: isize,
+) -> isize {
     if screenshot && screen_granted {
         shielding
     } else {
@@ -4959,12 +4983,24 @@ mod tests {
     #[test]
     fn screenshot_pickers_shield_the_screen_once_screen_recording_is_granted() {
         let (shielding, picker) = (2_147_483_628, 26);
-        assert_eq!(super::picker_level_for(true, true, shielding, picker), shielding);
+        assert_eq!(
+            super::picker_level_for(true, true, shielding, picker),
+            shielding
+        );
         // Until it is granted the system's prompt must be able to show.
-        assert_eq!(super::picker_level_for(true, false, shielding, picker), picker);
+        assert_eq!(
+            super::picker_level_for(true, false, shielding, picker),
+            picker
+        );
         // Recording pickers keep their level.
-        assert_eq!(super::picker_level_for(false, true, shielding, picker), picker);
-        assert_eq!(super::picker_level_for(false, false, shielding, picker), picker);
+        assert_eq!(
+            super::picker_level_for(false, true, shielding, picker),
+            picker
+        );
+        assert_eq!(
+            super::picker_level_for(false, false, shielding, picker),
+            picker
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -5331,7 +5367,9 @@ mod dialog_thread_tests {
 
     #[test]
     fn a_dialog_that_ends_without_an_answer_counts_as_dismissed() {
-        let future = pin!(off_main_thread(|| -> bool { panic!("the dialog process failed") }));
+        let future = pin!(off_main_thread(|| -> bool {
+            panic!("the dialog process failed")
+        }));
         assert!(!wait(future));
     }
 }

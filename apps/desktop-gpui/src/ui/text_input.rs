@@ -65,8 +65,8 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity,
-    EntityId, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
+    App, Bounds, ClipboardItem, Context, Element, ElementId, ElementInputHandler, Entity, EntityId,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Font, FontWeight, GlobalElementId,
     Hsla, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, RenderOnce, SharedString, Size,
     Style, Styled, TextAlign, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window,
@@ -76,6 +76,8 @@ use smallvec::SmallVec;
 use unicode_segmentation::GraphemeCursor;
 
 use super::keyboard_nav;
+#[path = "text_input_macos.rs"]
+mod text_input_macos;
 use crate::theme::Theme;
 
 // -- Actions and key bindings -------------------------------------------------
@@ -557,6 +559,7 @@ pub struct TextInputState {
     painted_in: Option<EntityId>,
 
     /// Fires `Blurred` so commit-on-blur has somewhere to live.
+    _focus: gpui::Subscription,
     _blur: gpui::Subscription,
 }
 
@@ -564,8 +567,22 @@ impl TextInputState {
     fn new(multi_line: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         register_live_input(cx.weak_entity(), cx);
         let focus = cx.focus_handle();
-        let blur = cx.on_blur(&focus, window, |this: &mut Self, _window, cx| {
+        let on_focus = cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
+            if crate::experimental::is_desktop_redesign_enabled_cached() {
+                text_input_macos::attach_writing_tools(
+                    window,
+                    cx.weak_entity(),
+                    this.text_bounds,
+                    cx,
+                );
+            }
+        });
+        let blur = cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
             this.drag = None;
+            if crate::experimental::is_desktop_redesign_enabled_cached() {
+                text_input_macos::hide_native_caret(window, cx);
+                text_input_macos::detach_writing_tools(window, cx);
+            }
             cx.emit(TextInputEvent::Blurred);
         });
         Self {
@@ -589,6 +606,7 @@ impl TextInputState {
             redo_stack: Vec::new(),
             last_group: None,
             painted_in: None,
+            _focus: on_focus,
             _blur: blur,
         }
     }
@@ -1302,6 +1320,134 @@ impl TextInputState {
         self.drag = None;
     }
 
+    pub(super) fn writing_tools_snapshot(&self) -> (String, Range<usize>) {
+        let utf16_selection = self.range_to_utf16(&self.selected_range);
+        (self.content.to_string(), utf16_selection)
+    }
+
+    pub(super) fn writing_tools_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.text_bounds
+    }
+
+    pub(super) fn apply_writing_tools_replacement(
+        &mut self,
+        utf16_range: Range<usize>,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.disabled {
+            return false;
+        }
+        let byte_range = self.range_from_utf16(&utf16_range);
+        self.replace(Some(byte_range), replacement, UndoGroup::Discrete, cx);
+        true
+    }
+
+    pub(super) fn apply_writing_tools_selection(
+        &mut self,
+        utf16_range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let byte_range = self.range_from_utf16(&utf16_range);
+        self.selected_range = byte_range;
+        self.selection_reversed = false;
+        self.changed(cx);
+    }
+
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !crate::experimental::is_desktop_redesign_enabled_cached() {
+            return;
+        }
+        if !self.disabled && !self.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        text_input_macos::attach_writing_tools(window, cx.weak_entity(), self.text_bounds, cx);
+        let offset = self.offset_for_position(event.position);
+        let lookup_word = if !self.selected_range.is_empty()
+            && offset >= self.selected_range.start
+            && offset <= self.selected_range.end
+        {
+            let selected = self.content[self.selected_range.clone()].trim();
+            (!selected.is_empty()
+                && !selected.contains('\n')
+                && selected.len() <= 64
+                && selected.chars().any(char::is_alphanumeric))
+            .then(|| selected.to_string())
+        } else {
+            let word = self.content[word_at(&self.content, offset)].trim();
+            (!word.is_empty() && word.chars().any(char::is_alphanumeric)).then(|| word.to_string())
+        };
+        let has_clipboard_text = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| !text.is_empty());
+        let selected_text = (!self.selected_range.is_empty())
+            .then(|| self.content[self.selected_range.clone()].to_string());
+        let menu_state = text_input_macos::ContextMenuState {
+            can_undo: !self.undo_stack.is_empty(),
+            can_redo: !self.redo_stack.is_empty(),
+            has_selection: !self.selected_range.is_empty(),
+            has_clipboard_text,
+            has_text: !self.content.is_empty(),
+            disabled: self.disabled,
+            lookup_word,
+            selected_text,
+            full_text: self.content.to_string(),
+            lookup_point: event.position,
+        };
+        let Some(action) =
+            text_input_macos::show_text_context_menu(window, event.position, &menu_state)
+        else {
+            return;
+        };
+        match action {
+            text_input_macos::ContextAction::Undo => self.on_undo(&Undo, window, cx),
+            text_input_macos::ContextAction::Redo => self.on_redo(&Redo, window, cx),
+            text_input_macos::ContextAction::Cut => self.on_cut(&Cut, window, cx),
+            text_input_macos::ContextAction::Copy => self.on_copy(&Copy, window, cx),
+            text_input_macos::ContextAction::Paste => self.on_paste(&Paste, window, cx),
+            text_input_macos::ContextAction::Delete => {
+                if !self.selected_range.is_empty() && !self.disabled {
+                    self.replace(None, "", UndoGroup::Discrete, cx);
+                }
+            }
+            text_input_macos::ContextAction::SelectAll => self.select_all_text(cx),
+            text_input_macos::ContextAction::Uppercase
+            | text_input_macos::ContextAction::Lowercase
+            | text_input_macos::ContextAction::Capitalize => {
+                self.transform_selection(action, cx);
+            }
+        }
+    }
+
+    fn transform_selection(
+        &mut self,
+        action: text_input_macos::ContextAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled || self.selected_range.is_empty() {
+            return;
+        }
+        let range = self.selected_range.clone();
+        let slice = &self.content[range.clone()];
+        let transformed = match action {
+            text_input_macos::ContextAction::Uppercase => slice.to_uppercase(),
+            text_input_macos::ContextAction::Lowercase => slice.to_lowercase(),
+            text_input_macos::ContextAction::Capitalize => capitalize_words(slice),
+            _ => return,
+        };
+        let new_end = range.start + transformed.len();
+        self.replace(Some(range.clone()), &transformed, UndoGroup::Discrete, cx);
+        self.selected_range = range.start..new_end;
+        self.selection_reversed = false;
+        self.changed(cx);
+    }
+
     // -- utf-16 conversion, which is the protocol's unit ----------------------
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
@@ -1566,6 +1712,21 @@ pub(crate) fn word_end_after(text: &str, offset: usize) -> usize {
     index
 }
 
+fn capitalize_words(text: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut out = String::with_capacity(text.len());
+    for segment in text.split_word_bounds() {
+        let mut chars = segment.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            for ch in chars {
+                out.extend(ch.to_lowercase());
+            }
+        }
+    }
+    out
+}
+
 /// The word a double-click selects. An offset inside whitespace selects that
 /// run of whitespace, which is what `NSTextView` does.
 pub(crate) fn word_at(text: &str, offset: usize) -> Range<usize> {
@@ -1700,7 +1861,7 @@ pub struct TextInput {
     muted: Hsla,
     icon_color: Hsla,
     caret_color: Hsla,
-    selection_color: Hsla,
+    selection_color: Option<Hsla>,
     flex: bool,
     full_width: bool,
     fixed_width: Option<Pixels>,
@@ -1729,7 +1890,7 @@ impl TextInput {
             muted: theme.gray(10),
             icon_color: theme.gray(10),
             caret_color: theme.gray(12),
-            selection_color: selection_tint(),
+            selection_color: None,
             flex: false,
             full_width: false,
             fixed_width: None,
@@ -1830,7 +1991,7 @@ impl TextInput {
     }
 
     pub fn selection_color(mut self, color: Hsla) -> Self {
-        self.selection_color = color;
+        self.selection_color = Some(color);
         self
     }
 
@@ -1958,6 +2119,15 @@ impl RenderOnce for TextInput {
             .line_height
             .unwrap_or(px((f32::from(self.text_size) * 1.35).round()));
 
+        let redesign = crate::experimental::is_desktop_redesign_enabled_cached();
+        let selection_color = self.selection_color.unwrap_or_else(|| {
+            if redesign {
+                text_input_macos::system_selection_color(window).unwrap_or_else(selection_tint)
+            } else {
+                selection_tint()
+            }
+        });
+
         let body = TextBody {
             view: Some(window.current_view()),
             layout: state.read(cx).shared_layout(),
@@ -1970,9 +2140,10 @@ impl RenderOnce for TextInput {
             color: self.text,
             placeholder_color: self.muted,
             caret_color: self.caret_color,
-            selection_color: self.selection_color,
+            selection_color,
             multi_line,
             focused,
+            disabled,
         };
 
         let border = if focused {
@@ -1992,7 +2163,10 @@ impl RenderOnce for TextInput {
             .aria_value(value)
             .key_context(KEY_CONTEXT)
             .track_focus(&focus)
-            .when(keyboard_nav::active(window, cx), keyboard_nav::ring)
+            .when(
+                !redesign && keyboard_nav::active(window, cx),
+                keyboard_nav::ring,
+            )
             .relative()
             .flex()
             .flex_row()
@@ -2025,6 +2199,14 @@ impl RenderOnce for TextInput {
                 move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
                     state.update(cx, |this, cx| this.on_mouse_down(event, window, cx));
                 }
+            })
+            .when(redesign, |this| {
+                this.on_mouse_down(MouseButton::Right, {
+                    let state = state.clone();
+                    move |event: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                        state.update(cx, |this, cx| this.on_right_mouse_down(event, window, cx));
+                    }
+                })
             });
 
         let element = input_actions!(
@@ -2086,6 +2268,7 @@ struct TextBody {
     selection_color: Hsla,
     multi_line: bool,
     focused: bool,
+    disabled: bool,
     /// The view drawing the field, taken while the element is built (always
     /// inside a draw). `None` for a body drawn outside any view.
     view: Option<EntityId>,
@@ -2094,7 +2277,7 @@ struct TextBody {
 struct BodyPrepaint {
     placeholder: Option<gpui::ShapedLine>,
     selection: Vec<gpui::PaintQuad>,
-    caret: Option<gpui::PaintQuad>,
+    caret_bounds: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
 }
 
@@ -2352,8 +2535,28 @@ impl TextBody {
             }
         }
 
-        if let Some(caret) = prepaint.caret.take() {
-            window.paint_quad(caret);
+        let redesign = crate::experimental::is_desktop_redesign_enabled_cached();
+        if redesign && self.focused {
+            text_input_macos::update_writing_tools_bounds(window, bounds, cx);
+        }
+        if let Some(caret_bounds) = prepaint.caret_bounds.take() {
+            let painted_natively = redesign
+                && text_input_macos::show_native_caret(
+                    window,
+                    caret_bounds,
+                    window.content_mask().bounds,
+                    cx,
+                );
+            if !painted_natively && (!redesign || window.is_window_active()) {
+                let caret_color = if redesign {
+                    text_input_macos::system_accent_color(window).unwrap_or(self.caret_color)
+                } else {
+                    self.caret_color
+                };
+                window.paint_quad(fill(caret_bounds, caret_color));
+            }
+        } else if redesign && self.focused {
+            text_input_macos::hide_native_caret(window, cx);
         }
     }
 }
@@ -2500,7 +2703,7 @@ impl Element for TextBody {
             return BodyPrepaint {
                 placeholder,
                 selection: Vec::new(),
-                caret: None,
+                caret_bounds: None,
                 scroll_x: px(0.),
             };
         };
@@ -2564,21 +2767,18 @@ impl Element for TextBody {
             }
         }
 
-        let caret = (self.focused && selected.is_empty()).then(|| {
+        let caret_bounds = (self.focused && selected.is_empty() && !self.disabled).then(|| {
             let top = bounds.top() + self.line_height * caret_row as f32;
-            fill(
-                Bounds::new(
-                    point(bounds.left() + caret_x - scroll_x, top),
-                    gpui::size(px(1.), self.line_height),
-                ),
-                self.caret_color,
+            Bounds::new(
+                point(bounds.left() + caret_x - scroll_x, top),
+                gpui::size(px(1.), self.line_height),
             )
         });
 
         BodyPrepaint {
             placeholder,
             selection,
-            caret,
+            caret_bounds,
             scroll_x,
         }
     }
@@ -2914,7 +3114,10 @@ mod tests {
                 "typing {key} redraws the view that holds the field"
             );
         }
-        assert_eq!(state.read_with(cx, |state, _| state.text().to_string()), "abc");
+        assert_eq!(
+            state.read_with(cx, |state, _| state.text().to_string()),
+            "abc"
+        );
     }
 
     // -- Word navigation ------------------------------------------------------
@@ -3252,6 +3455,7 @@ mod tests {
             selection_color: gpui::black(),
             multi_line: true,
             focused: false,
+            disabled: false,
             view: None,
         }
     }
