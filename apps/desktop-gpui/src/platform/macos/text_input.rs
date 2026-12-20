@@ -2,8 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::ptr::{self, NonNull};
-use std::sync::Once;
+use std::sync::{Mutex, Once};
 
 use block2::{DynBlock, RcBlock, StackBlock};
 use gpui::{
@@ -11,18 +12,19 @@ use gpui::{
     WeakEntity, Window,
 };
 use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
+use objc2::runtime::{AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
 use objc2::{
     AnyThread, ClassType, DefinedClass, Encode, MainThreadOnly, available, define_class, ffi,
     msg_send, sel,
 };
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSApplication, NSBezierPath, NSColor, NSColorSpace, NSFont,
-    NSFontAttributeName, NSFontWeight, NSFontWeightBlack, NSFontWeightBold, NSFontWeightHeavy,
-    NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular, NSFontWeightSemibold,
-    NSFontWeightThin, NSFontWeightUltraLight, NSImage, NSMenu, NSMenuItem, NSMenuItemValidation,
-    NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSPopover, NSSharingServicePicker,
-    NSSpeechSynthesizer, NSTextInsertionIndicator, NSTextInsertionIndicatorAutomaticModeOptions,
+    NSAppearanceCustomization, NSApplication, NSBezierPath, NSColor, NSColorSpace,
+    NSCorrectionIndicatorType, NSCorrectionResponse, NSFont, NSFontAttributeName, NSFontWeight,
+    NSFontWeightBlack, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightLight, NSFontWeightMedium,
+    NSFontWeightRegular, NSFontWeightSemibold, NSFontWeightThin, NSFontWeightUltraLight, NSImage,
+    NSMenu, NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardType,
+    NSPasteboardTypeString, NSPopover, NSSharingServicePicker, NSSpeechSynthesizer, NSSpellChecker,
+    NSTextInsertionIndicator, NSTextInsertionIndicatorAutomaticModeOptions,
     NSTextInsertionIndicatorDisplayMode, NSTextPreview, NSTextView, NSView, NSWindowOrderingMode,
     NSWritingToolsBehavior, NSWritingToolsCoordinator,
     NSWritingToolsCoordinatorAnimationParameters, NSWritingToolsCoordinatorContext,
@@ -32,74 +34,78 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSBundle, NSDictionary,
-    NSObjectProtocol, NSOperationQueue, NSPoint, NSRange, NSRect, NSRectEdge, NSSize, NSString,
-    NSUndoManager, NSValue, ns_string,
+    NSNotFound, NSObjectProtocol, NSOperationQueue, NSOrthography, NSPoint, NSRange, NSRect,
+    NSRectEdge, NSSize, NSString, NSTextCheckingResult, NSTextCheckingType, NSUndoManager, NSValue,
+    ns_string,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{ContextAction, ContextMenuState, LookupTarget};
+use super::{
+    ContextAction, ContextMenuState, CorrectionResponse, LookupTarget, SpellingTarget,
+    TextCheckingOptions, TextCheckingToggle, TextReplacement,
+};
 use crate::ui::TextInputState;
-
-const TAG_UNDO: isize = 1;
-const TAG_REDO: isize = 2;
-const TAG_CUT: isize = 3;
-const TAG_COPY: isize = 4;
-const TAG_PASTE: isize = 5;
-const TAG_DELETE: isize = 6;
-const TAG_SELECT_ALL: isize = 7;
-const TAG_UPPERCASE: isize = 8;
-const TAG_LOWERCASE: isize = 9;
-const TAG_CAPITALIZE: isize = 10;
-const TAG_LOOKUP: isize = 11;
-const TAG_SHARE: isize = 13;
-const TAG_SPEAK_START: isize = 14;
-const TAG_SPEAK_STOP: isize = 15;
-const TAG_WRITING_TOOLS_SHOW: isize = 16;
-const TAG_WRITING_TOOLS_PROOFREAD: isize = 17;
-const TAG_WRITING_TOOLS_REWRITE: isize = 18;
+use crate::ui::text_input::{offset_from_utf16, offset_to_utf16};
 
 const WT_ACTION_SHOW: isize = 0;
 const WT_ACTION_PROOFREAD: isize = 1;
 const WT_ACTION_REWRITE: isize = 2;
+
+static SPELL_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static SPEECH_SYNTHESIZER: RefCell<Option<Retained<NSSpeechSynthesizer>>> = const { RefCell::new(None) };
     static WRITING_TOOLS_ANCHOR_RECTS: RefCell<HashMap<usize, NSRect>> = RefCell::new(HashMap::new());
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NativeMenuEffect {
-    Lookup,
-    Share,
-    StartSpeaking,
-    StopSpeaking,
-    WritingTools(isize),
-}
-
-impl ContextAction {
-    fn from_tag(tag: isize) -> Option<Self> {
-        match tag {
-            TAG_UNDO => Some(Self::Undo),
-            TAG_REDO => Some(Self::Redo),
-            TAG_CUT => Some(Self::Cut),
-            TAG_COPY => Some(Self::Copy),
-            TAG_PASTE => Some(Self::Paste),
-            TAG_DELETE => Some(Self::Delete),
-            TAG_SELECT_ALL => Some(Self::SelectAll),
-            TAG_UPPERCASE => Some(Self::Uppercase),
-            TAG_LOWERCASE => Some(Self::Lowercase),
-            TAG_CAPITALIZE => Some(Self::Capitalize),
-            _ => None,
+fn defer_main(f: impl FnOnce() + 'static) {
+    let slot = RefCell::new(Some(f));
+    let block = RcBlock::new(move || {
+        if let Some(f) = slot.borrow_mut().take() {
+            f();
         }
-    }
+    });
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
 }
 
 fn gpui_view(window: &Window) -> Option<Retained<NSView>> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
+    MainThreadMarker::new()?;
+    let handle = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        HasWindowHandle::window_handle(window)
+    }))
+    .ok()?
+    .ok()?;
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
         return None;
     };
     unsafe { Retained::retain(appkit.ns_view.as_ptr().cast::<NSView>()) }
+}
+
+fn to_appkit_rect(view: &NSView, b: Bounds<Pixels>) -> NSRect {
+    let (x, y, w, h) = (
+        b.origin.x.to_f64(),
+        b.origin.y.to_f64(),
+        b.size.width.to_f64(),
+        b.size.height.to_f64(),
+    );
+    let y = if view.isFlipped() {
+        y
+    } else {
+        view.bounds().size.height - y - h
+    };
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
+fn to_appkit_point(view: &NSView, p: Point<Pixels>) -> NSPoint {
+    let y = p.y.to_f64();
+    NSPoint::new(
+        p.x.to_f64(),
+        if view.isFlipped() {
+            y
+        } else {
+            view.bounds().size.height - y
+        },
+    )
 }
 
 fn resolve_nscolor(window: &Window, pick: fn() -> Retained<NSColor>) -> Option<Hsla> {
@@ -107,15 +113,13 @@ fn resolve_nscolor(window: &Window, pick: fn() -> Retained<NSColor>) -> Option<H
     let appearance = NSAppearanceCustomization::effectiveAppearance(&*view);
     let result: Cell<Option<Hsla>> = Cell::new(None);
     let block = StackBlock::new(|| {
-        let color = pick();
-        if let Some(srgb) = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) {
-            let rgba = Rgba {
-                r: srgb.redComponent() as f32,
-                g: srgb.greenComponent() as f32,
-                b: srgb.blueComponent() as f32,
-                a: srgb.alphaComponent() as f32,
-            };
-            result.set(Some(Hsla::from(rgba)));
+        if let Some(c) = pick().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace()) {
+            result.set(Some(Hsla::from(Rgba {
+                r: c.redComponent() as f32,
+                g: c.greenComponent() as f32,
+                b: c.blueComponent() as f32,
+                a: c.alphaComponent() as f32,
+            })));
         }
     });
     appearance.performAsCurrentDrawingAppearance(&block);
@@ -123,125 +127,92 @@ fn resolve_nscolor(window: &Window, pick: fn() -> Retained<NSColor>) -> Option<H
 }
 
 pub fn system_selection_color(window: &Window) -> Option<Hsla> {
-    let pick = if window.is_window_active() {
-        NSColor::selectedTextBackgroundColor
-    } else {
-        NSColor::unemphasizedSelectedTextBackgroundColor
-    };
-    resolve_nscolor(window, pick)
+    resolve_nscolor(
+        window,
+        if window.is_window_active() {
+            NSColor::selectedTextBackgroundColor
+        } else {
+            NSColor::unemphasizedSelectedTextBackgroundColor
+        },
+    )
 }
 
 pub fn system_accent_color(window: &Window) -> Option<Hsla> {
     resolve_nscolor(window, NSColor::controlAccentColor)
 }
 
-struct CaretIndicatorEntry {
+struct CaretState {
     indicator: Retained<NSTextInsertionIndicator>,
     last_frame: Option<NSRect>,
     visible: bool,
     synced_with_transaction: bool,
 }
 
-#[derive(Default)]
-struct CaretIndicators(HashMap<AnyWindowHandle, CaretIndicatorEntry>);
-impl Global for CaretIndicators {}
+struct WritingToolsState {
+    coordinator: Retained<NSWritingToolsCoordinator>,
+    delegate: Retained<WritingToolsDelegate>,
+    anchor: Retained<WritingToolsAnchorView>,
+}
 
-fn ensure_indicator<'a>(
-    window: &mut Window,
-    view: &NSView,
-    cx: &'a mut App,
-) -> Option<&'a mut CaretIndicatorEntry> {
-    if !available!(macos = 14.0) {
-        return None;
-    }
-    let mtm = MainThreadMarker::new()?;
-    let handle = Window::window_handle(window);
-    let exists = cx
-        .try_global::<CaretIndicators>()
-        .is_some_and(|map| map.0.contains_key(&handle));
+struct WindowHost {
+    view: Retained<NSView>,
+    caret: Option<CaretState>,
+    services: Option<Retained<ServicesMenuView>>,
+    writing_tools: Option<WritingToolsState>,
+}
 
-    if !exists {
-        let indicator = NSTextInsertionIndicator::initWithFrame(
-            mtm.alloc::<NSTextInsertionIndicator>(),
-            NSRect::ZERO,
-        );
-        indicator.setDisplayMode(NSTextInsertionIndicatorDisplayMode::Hidden);
-        indicator
-            .setAutomaticModeOptions(NSTextInsertionIndicatorAutomaticModeOptions::ShowEffectsView);
-        indicator.setColor(None);
-
-        // Default insertion places the dictation glow behind the opaque GPUI Metal view.
-        // Insert it inside GPUI's view just below the caret indicator so it stays visible.
-        let weak_indicator: Weak<NSTextInsertionIndicator> = Weak::from_retained(&indicator);
-        let inserter = RcBlock::new(move |effects_view: NonNull<NSView>| {
-            if let Some(ind) = weak_indicator.load()
-                && let Some(superview) = unsafe { ind.superview() }
-            {
-                let effects = unsafe { effects_view.as_ref() };
-                superview.addSubview_positioned_relativeTo(
-                    effects,
-                    NSWindowOrderingMode::Below,
-                    Some(&ind),
-                );
-            }
-        });
-        indicator.setEffectsViewInserter(Some(&inserter));
-        view.addSubview(&indicator);
-
-        if cx.try_global::<CaretIndicators>().is_none() {
-            cx.on_window_closed(|cx, closed| {
-                cx.default_global::<CaretIndicators>()
-                    .0
-                    .retain(|handle, entry| {
-                        let open = handle.window_id() != closed;
-                        if !open {
-                            entry.indicator.removeFromSuperview();
-                        }
-                        open
-                    });
-            })
-            .detach();
+impl WindowHost {
+    fn teardown(&self) {
+        if let Some(caret) = &self.caret {
+            caret.indicator.removeFromSuperview();
         }
-        cx.default_global::<CaretIndicators>().0.insert(
+        if let Some(services) = &self.services {
+            services.removeFromSuperview();
+        }
+        if let Some(wt) = &self.writing_tools {
+            set_anchor_rect(&self.view, None);
+            if wt.coordinator.state() != NSWritingToolsCoordinatorState::Inactive {
+                wt.coordinator.stopWritingTools();
+            }
+            wt.anchor.setWritingToolsCoordinator(None);
+            wt.anchor.removeFromSuperview();
+            self.view.setWritingToolsCoordinator(None);
+        }
+    }
+}
+
+#[derive(Default)]
+struct WindowHosts(HashMap<AnyWindowHandle, WindowHost>);
+impl Global for WindowHosts {}
+
+fn ensure_window_host<'a>(window: &Window, cx: &'a mut App) -> Option<&'a mut WindowHost> {
+    let handle = Window::window_handle(window);
+    if cx.try_global::<WindowHosts>().is_none() {
+        cx.set_global(WindowHosts::default());
+        cx.on_window_closed(|cx, closed| {
+            cx.default_global::<WindowHosts>().0.retain(|h, host| {
+                let open = h.window_id() != closed;
+                if !open {
+                    host.teardown();
+                }
+                open
+            });
+        })
+        .detach();
+    }
+    let hosts = &mut cx.global_mut::<WindowHosts>().0;
+    if !hosts.contains_key(&handle) {
+        hosts.insert(
             handle,
-            CaretIndicatorEntry {
-                indicator,
-                last_frame: None,
-                visible: false,
-                synced_with_transaction: false,
+            WindowHost {
+                view: gpui_view(window)?,
+                caret: None,
+                services: None,
+                writing_tools: None,
             },
         );
     }
-
-    let entry = cx.default_global::<CaretIndicators>().0.get_mut(&handle)?;
-    if unsafe { entry.indicator.superview() }.is_none() {
-        view.addSubview(&entry.indicator);
-    }
-    Some(entry)
-}
-
-fn to_appkit_rect(view: &NSView, bounds: Bounds<Pixels>) -> NSRect {
-    let x = bounds.origin.x.to_f64();
-    let y = bounds.origin.y.to_f64();
-    let w = bounds.size.width.to_f64();
-    let h = bounds.size.height.to_f64();
-    if view.isFlipped() {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-    } else {
-        let view_height = view.bounds().size.height;
-        NSRect::new(NSPoint::new(x, view_height - y - h), NSSize::new(w, h))
-    }
-}
-
-fn to_appkit_point(view: &NSView, pos: Point<Pixels>) -> NSPoint {
-    let x = pos.x.to_f64();
-    let y = pos.y.to_f64();
-    if view.isFlipped() {
-        NSPoint::new(x, y)
-    } else {
-        let view_height = view.bounds().size.height;
-        NSPoint::new(x, view_height - y)
-    }
+    hosts.get_mut(&handle)
 }
 
 pub fn show_native_caret(
@@ -261,60 +232,508 @@ pub fn show_native_caret(
         hide_native_caret(window, cx);
         return true;
     }
-    let Some(view) = gpui_view(window) else {
+    let Some(mtm) = MainThreadMarker::new() else {
         return false;
     };
-    let Some(entry) = ensure_indicator(window, &view, cx) else {
+    let Some(host) = ensure_window_host(window, cx) else {
         return false;
     };
+    let view = host.view.clone();
+    let caret = host.caret.get_or_insert_with(|| {
+        let ind = NSTextInsertionIndicator::initWithFrame(
+            mtm.alloc::<NSTextInsertionIndicator>(),
+            NSRect::ZERO,
+        );
+        ind.setDisplayMode(NSTextInsertionIndicatorDisplayMode::Hidden);
+        ind.setAutomaticModeOptions(NSTextInsertionIndicatorAutomaticModeOptions::ShowEffectsView);
+        ind.setColor(None);
+        // Place dictation glow inside GPUI's view just below the caret so the opaque Metal view doesn't occlude it.
+        let weak_ind: Weak<NSTextInsertionIndicator> = Weak::from_retained(&ind);
+        let inserter = RcBlock::new(move |effects_view: NonNull<NSView>| {
+            if let Some(ind) = weak_ind.load()
+                && let Some(superview) = unsafe { ind.superview() }
+            {
+                superview.addSubview_positioned_relativeTo(
+                    unsafe { effects_view.as_ref() },
+                    NSWindowOrderingMode::Below,
+                    Some(&ind),
+                );
+            }
+        });
+        ind.setEffectsViewInserter(Some(&inserter));
+        view.addSubview(&ind);
+        CaretState {
+            indicator: ind,
+            last_frame: None,
+            visible: false,
+            synced_with_transaction: false,
+        }
+    });
 
-    let caret_rect = Bounds::new(
-        gpui::point(caret_bounds.origin.x - gpui::px(1.0), caret_bounds.origin.y),
-        gpui::size(gpui::px(2.0), caret_bounds.size.height),
-    );
-    let frame = to_appkit_rect(&view, caret_rect);
-    let moved = entry.last_frame != Some(frame);
-    if moved {
-        entry.indicator.setFrame(frame);
-        entry.last_frame = Some(frame);
+    if unsafe { caret.indicator.superview() }.is_none() {
+        view.addSubview(&caret.indicator);
     }
-    let became_visible = !entry.visible;
+    let frame = to_appkit_rect(
+        &view,
+        Bounds::new(
+            gpui::point(caret_bounds.origin.x - gpui::px(1.0), caret_bounds.origin.y),
+            gpui::size(gpui::px(2.0), caret_bounds.size.height),
+        ),
+    );
+    let moved = caret.last_frame != Some(frame);
+    if moved {
+        caret.indicator.setFrame(frame);
+        caret.last_frame = Some(frame);
+    }
+    let became_visible = !caret.visible;
     if became_visible {
-        entry
+        caret
             .indicator
             .setDisplayMode(NSTextInsertionIndicatorDisplayMode::Automatic);
-        entry.visible = true;
+        caret.visible = true;
     }
     let wants_sync = moved || became_visible;
-    if wants_sync != entry.synced_with_transaction {
+    if wants_sync != caret.synced_with_transaction {
         window.set_presents_with_transaction(wants_sync);
-        entry.synced_with_transaction = wants_sync;
+        caret.synced_with_transaction = wants_sync;
     }
     true
 }
 
 pub fn hide_native_caret(window: &Window, cx: &mut App) {
-    if !available!(macos = 14.0) || !cx.has_global::<CaretIndicators>() {
+    if !available!(macos = 14.0) || !cx.has_global::<WindowHosts>() {
         return;
     }
     let handle = Window::window_handle(window);
-    if let Some(entry) = cx.global_mut::<CaretIndicators>().0.get_mut(&handle) {
-        if entry.visible {
-            entry
+    if let Some(caret) = cx
+        .global_mut::<WindowHosts>()
+        .0
+        .get_mut(&handle)
+        .and_then(|h| h.caret.as_mut())
+    {
+        if caret.visible {
+            caret
                 .indicator
                 .setDisplayMode(NSTextInsertionIndicatorDisplayMode::Hidden);
-            entry.visible = false;
+            caret.visible = false;
         }
-        if entry.synced_with_transaction {
+        if caret.synced_with_transaction {
             window.set_presents_with_transaction(false);
-            entry.synced_with_transaction = false;
+            caret.synced_with_transaction = false;
         }
     }
 }
 
+pub fn default_text_checking_options() -> TextCheckingOptions {
+    TextCheckingOptions {
+        spell_check: true,
+        auto_correct: NSSpellChecker::isAutomaticSpellingCorrectionEnabled(),
+        smart_quotes: NSSpellChecker::isAutomaticQuoteSubstitutionEnabled(),
+        smart_dashes: NSSpellChecker::isAutomaticDashSubstitutionEnabled(),
+        text_replacement: NSSpellChecker::isAutomaticTextReplacementEnabled(),
+    }
+}
+
+fn ns_range_to_utf8(text: &str, range: NSRange) -> Option<Range<usize>> {
+    if range.location == NSNotFound as usize || range.length == 0 {
+        return None;
+    }
+    let end_utf16 = range.location.checked_add(range.length)?;
+    let start = offset_from_utf16(text, range.location);
+    let end = offset_from_utf16(text, end_utf16);
+    (start < end && end <= text.len()).then_some(start..end)
+}
+
+fn utf8_range_to_ns(text: &str, range: Range<usize>) -> NSRange {
+    let start = offset_to_utf16(text, range.start);
+    let end = offset_to_utf16(text, range.end);
+    NSRange::new(start, end.saturating_sub(start))
+}
+
+fn resolve_language(
+    checker: &NSSpellChecker,
+    word_range: NSRange,
+    ns_text: &NSString,
+    orthography: Option<&NSOrthography>,
+) -> Retained<NSString> {
+    let usable = |lang: Option<Retained<NSString>>| {
+        lang.filter(|l| l.length() > 0 && !l.isEqualToString(ns_string!("und")))
+    };
+    usable(checker.languageForWordRange_inString_orthography(word_range, ns_text, orthography))
+        .or_else(|| usable(orthography.map(NSOrthography::dominantLanguage)))
+        .or_else(|| checker.userPreferredLanguages().firstObject())
+        .unwrap_or_else(|| checker.language())
+}
+
+fn preceding_word_range(text: &str, end: usize) -> Option<Range<usize>> {
+    let end = end.min(text.len());
+    let mut start = end;
+    let mut has_alpha = false;
+    while let Some((idx, ch)) = text[..start].char_indices().next_back() {
+        if ch.is_alphabetic() {
+            has_alpha = true;
+            start = idx;
+        } else if ch == '\'' || ch == '’' {
+            start = idx;
+        } else if ch.is_alphanumeric() || ch == '_' {
+            return None;
+        } else {
+            break;
+        }
+    }
+    (has_alpha && start < end).then_some(start..end)
+}
+
+fn replacement_if_changed(
+    text: &str,
+    range: Range<usize>,
+    replacement: String,
+    is_autocorrect: bool,
+) -> Option<TextReplacement> {
+    let original = &text[range.clone()];
+    (replacement != original).then(|| TextReplacement {
+        range,
+        replacement,
+        original: original.to_string(),
+        is_autocorrect,
+    })
+}
+
+pub struct SpellDocument {
+    tag: Cell<Option<isize>>,
+}
+
+impl Default for SpellDocument {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SpellDocument {
+    pub fn new() -> Self {
+        Self {
+            tag: Cell::new(None),
+        }
+    }
+
+    fn with_checker<R>(&self, f: impl FnOnce(&NSSpellChecker, isize) -> R) -> R {
+        let _guard = SPELL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let tag = match self.tag.get() {
+            Some(tag) => tag,
+            None => {
+                let tag = NSSpellChecker::uniqueSpellDocumentTag();
+                self.tag.set(Some(tag));
+                tag
+            }
+        };
+        f(&NSSpellChecker::sharedSpellChecker(), tag)
+    }
+
+    fn check_string(
+        checker: &NSSpellChecker,
+        tag: isize,
+        ns_text: &NSString,
+        range: NSRange,
+        types: u64,
+        orthography: Option<&mut Option<Retained<NSOrthography>>>,
+    ) -> Retained<NSArray<NSTextCheckingResult>> {
+        unsafe {
+            checker.checkString_range_types_options_inSpellDocumentWithTag_orthography_wordCount(
+                ns_text,
+                range,
+                types,
+                None,
+                tag,
+                orthography,
+                ptr::null_mut(),
+            )
+        }
+    }
+
+    pub fn misspelled_ranges(&self, text: &str) -> Vec<Range<usize>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        self.with_checker(|checker, tag| {
+            let ns_text = NSString::from_str(text);
+            let results = Self::check_string(
+                checker,
+                tag,
+                &ns_text,
+                NSRange::new(0, ns_text.length()),
+                NSTextCheckingType::Spelling.0 | NSTextCheckingType::Orthography.0,
+                None,
+            );
+            results
+                .iter()
+                .filter(|r| r.resultType() == NSTextCheckingType::Spelling)
+                .filter_map(|r| ns_range_to_utf8(text, r.range()))
+                .collect()
+        })
+    }
+
+    pub fn check_replacement(
+        &self,
+        text: &str,
+        check_range: Range<usize>,
+        trigger_offset: usize,
+        trigger: &str,
+        options: TextCheckingOptions,
+    ) -> Option<TextReplacement> {
+        if text.is_empty() || !options.any_substitution() {
+            return None;
+        }
+        let is_quote_or_dash = matches!(trigger, "\"" | "'" | "-");
+        let mut types = NSTextCheckingType::Orthography.0;
+        if options.smart_quotes {
+            types |= NSTextCheckingType::Quote.0;
+        }
+        if options.smart_dashes {
+            types |= NSTextCheckingType::Dash.0;
+        }
+        if !is_quote_or_dash {
+            if options.text_replacement {
+                types |= NSTextCheckingType::Replacement.0;
+            }
+            if options.auto_correct {
+                types |= NSTextCheckingType::Correction.0 | NSTextCheckingType::Spelling.0;
+            }
+        }
+        let slice_start = check_range.start.min(text.len());
+        let slice_end = check_range.end.min(text.len());
+        if types == NSTextCheckingType::Orthography.0 || slice_start >= slice_end {
+            return None;
+        }
+
+        self.with_checker(|checker, tag| {
+            let ns_text = NSString::from_str(text);
+            let mut orthography = None;
+            let results = Self::check_string(
+                checker,
+                tag,
+                &ns_text,
+                utf8_range_to_ns(text, slice_start..slice_end),
+                types,
+                Some(&mut orthography),
+            );
+            let boundary_end = trigger_offset.min(slice_end);
+            let word_end = boundary_end.saturating_sub(trigger.len());
+
+            for idx in (0..results.count()).rev() {
+                let result = results.objectAtIndex(idx);
+                let ty = result.resultType();
+                let Some(range) = ns_range_to_utf8(text, result.range()) else {
+                    continue;
+                };
+                let Some(rep) = result.replacementString() else {
+                    continue;
+                };
+                let matches_pos =
+                    if ty == NSTextCheckingType::Quote || ty == NSTextCheckingType::Dash {
+                        range.end == boundary_end
+                    } else if ty == NSTextCheckingType::Replacement
+                        || ty == NSTextCheckingType::Correction
+                    {
+                        range.end == word_end
+                    } else {
+                        false
+                    };
+                if matches_pos
+                    && let Some(tr) = replacement_if_changed(
+                        text,
+                        range,
+                        rep.to_string(),
+                        ty == NSTextCheckingType::Correction,
+                    )
+                {
+                    return Some(tr);
+                }
+            }
+
+            if options.auto_correct
+                && !is_quote_or_dash
+                && let Some(range) = preceding_word_range(text, word_end)
+                && range.start >= slice_start
+            {
+                let word_ns = utf8_range_to_ns(text, range.clone());
+                let lang = resolve_language(checker, word_ns, &ns_text, orthography.as_deref());
+                if !checker.preventsAutocorrectionBeforeString_language(
+                    &NSString::from_str(trigger),
+                    Some(&lang),
+                ) && let Some(corr) = checker
+                    .correctionForWordRange_inString_language_inSpellDocumentWithTag(
+                        word_ns, &ns_text, &lang, tag,
+                    )
+                {
+                    return replacement_if_changed(text, range, corr.to_string(), true);
+                }
+            }
+            None
+        })
+    }
+
+    pub fn spelling_target(&self, text: &str, word_range: Range<usize>) -> Option<SpellingTarget> {
+        if word_range.is_empty() || word_range.end > text.len() {
+            return None;
+        }
+        let word = &text[word_range.clone()];
+        if !word.chars().any(char::is_alphabetic) {
+            return None;
+        }
+        self.with_checker(|checker, tag| {
+            let learned = checker.hasLearnedWord(&NSString::from_str(word));
+            let ns_text = NSString::from_str(text);
+            let ns_word_range = utf8_range_to_ns(text, word_range.clone());
+            let mut orthography = None;
+            let results = Self::check_string(
+                checker,
+                tag,
+                &ns_text,
+                NSRange::new(0, ns_text.length()),
+                NSTextCheckingType::Spelling.0 | NSTextCheckingType::Orthography.0,
+                Some(&mut orthography),
+            );
+            let misspelled = results.iter().any(|r| {
+                r.resultType() == NSTextCheckingType::Spelling && r.range() == ns_word_range
+            });
+            if !misspelled && !learned {
+                return None;
+            }
+            let guesses = if misspelled {
+                let lang =
+                    resolve_language(checker, ns_word_range, &ns_text, orthography.as_deref());
+                checker
+                    .guessesForWordRange_inString_language_inSpellDocumentWithTag(
+                        ns_word_range,
+                        &ns_text,
+                        Some(&lang),
+                        tag,
+                    )
+                    .map(|arr| arr.iter().take(6).map(|s| s.to_string()).collect())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            Some(SpellingTarget {
+                range: word_range,
+                word: word.to_string(),
+                guesses,
+                misspelled,
+                learned,
+            })
+        })
+    }
+
+    pub fn ignore_word(&self, word: &str) {
+        if !word.is_empty() {
+            self.with_checker(|c, tag| {
+                c.ignoreWord_inSpellDocumentWithTag(&NSString::from_str(word), tag);
+            });
+        }
+    }
+
+    pub fn learn_word(&self, word: &str) {
+        if !word.is_empty() {
+            self.with_checker(|c, _| c.learnWord(&NSString::from_str(word)));
+        }
+    }
+
+    pub fn unlearn_word(&self, word: &str) {
+        if !word.is_empty() {
+            self.with_checker(|c, _| c.unlearnWord(&NSString::from_str(word)));
+        }
+    }
+
+    pub fn record_response(&self, response: CorrectionResponse, correction: &str, original: &str) {
+        let ns_response = match response {
+            CorrectionResponse::Accepted => NSCorrectionResponse::Accepted,
+            CorrectionResponse::Rejected => NSCorrectionResponse::Rejected,
+            CorrectionResponse::Ignored => NSCorrectionResponse::Ignored,
+            CorrectionResponse::Reverted => NSCorrectionResponse::Reverted,
+        };
+        self.with_checker(|c, tag| {
+            c.recordResponse_toCorrection_forWord_language_inSpellDocumentWithTag(
+                ns_response,
+                &NSString::from_str(correction),
+                &NSString::from_str(original),
+                None,
+                tag,
+            );
+        });
+    }
+}
+
+impl Drop for SpellDocument {
+    fn drop(&mut self) {
+        if let Some(tag) = self.tag.get()
+            && NSSpellChecker::sharedSpellCheckerExists()
+        {
+            let _guard = SPELL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            NSSpellChecker::sharedSpellChecker().closeSpellDocumentWithTag(tag);
+        }
+    }
+}
+
+pub fn show_correction_indicator(
+    window: &mut Window,
+    word_bounds: Bounds<Pixels>,
+    original: String,
+    on_revert: impl FnOnce(&mut Window, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let Some(view) = gpui_view(window) else {
+        return;
+    };
+    if original.is_empty() {
+        return;
+    }
+    let window_cx = window.to_async(cx);
+    defer_main(move || {
+        let rect = to_appkit_rect(&view, word_bounds);
+        let ns_original = NSString::from_str(&original);
+        let alternatives: Retained<NSArray<NSString>> = NSArray::new();
+        let on_revert = RefCell::new(Some(on_revert));
+        let completion = RcBlock::new(move |accepted: *mut NSString| {
+            if !accepted.is_null()
+                && let Some(revert) = on_revert.borrow_mut().take()
+            {
+                let mut window_cx = window_cx.clone();
+                let _ = window_cx.update(|window, cx| revert(window, cx));
+            }
+        });
+        NSSpellChecker::sharedSpellChecker()
+            .showCorrectionIndicatorOfType_primaryString_alternativeStrings_forStringInRect_view_completionHandler(
+                NSCorrectionIndicatorType::Reversion,
+                &ns_original,
+                &alternatives,
+                rect,
+                &view,
+                Some(&completion),
+            );
+    });
+}
+
+pub fn dismiss_correction_indicator(window: &Window) {
+    if NSSpellChecker::sharedSpellCheckerExists()
+        && let Some(view) = gpui_view(window)
+    {
+        NSSpellChecker::sharedSpellChecker().dismissCorrectionIndicatorForView(&view);
+    }
+}
+
+#[derive(Clone, Debug)]
+enum MenuChoice {
+    Action(ContextAction),
+    Lookup,
+    Share,
+    StartSpeaking,
+    StopSpeaking,
+    WritingTools(isize),
+}
+
 struct MenuTargetIvars {
-    chosen: Cell<Option<ContextAction>>,
-    effect: Cell<Option<NativeMenuEffect>>,
+    choices: RefCell<Vec<MenuChoice>>,
+    selected: RefCell<Option<MenuChoice>>,
 }
 
 define_class!(
@@ -327,27 +746,10 @@ define_class!(
     impl MenuTarget {
         #[unsafe(method(performAction:))]
         fn perform_action(&self, sender: &NSMenuItem) {
-            let tag = sender.tag();
-            if let Some(action) = ContextAction::from_tag(tag) {
-                self.ivars().chosen.set(Some(action));
-            } else {
-                let effect = match tag {
-                    TAG_LOOKUP => Some(NativeMenuEffect::Lookup),
-                    TAG_SHARE => Some(NativeMenuEffect::Share),
-                    TAG_SPEAK_START => Some(NativeMenuEffect::StartSpeaking),
-                    TAG_SPEAK_STOP => Some(NativeMenuEffect::StopSpeaking),
-                    TAG_WRITING_TOOLS_SHOW => {
-                        Some(NativeMenuEffect::WritingTools(WT_ACTION_SHOW))
-                    }
-                    TAG_WRITING_TOOLS_PROOFREAD => {
-                        Some(NativeMenuEffect::WritingTools(WT_ACTION_PROOFREAD))
-                    }
-                    TAG_WRITING_TOOLS_REWRITE => {
-                        Some(NativeMenuEffect::WritingTools(WT_ACTION_REWRITE))
-                    }
-                    _ => None,
-                };
-                self.ivars().effect.set(effect);
+            if let Ok(index) = usize::try_from(sender.tag())
+                && let Some(choice) = self.ivars().choices.borrow().get(index).cloned()
+            {
+                self.ivars().selected.replace(Some(choice));
             }
         }
     }
@@ -356,92 +758,62 @@ define_class!(
 impl MenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuTargetIvars {
-            chosen: Cell::new(None),
-            effect: Cell::new(None),
+            choices: RefCell::new(Vec::new()),
+            selected: RefCell::new(None),
         });
         unsafe { msg_send![super(this), init] }
     }
+
+    fn register(&self, choice: MenuChoice) -> isize {
+        let mut choices = self.ivars().choices.borrow_mut();
+        let tag = choices.len() as isize;
+        choices.push(choice);
+        tag
+    }
 }
 
-fn make_item_with_image(
-    mtm: MainThreadMarker,
-    title: &str,
-    tag: isize,
-    enabled: bool,
-    target: &MenuTarget,
-    image: Option<&NSImage>,
-) -> Retained<NSMenuItem> {
-    let title = NSString::from_str(title);
-    let empty = NSString::from_str("");
-    let item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            mtm.alloc::<NSMenuItem>(),
-            &title,
-            Some(sel!(performAction:)),
-            &empty,
-        )
-    };
-    unsafe {
-        item.setTarget(Some(target));
-    }
-    item.setTag(tag);
-    item.setEnabled(enabled);
-    if let Some(image) = image {
-        item.setImage(Some(image));
-    }
-    item
+type DefaultItemMeta = (String, Option<Retained<NSImage>>);
+
+fn find_default_item(menu: &NSMenu, action: Sel) -> Option<DefaultItemMeta> {
+    menu.itemArray()
+        .iter()
+        .find(|i| i.action() == Some(action))
+        .map(|i| (i.title().to_string(), i.image()))
 }
 
-fn make_item(
-    mtm: MainThreadMarker,
-    title: &str,
-    tag: isize,
-    enabled: bool,
-    target: &MenuTarget,
-    symbol: Option<&str>,
-) -> Retained<NSMenuItem> {
-    let image = symbol.and_then(|symbol_name| {
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &NSString::from_str(symbol_name),
-            None,
-        )
-    });
-    make_item_with_image(mtm, title, tag, enabled, target, image.as_deref())
+fn find_default_submenu(
+    menu: &NSMenu,
+    child_action: Sel,
+) -> Option<(DefaultItemMeta, Retained<NSMenu>)> {
+    menu.itemArray().iter().find_map(|i| {
+        let sub = i.submenu()?;
+        find_default_item(&sub, child_action)?;
+        Some(((i.title().to_string(), i.image()), sub))
+    })
 }
 
 fn appkit_localized(key: &str, table: &str) -> String {
     let bundle = unsafe { NSBundle::bundleForClass(NSTextView::class()) };
     let ns_key = NSString::from_str(key);
-    let ns_table = NSString::from_str(table);
     bundle
-        .localizedStringForKey_value_table(&ns_key, Some(&ns_key), Some(&ns_table))
+        .localizedStringForKey_value_table(&ns_key, Some(&ns_key), Some(&NSString::from_str(table)))
         .to_string()
 }
 
 fn undo_redo_titles(mtm: MainThreadMarker) -> (String, String) {
-    let manager = NSUndoManager::new(mtm);
-    let empty = NSString::from_str("");
-    let undo = manager
-        .undoMenuTitleForUndoActionName(&empty)
-        .to_string()
-        .trim()
-        .to_string();
-    let redo = manager
-        .redoMenuTitleForUndoActionName(&empty)
-        .to_string()
-        .trim()
-        .to_string();
+    let mgr = NSUndoManager::new(mtm);
+    let pick = |raw: Retained<NSString>, fallback: &str| {
+        let s = raw.to_string();
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            fallback.to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
     (
-        if undo.is_empty() {
-            "Undo".to_string()
-        } else {
-            undo
-        },
-        if redo.is_empty() {
-            "Redo".to_string()
-        } else {
-            redo
-        },
+        pick(mgr.undoMenuTitleForUndoActionName(ns_string!("")), "Undo"),
+        pick(mgr.redoMenuTitleForUndoActionName(ns_string!("")), "Redo"),
     )
 }
 
@@ -453,50 +825,158 @@ fn localized_lookup_title(word: &str) -> String {
     });
     let key = ns_string!("Look Up “%@”");
     let template = webcore
-        .map(|bundle| {
-            bundle
-                .localizedStringForKey_value_table(key, Some(key), None)
+        .map(|b| {
+            b.localizedStringForKey_value_table(key, Some(key), None)
                 .to_string()
         })
         .unwrap_or_else(|| "Look Up “%@”".to_string());
     template.replacen("%@", word, 1)
 }
 
-struct DefaultMenuItemMeta {
-    title: String,
-    image: Option<Retained<NSImage>>,
+struct SubEntry(Sel, &'static str, MenuChoice, bool, Option<bool>);
+
+struct MenuBuilder<'a> {
+    mtm: MainThreadMarker,
+    menu: Retained<NSMenu>,
+    target: &'a MenuTarget,
+    default_menu: Option<&'a NSMenu>,
 }
 
-fn find_default_item(menu: &NSMenu, action: Sel) -> Option<DefaultMenuItemMeta> {
-    for item in menu.itemArray() {
-        if item.action() == Some(action) {
-            return Some(DefaultMenuItemMeta {
-                title: item.title().to_string(),
-                image: item.image(),
-            });
+impl<'a> MenuBuilder<'a> {
+    fn new(
+        mtm: MainThreadMarker,
+        title: &str,
+        target: &'a MenuTarget,
+        default_menu: Option<&'a NSMenu>,
+    ) -> Self {
+        let menu = NSMenu::initWithTitle(mtm.alloc::<NSMenu>(), &NSString::from_str(title));
+        menu.setAutoenablesItems(false);
+        Self {
+            mtm,
+            menu,
+            target,
+            default_menu,
         }
     }
-    None
-}
 
-fn find_default_submenu(
-    menu: &NSMenu,
-    child_action: Sel,
-) -> Option<(DefaultMenuItemMeta, Retained<NSMenu>)> {
-    for item in menu.itemArray() {
-        if let Some(sub) = item.submenu()
-            && find_default_item(&sub, child_action).is_some()
-        {
-            return Some((
-                DefaultMenuItemMeta {
-                    title: item.title().to_string(),
-                    image: item.image(),
-                },
-                sub,
-            ));
+    fn raw(&self, title: &str, action: Option<Sel>) -> Retained<NSMenuItem> {
+        unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                self.mtm.alloc::<NSMenuItem>(),
+                &NSString::from_str(title),
+                action,
+                ns_string!(""),
+            )
         }
     }
-    None
+
+    fn add_full(
+        &self,
+        title: &str,
+        choice: Option<MenuChoice>,
+        enabled: bool,
+        image: Option<&NSImage>,
+        checked: Option<bool>,
+        bold: bool,
+    ) {
+        let item = self.raw(title, choice.is_some().then_some(sel!(performAction:)));
+        if let Some(choice) = choice {
+            unsafe { item.setTarget(Some(self.target)) };
+            item.setTag(self.target.register(choice));
+        }
+        item.setEnabled(enabled);
+        if let Some(image) = image {
+            item.setImage(Some(image));
+        }
+        if let Some(on) = checked {
+            item.setState(isize::from(on));
+        }
+        if bold {
+            let font = NSFont::boldSystemFontOfSize(NSFont::menuFontOfSize(0.0).pointSize());
+            let attrs = NSDictionary::<NSAttributedStringKey, AnyObject>::from_slices(
+                &[unsafe { NSFontAttributeName }],
+                &[font.as_ref() as &AnyObject],
+            );
+            let attr = unsafe {
+                NSAttributedString::initWithString_attributes(
+                    NSAttributedString::alloc(),
+                    &NSString::from_str(title),
+                    Some(&attrs),
+                )
+            };
+            item.setAttributedTitle(Some(&attr));
+        }
+        self.menu.addItem(&item);
+    }
+
+    fn add(&self, title: &str, choice: MenuChoice, enabled: bool) {
+        self.add_full(title, Some(choice), enabled, None, None, false);
+    }
+
+    fn add_bold(&self, title: &str, choice: MenuChoice) {
+        self.add_full(title, Some(choice), true, None, None, true);
+    }
+
+    fn add_symbol(&self, title: &str, choice: MenuChoice, symbol: &str) {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            None,
+        );
+        self.add_full(title, Some(choice), true, image.as_deref(), None, false);
+    }
+
+    fn add_std(&self, sel: Sel, fallback: &str, action: ContextAction, enabled: bool) {
+        let meta = self.default_menu.and_then(|m| find_default_item(m, sel));
+        let title = meta
+            .as_ref()
+            .map(|(t, _)| t.clone())
+            .unwrap_or_else(|| appkit_localized(fallback, "MenuCommands"));
+        self.add_full(
+            &title,
+            Some(MenuChoice::Action(action)),
+            enabled,
+            meta.as_ref().and_then(|(_, i)| i.as_deref()),
+            None,
+            false,
+        );
+    }
+
+    fn sep(&self) {
+        self.menu.addItem(&NSMenuItem::separatorItem(self.mtm));
+    }
+
+    fn submenu(&self, probe: Sel, fallback: &str, enabled: bool, entries: &[SubEntry]) {
+        let found = self
+            .default_menu
+            .and_then(|m| find_default_submenu(m, probe));
+        let (meta, default_sub) = match found {
+            Some((meta, sub)) => (Some(meta), Some(sub)),
+            None => (None, None),
+        };
+        let title = meta.as_ref().map(|(t, _)| t.as_str()).unwrap_or(fallback);
+        let parent = self.raw(title, None);
+        if let Some(img) = meta.as_ref().and_then(|(_, i)| i.as_deref()) {
+            parent.setImage(Some(img));
+        }
+        parent.setEnabled(enabled);
+        let sub = MenuBuilder::new(self.mtm, title, self.target, default_sub.as_deref());
+        for SubEntry(sel, fb, choice, on, checked) in entries {
+            let m = default_sub
+                .as_deref()
+                .and_then(|s| find_default_item(s, *sel));
+            let t = m.as_ref().map(|(t, _)| t.as_str()).unwrap_or(fb);
+            sub.add_full(
+                t,
+                Some(choice.clone()),
+                *on,
+                m.as_ref().and_then(|(_, i)| i.as_deref()),
+                *checked,
+                false,
+            );
+        }
+        self.menu.setSubmenu_forItem(Some(&sub.menu), &parent);
+        self.menu.addItem(&parent);
+    }
 }
 
 struct ServicesMenuViewIvars {
@@ -504,6 +984,13 @@ struct ServicesMenuViewIvars {
     editable: Cell<bool>,
     active_input: RefCell<Option<WeakEntity<TextInputState>>>,
     window_cx: AsyncWindowContext,
+}
+
+fn is_string_pasteboard_type(ty: &NSPasteboardType) -> bool {
+    unsafe {
+        ty.isEqualToString(NSPasteboardTypeString)
+            || ty.isEqualToString(ns_string!("NSStringPboardType"))
+    }
 }
 
 define_class!(
@@ -525,33 +1012,17 @@ define_class!(
             send_type: Option<&NSPasteboardType>,
             return_type: Option<&NSPasteboardType>,
         ) -> *mut AnyObject {
-            let is_string_type = |ty: &NSPasteboardType| unsafe {
-                ty.isEqualToString(NSPasteboardTypeString)
-                    || ty.isEqualToString(ns_string!("NSStringPboardType"))
-            };
-            let has_selection = self.ivars().selected_text.borrow().is_some();
-            let editable = self.ivars().editable.get();
-
-            let send_ok = match send_type {
-                None => true,
-                Some(ty) => has_selection && is_string_type(ty),
-            };
-            let return_ok = match return_type {
-                None => true,
-                Some(ty) => editable && is_string_type(ty),
-            };
+            let send_ok = send_type
+                .is_none_or(|ty| self.ivars().selected_text.borrow().is_some() && is_string_pasteboard_type(ty));
+            let return_ok =
+                return_type.is_none_or(|ty| self.ivars().editable.get() && is_string_pasteboard_type(ty));
             if send_ok && return_ok && (send_type.is_some() || return_type.is_some()) {
-                return (self as *const Self as *mut Self).cast();
+                return ptr::from_ref(self).cast_mut().cast();
             }
             if let Some(next) = unsafe { self.nextResponder() } {
-                let next_ptr: *mut AnyObject = unsafe {
-                    msg_send![
-                        &*next,
-                        validRequestorForSendType: send_type,
-                        returnType: return_type
-                    ]
+                return unsafe {
+                    msg_send![&*next, validRequestorForSendType: send_type, returnType: return_type]
                 };
-                return next_ptr;
             }
             ptr::null_mut()
         }
@@ -565,18 +1036,13 @@ define_class!(
             let Some(text) = self.ivars().selected_text.borrow().clone() else {
                 return Bool::NO;
             };
-            let wants_string = types.iter().any(|ty| unsafe {
-                ty.isEqualToString(NSPasteboardTypeString)
-                    || ty.isEqualToString(ns_string!("NSStringPboardType"))
-            });
-            if !wants_string {
+            if !types.iter().any(|ty| is_string_pasteboard_type(&ty)) {
                 return Bool::NO;
             }
             pboard.clearContents();
-            let ok = pboard.setString_forType(&NSString::from_str(&text), unsafe {
+            Bool::new(pboard.setString_forType(&NSString::from_str(&text), unsafe {
                 NSPasteboardTypeString
-            });
-            Bool::new(ok)
+            }))
         }
 
         #[unsafe(method(readSelectionFromPasteboard:))]
@@ -587,16 +1053,14 @@ define_class!(
             let Some(ns_text) = pboard.stringForType(unsafe { NSPasteboardTypeString }) else {
                 return Bool::NO;
             };
-            let replacement = ns_text.to_string();
             let Some(weak_input) = self.ivars().active_input.borrow().clone() else {
                 return Bool::NO;
             };
+            let replacement = ns_text.to_string();
             let mut window_cx = self.ivars().window_cx.clone();
-            let _ = window_cx.update(|_window, cx| {
+            let _ = window_cx.update(|_, cx| {
                 if let Some(entity) = weak_input.upgrade() {
-                    entity.update(cx, |input, cx| {
-                        input.replace_selection_from_service(&replacement, cx);
-                    });
+                    entity.update(cx, |input, cx| input.replace_selection_from_service(&replacement, cx));
                 }
             });
             Bool::YES
@@ -616,71 +1080,45 @@ impl ServicesMenuView {
     }
 }
 
-#[derive(Default)]
-struct ServicesMenuViews(HashMap<AnyWindowHandle, Retained<ServicesMenuView>>);
-impl Global for ServicesMenuViews {}
-
-fn services_menu_view_for_window(
+fn services_menu_view(
     window: &mut Window,
-    view: &NSView,
     mtm: MainThreadMarker,
     cx: &mut App,
-) -> Retained<ServicesMenuView> {
+) -> Option<(Retained<NSView>, Retained<ServicesMenuView>)> {
     static REGISTER_SERVICES: Once = Once::new();
     REGISTER_SERVICES.call_once(|| {
-        let app = NSApplication::sharedApplication(mtm);
         let types = NSArray::from_slice(&[unsafe { NSPasteboardTypeString }]);
-        app.registerServicesMenuSendTypes_returnTypes(&types, &types);
+        NSApplication::sharedApplication(mtm)
+            .registerServicesMenuSendTypes_returnTypes(&types, &types);
     });
-
-    let handle = Window::window_handle(window);
-    if cx.try_global::<ServicesMenuViews>().is_none() {
-        cx.on_window_closed(|cx, closed| {
-            cx.default_global::<ServicesMenuViews>()
-                .0
-                .retain(|handle, services_view| {
-                    let open = handle.window_id() != closed;
-                    if !open {
-                        services_view.removeFromSuperview();
-                    }
-                    open
-                });
-        })
-        .detach();
-    }
-
     let window_cx = window.to_async(cx);
-    let services_view = cx
-        .default_global::<ServicesMenuViews>()
-        .0
-        .entry(handle)
-        .or_insert_with(|| ServicesMenuView::new(mtm, window_cx))
+    let host = ensure_window_host(window, cx)?;
+    let view = host.view.clone();
+    let services = host
+        .services
+        .get_or_insert_with(|| ServicesMenuView::new(mtm, window_cx))
         .clone();
-    if unsafe { services_view.superview() }.is_none() {
-        view.addSubview(&services_view);
+    if unsafe { services.superview() }.is_none() {
+        view.addSubview(&services);
     }
-    services_view
+    Some((view, services))
 }
 
 fn is_speaking() -> bool {
-    SPEECH_SYNTHESIZER.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|synth| synth.isSpeaking())
-    })
+    SPEECH_SYNTHESIZER.with(|s| s.borrow().as_ref().is_some_and(|s| s.isSpeaking()))
 }
 
 fn start_speaking(text: &str) {
-    SPEECH_SYNTHESIZER.with(|slot| {
-        let mut guard = slot.borrow_mut();
-        let synth = guard.get_or_insert_with(NSSpeechSynthesizer::new);
-        synth.startSpeakingString(&NSString::from_str(text));
+    SPEECH_SYNTHESIZER.with(|s| {
+        s.borrow_mut()
+            .get_or_insert_with(NSSpeechSynthesizer::new)
+            .startSpeakingString(&NSString::from_str(text));
     });
 }
 
 fn stop_speaking() {
-    SPEECH_SYNTHESIZER.with(|slot| {
-        if let Some(synth) = slot.borrow().as_ref() {
+    SPEECH_SYNTHESIZER.with(|s| {
+        if let Some(synth) = s.borrow().as_ref() {
             synth.stopSpeaking();
         }
     });
@@ -702,57 +1140,39 @@ fn ns_font_weight(weight: f32) -> NSFontWeight {
     }
 }
 
-fn ns_font_for_target(target: &LookupTarget) -> Retained<NSFont> {
-    let size = target.font_size.max(1.0) as f64;
-    let weight = ns_font_weight(target.font_weight);
-    let family = target.font_family.as_str();
-    if !family.is_empty()
-        && family != ".SystemUIFont"
-        && family != ".AppleSystemUIFont"
-        && let Some(font) = NSFont::fontWithName_size(&NSString::from_str(family), size)
-    {
-        return font;
-    }
-    NSFont::systemFontOfSize_weight(size, weight)
-}
-
 fn show_lookup_in_view(view: &NSView, target: &LookupTarget) {
-    let font = ns_font_for_target(target);
-    let font_obj: &AnyObject = font.as_ref();
+    let size = target.font_size.max(1.0) as f64;
+    let fam = target.font_family.as_str();
+    let font = (!fam.is_empty() && fam != ".SystemUIFont" && fam != ".AppleSystemUIFont")
+        .then(|| NSFont::fontWithName_size(&NSString::from_str(fam), size))
+        .flatten()
+        .unwrap_or_else(|| {
+            NSFont::systemFontOfSize_weight(size, ns_font_weight(target.font_weight))
+        });
     let attrs = NSDictionary::<NSAttributedStringKey, AnyObject>::from_slices(
         &[unsafe { NSFontAttributeName }],
-        &[font_obj],
+        &[font.as_ref() as &AnyObject],
     );
-    let attr_str = unsafe {
+    let attr = unsafe {
         NSAttributedString::initWithString_attributes(
             NSAttributedString::alloc(),
             &NSString::from_str(&target.text),
             Some(&attrs),
         )
     };
-    let pt = to_appkit_point(view, target.baseline_origin);
-    view.showDefinitionForAttributedString_atPoint(Some(&attr_str), pt);
+    view.showDefinitionForAttributedString_atPoint(
+        Some(&attr),
+        to_appkit_point(view, target.baseline_origin),
+    );
 }
 
 pub fn show_lookup(window: &Window, target: LookupTarget) {
-    if MainThreadMarker::new().is_none() {
-        return;
-    }
     let Some(view) = gpui_view(window) else {
         return;
     };
-    let payload = RefCell::new(Some((view, target)));
     // Defer outside GPUI's event handler so AppKit's nested Look Up runloop
-    // cannot collide with GPUI's `AppCell` borrow (e.g., Editor playback timers).
-    let block = RcBlock::new(move || {
-        let Some((view, target)) = payload.borrow_mut().take() else {
-            return;
-        };
-        show_lookup_in_view(&view, &target);
-    });
-    unsafe {
-        NSOperationQueue::mainQueue().addOperationWithBlock(&block);
-    }
+    // cannot collide with GPUI's `AppCell` borrow.
+    defer_main(move || show_lookup_in_view(&view, &target));
 }
 
 pub fn show_text_context_menu(
@@ -765,50 +1185,29 @@ pub fn show_text_context_menu(
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let Some(view) = gpui_view(window) else {
+    let Some((view, services_view)) = services_menu_view(window, mtm, cx) else {
         return;
     };
-    let services_view = services_menu_view_for_window(window, &view, mtm, cx);
-    services_view.ivars().selected_text.replace(
+    let ivars = services_view.ivars();
+    ivars.selected_text.replace(
         state
             .selected_text
             .as_deref()
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned),
     );
-    services_view.ivars().editable.set(!state.disabled);
-    services_view
-        .ivars()
-        .active_input
-        .replace(Some(state.input.clone()));
+    ivars.editable.set(!state.disabled);
+    ivars.active_input.replace(Some(state.input.clone()));
     let event = NSApplication::sharedApplication(mtm).currentEvent();
-    let window_cx = window.to_async(cx);
-    let payload = RefCell::new(Some((
-        view,
-        services_view,
-        event,
-        state,
-        on_action,
-        window_cx,
-    )));
-    // Defer outside GPUI's mouse handler so `NSMenu`'s modal tracking loop and
-    // Look Up / Share popovers never run while `AppCell` is mutably borrowed.
-    let block = RcBlock::new(move || {
-        let Some((view, services_view, event, state, on_action, mut window_cx)) =
-            payload.borrow_mut().take()
-        else {
-            return;
-        };
-        let Some(action) =
+    let mut window_cx = window.to_async(cx);
+    // Defer outside GPUI's mouse handler so `NSMenu`'s modal tracking loop never runs while `AppCell` is borrowed.
+    defer_main(move || {
+        if let Some(action) =
             run_text_context_menu(&view, &services_view, event.as_deref(), position, &state)
-        else {
-            return;
-        };
-        let _ = window_cx.update(|window, cx| on_action(action, window, cx));
+        {
+            let _ = window_cx.update(|window, cx| on_action(action, window, cx));
+        }
     });
-    unsafe {
-        NSOperationQueue::mainQueue().addOperationWithBlock(&block);
-    }
 }
 
 fn run_text_context_menu(
@@ -822,348 +1221,346 @@ fn run_text_context_menu(
     let target = MenuTarget::new(mtm);
     let default_menu: Option<Retained<NSMenu>> =
         unsafe { msg_send![NSTextView::class(), defaultMenu] };
+    let m = MenuBuilder::new(mtm, "", &target, default_menu.as_deref());
+    let editable = !state.disabled;
 
-    let menu = NSMenu::initWithTitle(mtm.alloc::<NSMenu>(), &NSString::from_str(""));
-    menu.setAutoenablesItems(false);
+    if let Some(sp) = state.spelling.as_ref().filter(|_| editable) {
+        if sp.misspelled {
+            if sp.guesses.is_empty() {
+                m.add_full(
+                    &appkit_localized("No Guesses Found", "MenuCommands"),
+                    None,
+                    false,
+                    None,
+                    None,
+                    false,
+                );
+            } else {
+                for guess in &sp.guesses {
+                    m.add_bold(
+                        guess,
+                        MenuChoice::Action(ContextAction::ReplaceSpelling {
+                            range: sp.range.clone(),
+                            replacement: guess.clone(),
+                            original: sp.word.clone(),
+                        }),
+                    );
+                }
+            }
+            m.sep();
+            m.add(
+                &appkit_localized("Ignore Spelling", "MenuCommands"),
+                MenuChoice::Action(ContextAction::IgnoreSpelling(sp.word.clone())),
+                true,
+            );
+            m.add(
+                &appkit_localized("Learn Spelling", "MenuCommands"),
+                MenuChoice::Action(ContextAction::LearnSpelling(sp.word.clone())),
+                true,
+            );
+            m.sep();
+        } else if sp.learned {
+            m.add(
+                &appkit_localized("Unlearn Spelling", "MenuCommands"),
+                MenuChoice::Action(ContextAction::UnlearnSpelling(sp.word.clone())),
+                true,
+            );
+            m.sep();
+        }
+    }
 
     let lookup_target = state.lookup.as_ref().filter(|t| !t.text.is_empty());
     if let Some(lookup) = lookup_target {
-        let title = localized_lookup_title(&lookup.text);
-        menu.addItem(&make_item(mtm, &title, TAG_LOOKUP, true, &target, None));
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        m.add(
+            &localized_lookup_title(&lookup.text),
+            MenuChoice::Lookup,
+            true,
+        );
+        m.sep();
     }
 
-    let make_standard_item = |action_sel: Sel, fallback_key: &str, tag: isize, enabled: bool| {
-        if let Some(meta) = default_menu
-            .as_deref()
-            .and_then(|m| find_default_item(m, action_sel))
-        {
-            make_item_with_image(
-                mtm,
-                &meta.title,
-                tag,
-                enabled,
-                &target,
-                meta.image.as_deref(),
-            )
-        } else {
-            let title = appkit_localized(fallback_key, "MenuCommands");
-            make_item(mtm, &title, tag, enabled, &target, None)
-        }
-    };
-
-    menu.addItem(&make_standard_item(
+    m.add_std(
         sel!(cut:),
         "Cut",
-        TAG_CUT,
-        !state.disabled && state.has_selection,
-    ));
-    menu.addItem(&make_standard_item(
+        ContextAction::Cut,
+        editable && state.has_selection,
+    );
+    m.add_std(
         sel!(copy:),
         "Copy",
-        TAG_COPY,
+        ContextAction::Copy,
         state.has_selection,
-    ));
-    menu.addItem(&make_standard_item(
+    );
+    m.add_std(
         sel!(paste:),
         "Paste",
-        TAG_PASTE,
-        !state.disabled && state.has_clipboard_text,
-    ));
-    menu.addItem(&make_item(
-        mtm,
+        ContextAction::Paste,
+        editable && state.has_clipboard_text,
+    );
+    m.add(
         &appkit_localized("Delete", "MenuCommands"),
-        TAG_DELETE,
-        !state.disabled && state.has_selection,
-        &target,
-        None,
-    ));
-    menu.addItem(&make_item(
-        mtm,
+        MenuChoice::Action(ContextAction::Delete),
+        editable && state.has_selection,
+    );
+    m.add(
         &appkit_localized("Select All", "MenuCommands"),
-        TAG_SELECT_ALL,
+        MenuChoice::Action(ContextAction::SelectAll),
         state.has_text,
-        &target,
-        None,
-    ));
+    );
 
     if state.can_undo || state.can_redo {
-        let (undo_title, redo_title) = undo_redo_titles(mtm);
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
-        menu.addItem(&make_item(
-            mtm,
-            &undo_title,
-            TAG_UNDO,
-            !state.disabled && state.can_undo,
-            &target,
-            None,
-        ));
-        menu.addItem(&make_item(
-            mtm,
-            &redo_title,
-            TAG_REDO,
-            !state.disabled && state.can_redo,
-            &target,
-            None,
-        ));
+        let (undo_t, redo_t) = undo_redo_titles(mtm);
+        m.sep();
+        m.add(
+            &undo_t,
+            MenuChoice::Action(ContextAction::Undo),
+            editable && state.can_undo,
+        );
+        m.add(
+            &redo_t,
+            MenuChoice::Action(ContextAction::Redo),
+            editable && state.can_redo,
+        );
     }
 
     let share_text = state.selected_text.as_deref().filter(|s| !s.is_empty());
     if let Some(text) = share_text {
         let ns_str = NSString::from_str(text);
-        let any_ref: &AnyObject = ns_str.as_ref();
-        let items = NSArray::from_slice(&[any_ref]);
+        let items = NSArray::from_slice(&[ns_str.as_ref() as &AnyObject]);
         let picker = unsafe {
             NSSharingServicePicker::initWithItems(mtm.alloc::<NSSharingServicePicker>(), &items)
         };
         let std_share = picker.standardShareMenuItem(mtm);
-        let share_title = std_share.title().to_string();
-        let share_image = std_share.image();
-        menu.addItem(&NSMenuItem::separatorItem(mtm));
-        menu.addItem(&make_item_with_image(
-            mtm,
-            &share_title,
-            TAG_SHARE,
+        m.sep();
+        m.add_full(
+            &std_share.title().to_string(),
+            Some(MenuChoice::Share),
             true,
-            &target,
-            share_image.as_deref(),
-        ));
+            std_share.image().as_deref(),
+            None,
+            false,
+        );
     }
 
     let app = NSApplication::sharedApplication(mtm);
     if available!(macos = 15.2)
-        && !state.disabled
+        && editable
         && view
             .writingToolsCoordinator()
-            .is_some_and(|coord| coord.behavior() != NSWritingToolsBehavior::None)
+            .is_some_and(|c| c.behavior() != NSWritingToolsBehavior::None)
     {
-        let can_validate = |wt_tag: isize| {
-            let probe = unsafe {
-                NSMenuItem::initWithTitle_action_keyEquivalent(
-                    mtm.alloc::<NSMenuItem>(),
-                    &NSString::from_str(""),
-                    Some(sel!(showWritingTools:)),
-                    &NSString::from_str(""),
-                )
-            };
+        let mut added = false;
+        for (key, wt_tag, eligible, sym) in [
+            (
+                "Show Writing Tools",
+                WT_ACTION_SHOW,
+                true,
+                "apple.writing.tools",
+            ),
+            (
+                "Proofread",
+                WT_ACTION_PROOFREAD,
+                state.has_selection,
+                "text.magnifyingglass",
+            ),
+            (
+                "Rewrite",
+                WT_ACTION_REWRITE,
+                state.has_selection,
+                "pencil.arrow.trianglehead.clockwise",
+            ),
+        ] {
+            let probe = m.raw("", Some(sel!(showWritingTools:)));
             probe.setTag(wt_tag);
-            app.validateMenuItem(&probe)
-        };
-
-        let mut wt_items: Vec<Retained<NSMenuItem>> = Vec::new();
-        if can_validate(WT_ACTION_SHOW) {
-            wt_items.push(make_item(
-                mtm,
-                &appkit_localized("Show Writing Tools", "WritingTools"),
-                TAG_WRITING_TOOLS_SHOW,
-                true,
-                &target,
-                Some("apple.writing.tools"),
-            ));
-        }
-        if state.has_selection && can_validate(WT_ACTION_PROOFREAD) {
-            wt_items.push(make_item(
-                mtm,
-                &appkit_localized("Proofread", "WritingTools"),
-                TAG_WRITING_TOOLS_PROOFREAD,
-                true,
-                &target,
-                Some("text.magnifyingglass"),
-            ));
-        }
-        if state.has_selection && can_validate(WT_ACTION_REWRITE) {
-            wt_items.push(make_item(
-                mtm,
-                &appkit_localized("Rewrite", "WritingTools"),
-                TAG_WRITING_TOOLS_REWRITE,
-                true,
-                &target,
-                Some("pencil.arrow.trianglehead.clockwise"),
-            ));
-        }
-        if !wt_items.is_empty() {
-            menu.addItem(&NSMenuItem::separatorItem(mtm));
-            for item in wt_items {
-                menu.addItem(&item);
+            if eligible && app.validateMenuItem(&probe) {
+                if !added {
+                    m.sep();
+                    added = true;
+                }
+                m.add_symbol(
+                    &appkit_localized(key, "WritingTools"),
+                    MenuChoice::WritingTools(wt_tag),
+                    sym,
+                );
             }
         }
     }
 
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-
-    let transform_enabled = !state.disabled && state.has_selection;
-    let (transform_meta, default_transform_sub) = default_menu
-        .as_deref()
-        .and_then(|m| find_default_submenu(m, sel!(uppercaseWord:)))
-        .map(|(meta, sub)| (Some(meta), Some(sub)))
-        .unwrap_or((None, None));
-    let transform_title = transform_meta
-        .as_ref()
-        .map(|m| m.title.as_str())
-        .unwrap_or("Transformations");
-    let transform_item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            mtm.alloc::<NSMenuItem>(),
-            &NSString::from_str(transform_title),
-            None,
-            &NSString::from_str(""),
-        )
-    };
-    if let Some(image) = transform_meta.as_ref().and_then(|m| m.image.as_deref()) {
-        transform_item.setImage(Some(image));
-    }
-    transform_item.setEnabled(transform_enabled);
-    let transform_menu =
-        NSMenu::initWithTitle(mtm.alloc::<NSMenu>(), &NSString::from_str(transform_title));
-    transform_menu.setAutoenablesItems(false);
-    for (action_sel, fallback, tag) in [
-        (sel!(uppercaseWord:), "Make Upper Case", TAG_UPPERCASE),
-        (sel!(lowercaseWord:), "Make Lower Case", TAG_LOWERCASE),
-        (sel!(capitalizeWord:), "Capitalize", TAG_CAPITALIZE),
-    ] {
-        let meta = default_transform_sub
-            .as_deref()
-            .and_then(|sub| find_default_item(sub, action_sel));
-        let title = meta.as_ref().map(|m| m.title.as_str()).unwrap_or(fallback);
-        transform_menu.addItem(&make_item_with_image(
-            mtm,
-            title,
-            tag,
-            transform_enabled,
-            &target,
-            meta.as_ref().and_then(|m| m.image.as_deref()),
-        ));
-    }
-    menu.setSubmenu_forItem(Some(&transform_menu), &transform_item);
-    menu.addItem(&transform_item);
-
-    let (speech_meta, default_speech_sub) = default_menu
-        .as_deref()
-        .and_then(|m| find_default_submenu(m, sel!(startSpeaking:)))
-        .map(|(meta, sub)| (Some(meta), Some(sub)))
-        .unwrap_or((None, None));
-    let speech_title = speech_meta
-        .as_ref()
-        .map(|m| m.title.as_str())
-        .unwrap_or("Speech");
-    let speech_item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            mtm.alloc::<NSMenuItem>(),
-            &NSString::from_str(speech_title),
-            None,
-            &NSString::from_str(""),
-        )
-    };
-    if let Some(image) = speech_meta.as_ref().and_then(|m| m.image.as_deref()) {
-        speech_item.setImage(Some(image));
-    }
-    let speech_menu =
-        NSMenu::initWithTitle(mtm.alloc::<NSMenu>(), &NSString::from_str(speech_title));
-    speech_menu.setAutoenablesItems(false);
-    for (action_sel, fallback, tag, enabled) in [
-        (
-            sel!(startSpeaking:),
-            "Start Speaking",
-            TAG_SPEAK_START,
-            state.has_text,
-        ),
-        (
-            sel!(stopSpeaking:),
-            "Stop Speaking",
-            TAG_SPEAK_STOP,
-            is_speaking(),
-        ),
-    ] {
-        let meta = default_speech_sub
-            .as_deref()
-            .and_then(|sub| find_default_item(sub, action_sel));
-        let title = meta.as_ref().map(|m| m.title.as_str()).unwrap_or(fallback);
-        speech_menu.addItem(&make_item_with_image(
-            mtm,
-            title,
-            tag,
-            enabled,
-            &target,
-            meta.as_ref().and_then(|m| m.image.as_deref()),
-        ));
-    }
-    menu.setSubmenu_forItem(Some(&speech_menu), &speech_item);
-    menu.addItem(&speech_item);
+    m.sep();
+    let opts = state.checking_options;
+    let toggle = |t| MenuChoice::Action(ContextAction::ToggleChecking(t));
+    m.submenu(
+        sel!(toggleContinuousSpellChecking:),
+        "Spelling and Grammar",
+        editable,
+        &[
+            SubEntry(
+                sel!(toggleContinuousSpellChecking:),
+                "Check Spelling While Typing",
+                toggle(TextCheckingToggle::SpellCheck),
+                editable,
+                Some(opts.spell_check),
+            ),
+            SubEntry(
+                sel!(toggleAutomaticSpellingCorrection:),
+                "Correct Spelling Automatically",
+                toggle(TextCheckingToggle::AutoCorrect),
+                editable,
+                Some(opts.auto_correct),
+            ),
+        ],
+    );
+    m.submenu(
+        sel!(toggleAutomaticQuoteSubstitution:),
+        "Substitutions",
+        editable,
+        &[
+            SubEntry(
+                sel!(toggleAutomaticQuoteSubstitution:),
+                "Smart Quotes",
+                toggle(TextCheckingToggle::SmartQuotes),
+                editable,
+                Some(opts.smart_quotes),
+            ),
+            SubEntry(
+                sel!(toggleAutomaticDashSubstitution:),
+                "Smart Dashes",
+                toggle(TextCheckingToggle::SmartDashes),
+                editable,
+                Some(opts.smart_dashes),
+            ),
+            SubEntry(
+                sel!(toggleAutomaticTextReplacement:),
+                "Text Replacement",
+                toggle(TextCheckingToggle::TextReplacement),
+                editable,
+                Some(opts.text_replacement),
+            ),
+        ],
+    );
+    let tf = editable && state.has_selection;
+    m.submenu(
+        sel!(uppercaseWord:),
+        "Transformations",
+        tf,
+        &[
+            SubEntry(
+                sel!(uppercaseWord:),
+                "Make Upper Case",
+                MenuChoice::Action(ContextAction::Uppercase),
+                tf,
+                None,
+            ),
+            SubEntry(
+                sel!(lowercaseWord:),
+                "Make Lower Case",
+                MenuChoice::Action(ContextAction::Lowercase),
+                tf,
+                None,
+            ),
+            SubEntry(
+                sel!(capitalizeWord:),
+                "Capitalize",
+                MenuChoice::Action(ContextAction::Capitalize),
+                tf,
+                None,
+            ),
+        ],
+    );
+    m.submenu(
+        sel!(startSpeaking:),
+        "Speech",
+        true,
+        &[
+            SubEntry(
+                sel!(startSpeaking:),
+                "Start Speaking",
+                MenuChoice::StartSpeaking,
+                state.has_text,
+                None,
+            ),
+            SubEntry(
+                sel!(stopSpeaking:),
+                "Stop Speaking",
+                MenuChoice::StopSpeaking,
+                is_speaking(),
+                None,
+            ),
+        ],
+    );
 
     if let Some(event) = event {
-        NSMenu::popUpContextMenu_withEvent_forView(&menu, event, services_view);
+        NSMenu::popUpContextMenu_withEvent_forView(&m.menu, event, services_view);
     } else {
-        let location = to_appkit_point(view, position);
-        menu.popUpMenuPositioningItem_atLocation_inView(None, location, Some(view));
+        m.menu.popUpMenuPositioningItem_atLocation_inView(
+            None,
+            to_appkit_point(view, position),
+            Some(view),
+        );
     }
 
-    if let Some(effect) = target.ivars().effect.get() {
-        match effect {
-            NativeMenuEffect::Lookup => {
-                if let Some(lookup) = lookup_target {
-                    show_lookup_in_view(view, lookup);
-                }
+    match target.ivars().selected.borrow_mut().take()? {
+        MenuChoice::Action(action) => Some(action),
+        MenuChoice::Lookup => {
+            if let Some(lookup) = lookup_target {
+                show_lookup_in_view(view, lookup);
             }
-            NativeMenuEffect::Share => {
-                if let Some(text) = share_text {
-                    let ns_str = NSString::from_str(text);
-                    let any_ref: &AnyObject = ns_str.as_ref();
-                    let items = NSArray::from_slice(&[any_ref]);
-                    let picker = unsafe {
-                        NSSharingServicePicker::initWithItems(
-                            mtm.alloc::<NSSharingServicePicker>(),
-                            &items,
-                        )
-                    };
-                    let pt = to_appkit_point(view, position);
-                    let rect = NSRect::new(pt, NSSize::new(1.0, 1.0));
-                    picker.showRelativeToRect_ofView_preferredEdge(rect, view, NSRectEdge::MinY);
-                }
-            }
-            NativeMenuEffect::StartSpeaking => {
-                let text = state
-                    .selected_text
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(&state.full_text);
-                if !text.is_empty() {
-                    start_speaking(text);
-                }
-            }
-            NativeMenuEffect::StopSpeaking => {
-                stop_speaking();
-            }
-            NativeMenuEffect::WritingTools(wt_tag) => {
-                // Defer outside GPUI's right-mouse-down handler so `WritingToolsDelegate`
-                // callbacks do not re-enter GPUI while `AppCell` is mutably borrowed.
-                let block = RcBlock::new(move || {
-                    let Some(mtm) = MainThreadMarker::new() else {
-                        return;
-                    };
-                    let app = NSApplication::sharedApplication(mtm);
-                    let sender = unsafe {
-                        NSMenuItem::initWithTitle_action_keyEquivalent(
-                            mtm.alloc::<NSMenuItem>(),
-                            &NSString::from_str(""),
-                            Some(sel!(showWritingTools:)),
-                            &NSString::from_str(""),
-                        )
-                    };
-                    sender.setTag(wt_tag);
-                    unsafe {
-                        let _ =
-                            app.sendAction_to_from(sel!(showWritingTools:), None, Some(&sender));
-                    }
-                });
-                unsafe {
-                    NSOperationQueue::mainQueue().addOperationWithBlock(&block);
-                }
-            }
+            None
         }
-        return None;
+        MenuChoice::Share => {
+            if let Some(text) = share_text {
+                let ns_str = NSString::from_str(text);
+                let items = NSArray::from_slice(&[ns_str.as_ref() as &AnyObject]);
+                let picker = unsafe {
+                    NSSharingServicePicker::initWithItems(
+                        mtm.alloc::<NSSharingServicePicker>(),
+                        &items,
+                    )
+                };
+                picker.showRelativeToRect_ofView_preferredEdge(
+                    NSRect::new(to_appkit_point(view, position), NSSize::new(1.0, 1.0)),
+                    view,
+                    NSRectEdge::MinY,
+                );
+            }
+            None
+        }
+        MenuChoice::StartSpeaking => {
+            let text = share_text.unwrap_or(&state.full_text);
+            if !text.is_empty() {
+                start_speaking(text);
+            }
+            None
+        }
+        MenuChoice::StopSpeaking => {
+            stop_speaking();
+            None
+        }
+        MenuChoice::WritingTools(wt_tag) => {
+            defer_main(move || {
+                let Some(mtm) = MainThreadMarker::new() else {
+                    return;
+                };
+                let sender = unsafe {
+                    NSMenuItem::initWithTitle_action_keyEquivalent(
+                        mtm.alloc::<NSMenuItem>(),
+                        ns_string!(""),
+                        Some(sel!(showWritingTools:)),
+                        ns_string!(""),
+                    )
+                };
+                sender.setTag(wt_tag);
+                unsafe {
+                    let _ = NSApplication::sharedApplication(mtm).sendAction_to_from(
+                        sel!(showWritingTools:),
+                        None,
+                        Some(&sender),
+                    );
+                }
+            });
+            None
+        }
     }
-
-    target.ivars().chosen.get()
 }
 
 struct WritingToolsDelegateIvars {
@@ -1185,112 +1582,81 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:requestsContextsForScope:completion:))]
         fn writingToolsCoordinator_requestsContextsForScope_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
+            _c: &NSWritingToolsCoordinator,
             scope: NSWritingToolsCoordinatorContextScope,
             completion: &DynBlock<dyn Fn(NonNull<NSArray<NSWritingToolsCoordinatorContext>>)>,
         ) {
-            let mut window_cx = self.ivars().window_cx.clone();
-            let snapshot = self
-                .ivars()
-                .active_input
-                .borrow()
-                .as_ref()
-                .and_then(|weak| {
-                    window_cx
-                        .update(|_, cx| {
-                            weak.read_with(cx, |state, _| state.writing_tools_snapshot())
-                                .ok()
-                        })
-                        .ok()
-                        .flatten()
+            let contexts = self
+                .with_input(|w, cx| w.read_with(cx, |s, _| s.writing_tools_snapshot()).ok())
+                .map_or_else(NSArray::new, |(text, sel)| {
+                    let ns = NSString::from_str(&text);
+                    let len = ns.length();
+                    let range = if scope == NSWritingToolsCoordinatorContextScope::UserSelection
+                        && sel.start < sel.end
+                        && sel.end <= len
+                    {
+                        NSRange::new(sel.start, sel.end - sel.start)
+                    } else {
+                        NSRange::new(0, len)
+                    };
+                    let ctx = NSWritingToolsCoordinatorContext::initWithAttributedString_range(
+                        NSWritingToolsCoordinatorContext::alloc(),
+                        &NSAttributedString::from_nsstring(&ns),
+                        range,
+                    );
+                    NSArray::from_retained_slice(&[ctx])
                 });
-            let contexts = if let Some((text, utf16_sel)) = snapshot {
-                let ns_text = NSString::from_str(&text);
-                let attr = NSAttributedString::from_nsstring(&ns_text);
-                let full_len = ns_text.length();
-                let range = if scope == NSWritingToolsCoordinatorContextScope::UserSelection
-                    && utf16_sel.start < utf16_sel.end
-                    && utf16_sel.end <= full_len
-                {
-                    NSRange::new(utf16_sel.start, utf16_sel.end - utf16_sel.start)
-                } else {
-                    NSRange::new(0, full_len)
-                };
-                let ctx = NSWritingToolsCoordinatorContext::initWithAttributedString_range(
-                    NSWritingToolsCoordinatorContext::alloc(),
-                    &attr,
-                    range,
-                );
-                NSArray::from_retained_slice(&[ctx])
-            } else {
-                NSArray::new()
-            };
             completion.call((NonNull::from(&*contexts),));
         }
 
         #[unsafe(method(writingToolsCoordinator:replaceRange:inContext:proposedText:reason:animationParameters:completion:))]
         fn writingToolsCoordinator_replaceRange_inContext_proposedText_reason_animationParameters_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
+            _c: &NSWritingToolsCoordinator,
             range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _ctx: &NSWritingToolsCoordinatorContext,
             replacement_text: &NSAttributedString,
             _reason: NSWritingToolsCoordinatorTextReplacementReason,
-            _animation_parameters: Option<&NSWritingToolsCoordinatorAnimationParameters>,
+            _anim: Option<&NSWritingToolsCoordinatorAnimationParameters>,
             completion: &DynBlock<dyn Fn(*mut NSAttributedString)>,
         ) {
-            let replacement = replacement_text.string().to_string();
-            let Some(end) = range.location.checked_add(range.length) else {
-                completion.call((ptr::null_mut(),));
-                return;
-            };
-            let utf16_range = range.location..end;
-            let mut window_cx = self.ivars().window_cx.clone();
-            let applied = self
-                .ivars()
-                .active_input
-                .borrow()
-                .as_ref()
-                .and_then(|weak| {
-                    window_cx
-                        .update(|_, cx| {
-                            weak.update(cx, |state, cx| {
-                                state.apply_writing_tools_replacement(utf16_range, &replacement, cx)
-                            })
-                            .ok()
+            let applied = range
+                .location
+                .checked_add(range.length)
+                .and_then(|end| {
+                    let text = replacement_text.string().to_string();
+                    self.with_input(|w, cx| {
+                        w.update(cx, |s, cx| {
+                            s.apply_writing_tools_replacement(range.location..end, &text, cx)
                         })
                         .ok()
-                        .flatten()
+                    })
                 })
                 .unwrap_or(false);
-            if applied {
-                let ptr = (replacement_text as *const NSAttributedString).cast_mut();
-                completion.call((ptr,));
+            completion.call((if applied {
+                ptr::from_ref(replacement_text).cast_mut()
             } else {
-                completion.call((ptr::null_mut(),));
-            }
+                ptr::null_mut()
+            },));
         }
 
         #[unsafe(method(writingToolsCoordinator:selectRanges:inContext:completion:))]
         fn writingToolsCoordinator_selectRanges_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
+            _c: &NSWritingToolsCoordinator,
             ranges: &NSArray<NSValue>,
-            _context: &NSWritingToolsCoordinatorContext,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn()>,
         ) {
             if let Some(first) = ranges.firstObject() {
-                let range = unsafe { first.rangeValue() };
-                if let Some(end) = range.location.checked_add(range.length) {
-                    let utf16_range = range.location..end;
-                    let mut window_cx = self.ivars().window_cx.clone();
-                    if let Some(weak) = self.ivars().active_input.borrow().as_ref() {
-                        let _ = window_cx.update(|_, cx| {
-                            let _ = weak.update(cx, |state, cx| {
-                                state.apply_writing_tools_selection(utf16_range, cx);
-                            });
+                let r = unsafe { first.rangeValue() };
+                if let Some(end) = r.location.checked_add(r.length) {
+                    self.with_input(|w, cx| {
+                        let _ = w.update(cx, |s, cx| {
+                            s.apply_writing_tools_selection(r.location..end, cx)
                         });
-                    }
+                        Some(())
+                    });
                 }
             }
             completion.call(());
@@ -1299,27 +1665,29 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:requestsBoundingBezierPathsForRange:inContext:completion:))]
         fn writingToolsCoordinator_requestsBoundingBezierPathsForRange_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
+            _c: &NSWritingToolsCoordinator,
             _range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn(NonNull<NSArray<NSBezierPath>>)>,
         ) {
-            let paths: Retained<NSArray<NSBezierPath>> =
-                if let Some(anchor) = self.ivars().view.load() {
-                    let path = NSBezierPath::bezierPathWithRect(anchor.bounds());
-                    NSArray::from_retained_slice(&[path])
-                } else {
-                    NSArray::new()
-                };
+            let paths = self
+                .ivars()
+                .view
+                .load()
+                .map_or_else(NSArray::new, |anchor| {
+                    NSArray::from_retained_slice(&[NSBezierPath::bezierPathWithRect(
+                        anchor.bounds(),
+                    )])
+                });
             completion.call((NonNull::from(&*paths),));
         }
 
         #[unsafe(method(writingToolsCoordinator:requestsUnderlinePathsForRange:inContext:completion:))]
         fn writingToolsCoordinator_requestsUnderlinePathsForRange_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
-            _range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _c: &NSWritingToolsCoordinator,
+            _r: NSRange,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn(NonNull<NSArray<NSBezierPath>>)>,
         ) {
             let empty: Retained<NSArray<NSBezierPath>> = NSArray::new();
@@ -1329,10 +1697,10 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:prepareForTextAnimation:forRange:inContext:completion:))]
         fn writingToolsCoordinator_prepareForTextAnimation_forRange_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
-            _text_animation: NSWritingToolsCoordinatorTextAnimation,
-            _range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _c: &NSWritingToolsCoordinator,
+            _a: NSWritingToolsCoordinatorTextAnimation,
+            _r: NSRange,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn()>,
         ) {
             completion.call(());
@@ -1341,10 +1709,10 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:requestsPreviewForTextAnimation:ofRange:inContext:completion:))]
         fn writingToolsCoordinator_requestsPreviewForTextAnimation_ofRange_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
-            _text_animation: NSWritingToolsCoordinatorTextAnimation,
-            _range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _c: &NSWritingToolsCoordinator,
+            _a: NSWritingToolsCoordinatorTextAnimation,
+            _r: NSRange,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn(*mut NSArray<NSTextPreview>)>,
         ) {
             completion.call((ptr::null_mut(),));
@@ -1353,9 +1721,9 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:requestsPreviewForRect:inContext:completion:))]
         fn writingToolsCoordinator_requestsPreviewForRect_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
+            _c: &NSWritingToolsCoordinator,
             _rect: NSRect,
-            _context: &NSWritingToolsCoordinatorContext,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn(*mut NSTextPreview)>,
         ) {
             completion.call((ptr::null_mut(),));
@@ -1364,10 +1732,10 @@ define_class!(
         #[unsafe(method(writingToolsCoordinator:finishTextAnimation:forRange:inContext:completion:))]
         fn writingToolsCoordinator_finishTextAnimation_forRange_inContext_completion(
             &self,
-            _coordinator: &NSWritingToolsCoordinator,
-            _text_animation: NSWritingToolsCoordinatorTextAnimation,
-            _range: NSRange,
-            _context: &NSWritingToolsCoordinatorContext,
+            _c: &NSWritingToolsCoordinator,
+            _a: NSWritingToolsCoordinatorTextAnimation,
+            _r: NSRange,
+            _ctx: &NSWritingToolsCoordinatorContext,
             completion: &DynBlock<dyn Fn()>,
         ) {
             completion.call(());
@@ -1387,6 +1755,19 @@ impl WritingToolsDelegate {
             view: Weak::from_retained(view),
         });
         unsafe { msg_send![super(this), init] }
+    }
+
+    fn with_input<R>(
+        &self,
+        f: impl FnOnce(&WeakEntity<TextInputState>, &mut App) -> Option<R>,
+    ) -> Option<R> {
+        let weak = self.ivars().active_input.borrow().clone()?;
+        self.ivars()
+            .window_cx
+            .clone()
+            .update(|_, cx| f(&weak, cx))
+            .ok()
+            .flatten()
     }
 }
 
@@ -1417,8 +1798,8 @@ impl WritingToolsAnchorView {
 
 unsafe extern "C-unwind" fn gpui_selection_anchor_rect(this: &NSView, _cmd: Sel) -> NSRect {
     let key = ptr::from_ref(this) as usize;
-    WRITING_TOOLS_ANCHOR_RECTS.with(|map| {
-        map.borrow()
+    WRITING_TOOLS_ANCHOR_RECTS.with(|m| {
+        m.borrow()
             .get(&key)
             .copied()
             .unwrap_or_else(|| this.bounds())
@@ -1442,21 +1823,24 @@ fn ensure_selection_anchor_rect(view: &NSView) {
     if cls.instance_method(sel!(selectionAnchorRect)).is_some() {
         return;
     }
-    let encoding = format!(
+    let Ok(types) = std::ffi::CString::new(format!(
         "{}{}{}",
         NSRect::ENCODING,
         <*mut AnyObject>::ENCODING,
         Sel::ENCODING
-    );
-    let Ok(types) = std::ffi::CString::new(encoding) else {
+    )) else {
         return;
     };
     let func: unsafe extern "C-unwind" fn(&NSView, Sel) -> NSRect = gpui_selection_anchor_rect;
     let imp: Imp = unsafe { std::mem::transmute(func) };
-    let cls_mut = (cls as *const AnyClass).cast_mut();
     unsafe {
-        ffi::class_addMethod(cls_mut, sel!(selectionAnchorRect), imp, types.as_ptr());
-    }
+        ffi::class_addMethod(
+            ptr::from_ref(cls).cast_mut(),
+            sel!(selectionAnchorRect),
+            imp,
+            types.as_ptr(),
+        )
+    };
 }
 
 fn set_anchor_rect(view: &NSView, rect: Option<NSRect>) -> bool {
@@ -1465,37 +1849,26 @@ fn set_anchor_rect(view: &NSView, rect: Option<NSRect>) -> bool {
         let mut guard = map.borrow_mut();
         let changed = guard.get(&key).copied() != rect;
         if changed {
-            if let Some(rect) = rect {
-                guard.insert(key, rect);
-            } else {
-                guard.remove(&key);
+            match rect {
+                Some(rect) => {
+                    guard.insert(key, rect);
+                }
+                None => {
+                    guard.remove(&key);
+                }
             }
         }
         changed
     })
 }
 
-struct WritingToolsEntry {
-    coordinator: Retained<NSWritingToolsCoordinator>,
-    delegate: Retained<WritingToolsDelegate>,
-    anchor: Retained<WritingToolsAnchorView>,
-    view: Retained<NSView>,
-}
-
-#[derive(Default)]
-struct WritingToolsCoordinators(HashMap<AnyWindowHandle, WritingToolsEntry>);
-impl Global for WritingToolsCoordinators {}
-
-// `NSPopover` caches `GPUIView.selectionAnchorRect` on presentation and only auto-tracks
-// window-space moves of `positioningView`, so internal GPUI scrolls must update `positioningRect`.
+// `NSPopover` caches `GPUIView.selectionAnchorRect` on presentation, so internal GPUI scrolls update `positioningRect`.
 fn writing_tools_popover(
     view: &NSView,
     coordinator: &NSWritingToolsCoordinator,
 ) -> Option<Retained<NSPopover>> {
-    let ns_window = view.window()?;
-    let children = ns_window.childWindows()?;
     let coord_ptr = ptr::from_ref(coordinator).cast::<AnyObject>();
-    for child in &children {
+    for child in &view.window()?.childWindows()? {
         let Some(vc) = child.contentViewController() else {
             continue;
         };
@@ -1510,9 +1883,7 @@ fn writing_tools_popover(
             continue;
         }
         let popover: Option<Retained<NSObject>> = unsafe { msg_send![&*vc, popover] };
-        if let Some(popover) = popover
-            && let Ok(popover) = popover.downcast::<NSPopover>()
-        {
+        if let Some(Ok(popover)) = popover.map(Retained::downcast::<NSPopover>) {
             return Some(popover);
         }
     }
@@ -1525,41 +1896,47 @@ pub fn update_writing_tools_bounds(
     content_mask: Bounds<Pixels>,
     cx: &App,
 ) {
-    if !available!(macos = 15.2) || !cx.has_global::<WritingToolsCoordinators>() {
+    if !available!(macos = 15.2) || !cx.has_global::<WindowHosts>() {
         return;
     }
-    let handle = Window::window_handle(window);
-    if let Some(entry) = cx.global::<WritingToolsCoordinators>().0.get(&handle)
-        && entry.view.writingToolsCoordinator().is_some()
-    {
-        let visible = bounds.intersect(&content_mask);
-        if visible.size.width <= gpui::px(0.0) || visible.size.height <= gpui::px(0.0) {
-            let transitioned_offscreen = set_anchor_rect(&entry.view, None);
-            // Coordinator state stays `Inactive` while the initial Writing Tools menu popover
-            // is open, so check for an active popover as well before stopping.
-            if entry.coordinator.state() != NSWritingToolsCoordinatorState::Inactive
-                || (transitioned_offscreen
-                    && writing_tools_popover(&entry.view, &entry.coordinator).is_some())
-            {
-                entry.coordinator.stopWritingTools();
-            }
-            return;
-        }
-        let rect = to_appkit_rect(&entry.view, bounds);
-        let visible_rect = to_appkit_rect(&entry.view, visible);
-        if entry.anchor.frame() != rect {
-            entry.anchor.setFrame(rect);
-        }
-        if !set_anchor_rect(&entry.view, Some(visible_rect)) {
-            return;
-        }
-        if let Some(popover) = writing_tools_popover(&entry.view, &entry.coordinator)
-            && popover.isShown()
-            && !popover.isDetached()
-            && popover.positioningRect() != visible_rect
+    let Some(host) = cx
+        .global::<WindowHosts>()
+        .0
+        .get(&Window::window_handle(window))
+    else {
+        return;
+    };
+    let Some(wt) = host
+        .writing_tools
+        .as_ref()
+        .filter(|_| host.view.writingToolsCoordinator().is_some())
+    else {
+        return;
+    };
+    let visible = bounds.intersect(&content_mask);
+    if visible.size.width <= gpui::px(0.0) || visible.size.height <= gpui::px(0.0) {
+        let offscreen = set_anchor_rect(&host.view, None);
+        if wt.coordinator.state() != NSWritingToolsCoordinatorState::Inactive
+            || (offscreen && writing_tools_popover(&host.view, &wt.coordinator).is_some())
         {
-            popover.setPositioningRect(visible_rect);
+            wt.coordinator.stopWritingTools();
         }
+        return;
+    }
+    let rect = to_appkit_rect(&host.view, bounds);
+    let visible_rect = to_appkit_rect(&host.view, visible);
+    if wt.anchor.frame() != rect {
+        wt.anchor.setFrame(rect);
+    }
+    if !set_anchor_rect(&host.view, Some(visible_rect)) {
+        return;
+    }
+    if let Some(popover) = writing_tools_popover(&host.view, &wt.coordinator)
+        && popover.isShown()
+        && !popover.isDetached()
+        && popover.positioningRect() != visible_rect
+    {
+        popover.setPositioningRect(visible_rect);
     }
 }
 
@@ -1572,118 +1949,139 @@ pub fn attach_writing_tools(
     if !available!(macos = 15.2) {
         return;
     }
-    let Some(mtm) = MainThreadMarker::new() else {
+    let Some(mtm) =
+        MainThreadMarker::new().filter(|&m| NSWritingToolsCoordinator::isWritingToolsAvailable(m))
+    else {
         return;
     };
-    if !NSWritingToolsCoordinator::isWritingToolsAvailable(mtm) {
-        return;
-    }
-    let Some(view) = gpui_view(window) else {
+    let window_cx = window.to_async(cx);
+    let Some(host) = ensure_window_host(window, cx) else {
         return;
     };
+    let view = host.view.clone();
     ensure_selection_anchor_rect(&view);
-    let handle = Window::window_handle(window);
-    let exists = cx
-        .try_global::<WritingToolsCoordinators>()
-        .is_some_and(|map| map.0.contains_key(&handle));
-
-    if !exists {
+    let wt = host.writing_tools.get_or_insert_with(|| {
         let anchor = WritingToolsAnchorView::new(mtm);
         view.addSubview(&anchor);
-        let anchor_as_view: Retained<NSView> = Retained::into_super(anchor.clone());
-        let delegate = WritingToolsDelegate::new(mtm, window.to_async(cx), &anchor_as_view);
-        let delegate_proto = ProtocolObject::from_ref(&*delegate);
+        let anchor_view: Retained<NSView> = Retained::into_super(anchor.clone());
+        let delegate = WritingToolsDelegate::new(mtm, window_cx, &anchor_view);
         let coordinator = NSWritingToolsCoordinator::initWithDelegate(
             mtm.alloc::<NSWritingToolsCoordinator>(),
-            Some(delegate_proto),
+            Some(ProtocolObject::from_ref(&*delegate)),
         );
         coordinator.setPreferredBehavior(NSWritingToolsBehavior::Limited);
-        coordinator.setEffectContainerView(Some(&anchor_as_view));
-        coordinator.setDecorationContainerView(Some(&anchor_as_view));
-        if cx.try_global::<WritingToolsCoordinators>().is_none() {
-            cx.on_window_closed(|cx, closed| {
-                cx.default_global::<WritingToolsCoordinators>()
-                    .0
-                    .retain(|handle, entry| {
-                        let open = handle.window_id() != closed;
-                        if !open {
-                            set_anchor_rect(&entry.view, None);
-                            if entry.coordinator.state() != NSWritingToolsCoordinatorState::Inactive
-                            {
-                                entry.coordinator.stopWritingTools();
-                            }
-                            entry.anchor.setWritingToolsCoordinator(None);
-                            entry.anchor.removeFromSuperview();
-                            entry.view.setWritingToolsCoordinator(None);
-                        }
-                        open
-                    });
-            })
-            .detach();
+        coordinator.setEffectContainerView(Some(&anchor_view));
+        coordinator.setDecorationContainerView(Some(&anchor_view));
+        WritingToolsState {
+            coordinator,
+            delegate,
+            anchor,
         }
-        cx.default_global::<WritingToolsCoordinators>().0.insert(
-            handle,
-            WritingToolsEntry {
-                coordinator,
-                delegate,
-                anchor,
-                view: view.clone(),
-            },
-        );
+    });
+    if unsafe { wt.anchor.superview() }.is_none() {
+        view.addSubview(&wt.anchor);
     }
-
-    if let Some(entry) = cx
-        .default_global::<WritingToolsCoordinators>()
-        .0
-        .get(&handle)
-    {
-        if unsafe { entry.anchor.superview() }.is_none() {
-            view.addSubview(&entry.anchor);
+    if let Some(bounds) = bounds {
+        let rect = to_appkit_rect(&view, bounds);
+        if wt.anchor.frame() != rect {
+            wt.anchor.setFrame(rect);
         }
-        if let Some(bounds) = bounds {
-            let rect = to_appkit_rect(&view, bounds);
-            if entry.anchor.frame() != rect {
-                entry.anchor.setFrame(rect);
-            }
-            set_anchor_rect(&view, Some(rect));
-        } else {
-            set_anchor_rect(&view, None);
-        }
-        entry.delegate.ivars().active_input.replace(Some(input));
-        entry.anchor.setWritingToolsCoordinator(None);
-        view.setWritingToolsCoordinator(Some(&entry.coordinator));
+        set_anchor_rect(&view, Some(rect));
+    } else {
+        set_anchor_rect(&view, None);
     }
+    wt.delegate.ivars().active_input.replace(Some(input));
+    wt.anchor.setWritingToolsCoordinator(None);
+    view.setWritingToolsCoordinator(Some(&wt.coordinator));
 }
 
 pub fn detach_writing_tools(window: &Window, input: &WeakEntity<TextInputState>, cx: &mut App) {
-    if !available!(macos = 15.2) || !cx.has_global::<WritingToolsCoordinators>() {
+    if !available!(macos = 15.2) || !cx.has_global::<WindowHosts>() {
         return;
     }
-    let handle = Window::window_handle(window);
-    if let Some(entry) = cx.global::<WritingToolsCoordinators>().0.get(&handle) {
-        if entry.delegate.ivars().active_input.borrow().as_ref() != Some(input) {
-            return;
-        }
-        entry.delegate.ivars().active_input.replace(None);
-        set_anchor_rect(&entry.view, None);
-        if entry.coordinator.state() != NSWritingToolsCoordinatorState::Inactive {
-            entry.coordinator.stopWritingTools();
-        }
-        entry.anchor.setWritingToolsCoordinator(None);
-        entry.view.setWritingToolsCoordinator(None);
+    let Some(host) = cx
+        .global::<WindowHosts>()
+        .0
+        .get(&Window::window_handle(window))
+    else {
+        return;
+    };
+    let Some(wt) = host.writing_tools.as_ref() else {
+        return;
+    };
+    if wt.delegate.ivars().active_input.borrow().as_ref() != Some(input) {
+        return;
     }
+    wt.delegate.ivars().active_input.replace(None);
+    set_anchor_rect(&host.view, None);
+    if wt.coordinator.state() != NSWritingToolsCoordinatorState::Inactive {
+        wt.coordinator.stopWritingTools();
+    }
+    wt.anchor.setWritingToolsCoordinator(None);
+    host.view.setWritingToolsCoordinator(None);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{appkit_localized, localized_lookup_title};
+    use super::{SpellDocument, TextCheckingOptions, appkit_localized, localized_lookup_title};
 
     #[test]
     fn system_localized_menu_titles_are_non_empty() {
         assert!(!appkit_localized("Select All", "MenuCommands").is_empty());
         assert!(!appkit_localized("Delete", "MenuCommands").is_empty());
+        assert!(!appkit_localized("Ignore Spelling", "MenuCommands").is_empty());
+        assert!(!appkit_localized("Learn Spelling", "MenuCommands").is_empty());
         assert!(!appkit_localized("Show Writing Tools", "WritingTools").is_empty());
-        let lookup = localized_lookup_title("Cap");
-        assert!(lookup.contains("Cap"));
+        assert!(localized_lookup_title("Cap").contains("Cap"));
+    }
+
+    #[test]
+    fn spell_document_flags_misspelled_word_and_respects_ignore() {
+        let doc = SpellDocument::new();
+        let text = "Hello wrold";
+        assert_eq!(doc.misspelled_ranges(text), vec![6..11]);
+        let target = doc.spelling_target(text, 6..11).expect("misspelled target");
+        assert!(target.misspelled);
+        assert!(
+            target
+                .guesses
+                .iter()
+                .any(|g| g.eq_ignore_ascii_case("world"))
+        );
+        doc.ignore_word("wrold");
+        assert!(doc.misspelled_ranges(text).is_empty());
+    }
+
+    #[test]
+    fn spell_document_autocorrects_and_substitutes_dashes_and_quotes() {
+        let doc = SpellDocument::new();
+        let all_on = TextCheckingOptions {
+            spell_check: true,
+            auto_correct: true,
+            smart_quotes: true,
+            smart_dashes: true,
+            text_replacement: true,
+        };
+        let corr = doc
+            .check_replacement("teh ", 0..4, 4, " ", all_on)
+            .expect("autocorrect");
+        assert_eq!(
+            (
+                corr.range,
+                corr.original.as_str(),
+                corr.replacement.to_lowercase().as_str(),
+                corr.is_autocorrect
+            ),
+            (0..3, "teh", "the", true)
+        );
+        let dash = doc
+            .check_replacement("wait--", 0..6, 6, "-", all_on)
+            .expect("em-dash");
+        assert_eq!((dash.range, dash.replacement.as_str()), (4..6, "—"));
+        let quote = doc
+            .check_replacement("\"hello", 0..1, 1, "\"", all_on)
+            .expect("smart quote");
+        assert_eq!(quote.range, 0..1);
+        assert_ne!(quote.replacement, "\"");
     }
 }

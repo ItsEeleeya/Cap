@@ -337,6 +337,7 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSMenuItemBadge",
     "NSSharingService",
     "NSSpeechSynthesizer",
+    "NSSpellChecker",
     "NSText",
     "NSTextInsertionIndicator",
     "NSTextView",
@@ -350,6 +351,7 @@ objc2-app-kit = { version = "0.3.2", features = [
     "NSVisualEffectView",
     "NSWorkspace",
     "NSAccessibility",
+    "block2",
 ] }
 objc2-quartz-core = { version = "0.3.2", features = [
     "CALayer",
@@ -368,8 +370,10 @@ objc2-foundation = { version = "0.3.2", features = [
     "NSError",
     "NSNotification",
     "NSOperation",
+    "NSOrthography",
     "NSRange",
     "NSString",
+    "NSTextCheckingResult",
     "NSUndoManager",
     "NSURL",
     "NSUUID",
