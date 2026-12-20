@@ -351,10 +351,10 @@ impl RenderOnce for Toggle {
         let label_vis = (1.0 - bloom).clamp(0.0, 1.0);
         let on_label_alpha = (frame.track_color_t * label_vis).clamp(0.0, 1.0);
         let off_label_alpha = ((1.0 - frame.track_color_t) * label_vis).clamp(0.0, 1.0);
-        let on_mark_w = (1.75 * label_scale).max(1.5);
-        let on_mark_h = 8.5 * label_scale;
-        let off_ring_d = 7.8 * label_scale;
-        let off_ring_border = (1.75 * label_scale).max(1.5);
+        let on_mark_w = (2.5 * label_scale).max(2.0);
+        let on_mark_h = 9.0 * label_scale;
+        let off_ring_d = 8.4 * label_scale;
+        let off_ring_border = (2.25 * label_scale).max(1.75);
         let off_ring_color: Hsla = if dark {
             gpui::hsla(0., 0., 1., 0.36 * off_label_alpha)
         } else {
@@ -428,7 +428,7 @@ impl RenderOnce for Toggle {
                         .w(px(on_mark_w))
                         .h(px(on_mark_h))
                         .rounded_full()
-                        .bg(gpui::hsla(0., 0., 1., 0.85 * on_label_alpha)),
+                        .bg(gpui::hsla(0., 0., 1., 0.95 * on_label_alpha)),
                 )
             })
             .when(show_on_off_labels && off_label_alpha > 0.01, |this| {
