@@ -757,6 +757,7 @@ pub struct SwitchMotionState {
     pub dragging: bool,
     just_ended_drag: bool,
     local_interaction: bool,
+    pending_local_tap: bool,
     press_x: f32,
     press_at: Instant,
     grab_offset_x: f32,
@@ -800,6 +801,7 @@ impl Default for SwitchMotionState {
             dragging: false,
             just_ended_drag: false,
             local_interaction: false,
+            pending_local_tap: false,
             press_x: 0.0,
             press_at: now,
             grab_offset_x: 0.0,
@@ -909,6 +911,7 @@ impl SwitchMotionState {
         self.dragging = false;
         self.just_ended_drag = false;
         self.local_interaction = true;
+        self.pending_local_tap = false;
         self.press_x = pointer_x;
         self.press_at = now;
         let half = (thumb_w * 0.5).max(1.0);
@@ -1062,10 +1065,13 @@ impl SwitchMotionState {
                 && velocity.abs() <= SWITCH_FLICK_VELOCITY * zoom)
         {
             self.just_ended_drag = false;
+            self.pending_local_tap = true;
             self.drag_midpoint_haptic_fired = false;
             self.deflate_bloom(tuning.switch_total_bloom_secs);
             return SwitchReleaseOutcome::Tap;
         }
+
+        self.pending_local_tap = false;
 
         let target_checked = if velocity.abs() > SWITCH_FLICK_VELOCITY * zoom {
             velocity > 0.0
@@ -1098,6 +1104,7 @@ impl SwitchMotionState {
         self.pressed = false;
         self.dragging = false;
         self.just_ended_drag = false;
+        self.pending_local_tap = false;
         self.last_tick = now;
         self.settle_overshoot();
         self.deflate_bloom(tuning.switch_total_bloom_secs);
@@ -1150,6 +1157,7 @@ impl SwitchMotionState {
         if let Some(prev) = self.drawn_checked {
             if prev != checked && !self.dragging {
                 let just_ended_drag = self.just_ended_drag;
+                let is_local_tap = std::mem::take(&mut self.pending_local_tap);
                 self.just_ended_drag = false;
                 if reduce_motion {
                     self.position = target_pos;
@@ -1158,10 +1166,11 @@ impl SwitchMotionState {
                     self.travel_t = 1.0;
                     self.bloom_progress = 0.0;
                     self.bloom_animating = false;
+                    self.local_interaction = false;
                     self.jelly.jump(target_pos);
                 } else {
                     self.start_travel(target_pos, just_ended_drag, tuning);
-                    if self.local_interaction && !just_ended_drag && !hold_lifted {
+                    if is_local_tap && !just_ended_drag && !hold_lifted {
                         if self.bloom_progress >= 0.99 {
                             self.bloom_progress = 0.0;
                         }
@@ -1176,12 +1185,18 @@ impl SwitchMotionState {
                             (0.32 * pos_dist).clamp(0.18, 0.32)
                         };
                         self.animate_bloom_to(1.0, dur, Curve::LINEAR);
-                    } else if !self.local_interaction {
+                    } else if !just_ended_drag {
+                        self.local_interaction = false;
+                        self.bloom_progress = 0.0;
+                        self.bloom_animating = false;
                         self.jelly.jump(target_pos);
                     }
                 }
             } else if !self.dragging {
                 self.just_ended_drag = false;
+                if !self.pressed {
+                    self.pending_local_tap = false;
+                }
             }
         } else {
             self.position = target_pos;
