@@ -4043,6 +4043,12 @@ impl Element for TextBody {
         }
 
         if self.multi_line && !self.disabled {
+            platform_text_input::register_multiline_text_bounds(
+                window,
+                self.state.entity_id(),
+                bounds,
+                cx,
+            );
             let mods = window.modifiers();
             let alt_cursor = (mods.alt && !mods.shift && !mods.platform && !mods.control)
                 || self.state.read(cx).is_rectangular_drag();

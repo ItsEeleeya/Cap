@@ -15,23 +15,23 @@ use gpui::{
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
 use objc2::{
-    AnyThread, ClassType, DefinedClass, Encode, MainThreadOnly, available, define_class, ffi,
-    msg_send, sel,
+    AnyThread, ClassType, DefinedClass, Encode, MainThreadOnly, available, class, define_class,
+    ffi, msg_send, sel,
 };
 use objc2_app_kit::{
     NSAppearanceCustomization, NSApplication, NSBezierPath, NSColor, NSColorSpace,
-    NSCorrectionIndicatorType, NSCorrectionResponse, NSFont, NSFontAttributeName, NSFontWeight,
-    NSFontWeightBlack, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightLight, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSFontWeightThin, NSFontWeightUltraLight, NSImage,
-    NSMenu, NSMenuItem, NSMenuItemValidation, NSPasteboard, NSPasteboardType,
-    NSPasteboardTypeString, NSPopover, NSSharingServicePicker, NSSpeechSynthesizer, NSSpellChecker,
-    NSTextInsertionIndicator, NSTextInsertionIndicatorAutomaticModeOptions,
-    NSTextInsertionIndicatorDisplayMode, NSTextPreview, NSTextView, NSView, NSWindowOrderingMode,
-    NSWritingToolsBehavior, NSWritingToolsCoordinator,
-    NSWritingToolsCoordinatorAnimationParameters, NSWritingToolsCoordinatorContext,
-    NSWritingToolsCoordinatorContextScope, NSWritingToolsCoordinatorDelegate,
-    NSWritingToolsCoordinatorState, NSWritingToolsCoordinatorTextAnimation,
-    NSWritingToolsCoordinatorTextReplacementReason,
+    NSCorrectionIndicatorType, NSCorrectionResponse, NSEvent, NSEventMask, NSEventModifierFlags,
+    NSFont, NSFontAttributeName, NSFontWeight, NSFontWeightBlack, NSFontWeightBold,
+    NSFontWeightHeavy, NSFontWeightLight, NSFontWeightMedium, NSFontWeightRegular,
+    NSFontWeightSemibold, NSFontWeightThin, NSFontWeightUltraLight, NSImage, NSMenu, NSMenuItem,
+    NSMenuItemValidation, NSPasteboard, NSPasteboardType, NSPasteboardTypeString, NSPopover,
+    NSSharingServicePicker, NSSpeechSynthesizer, NSSpellChecker, NSTextInsertionIndicator,
+    NSTextInsertionIndicatorAutomaticModeOptions, NSTextInsertionIndicatorDisplayMode,
+    NSTextPreview, NSTextView, NSView, NSWindowOrderingMode, NSWritingToolsBehavior,
+    NSWritingToolsCoordinator, NSWritingToolsCoordinatorAnimationParameters,
+    NSWritingToolsCoordinatorContext, NSWritingToolsCoordinatorContextScope,
+    NSWritingToolsCoordinatorDelegate, NSWritingToolsCoordinatorState,
+    NSWritingToolsCoordinatorTextAnimation, NSWritingToolsCoordinatorTextReplacementReason,
 };
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSBundle, NSDictionary,
@@ -159,10 +159,15 @@ struct WindowHost {
     caret: Option<CaretState>,
     services: Option<Retained<ServicesMenuView>>,
     writing_tools: Option<WritingToolsState>,
+    multiline_rects: Rc<RefCell<HashMap<EntityId, NSRect>>>,
+    alt_cursor_monitor: Option<Retained<AnyObject>>,
 }
 
 impl WindowHost {
     fn teardown(&self) {
+        if let Some(monitor) = &self.alt_cursor_monitor {
+            unsafe { NSEvent::removeMonitor(monitor) };
+        }
         if let Some(caret) = &self.caret {
             caret.indicator.removeFromSuperview();
         }
@@ -209,10 +214,69 @@ fn ensure_window_host<'a>(window: &Window, cx: &'a mut App) -> Option<&'a mut Wi
                 caret: None,
                 services: None,
                 writing_tools: None,
+                multiline_rects: Rc::new(RefCell::new(HashMap::new())),
+                alt_cursor_monitor: None,
             },
         );
     }
     hosts.get_mut(&handle)
+}
+
+pub fn register_multiline_text_bounds(
+    window: &Window,
+    id: EntityId,
+    bounds: Bounds<Pixels>,
+    cx: &mut App,
+) {
+    let Some(host) = ensure_window_host(window, cx) else {
+        return;
+    };
+    let rect = to_appkit_rect(&host.view, bounds);
+    host.multiline_rects.borrow_mut().insert(id, rect);
+    if host.alt_cursor_monitor.is_none() {
+        let view_weak = Weak::from_retained(&host.view);
+        let rects = host.multiline_rects.clone();
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+            let ev = unsafe { event.as_ref() };
+            if let Some(view) = view_weak.load()
+                && let Some(ns_win) = view.window()
+                && ns_win.isKeyWindow()
+            {
+                let loc = ns_win.mouseLocationOutsideOfEventStream();
+                let pt = view.convertPoint_fromView(loc, None);
+                let inside = rects.borrow().values().any(|r| {
+                    pt.x >= r.origin.x
+                        && pt.x <= r.origin.x + r.size.width
+                        && pt.y >= r.origin.y
+                        && pt.y <= r.origin.y + r.size.height
+                });
+                if inside {
+                    let flags = ev.modifierFlags();
+                    let alt_only = flags.contains(NSEventModifierFlags::Option)
+                        && !flags.contains(NSEventModifierFlags::Shift)
+                        && !flags.contains(NSEventModifierFlags::Command)
+                        && !flags.contains(NSEventModifierFlags::Control);
+                    unsafe {
+                        let cursor: *mut AnyObject = if alt_only {
+                            msg_send![class!(NSCursor), crosshairCursor]
+                        } else {
+                            msg_send![class!(NSCursor), IBeamCursor]
+                        };
+                        if !cursor.is_null() {
+                            let _: () = msg_send![cursor, set];
+                        }
+                    }
+                }
+            }
+            event.as_ptr()
+        });
+        host.alt_cursor_monitor = unsafe {
+            NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                NSEventMask::FlagsChanged,
+                &handler,
+            )
+        };
+    }
 }
 
 pub fn show_native_caret(

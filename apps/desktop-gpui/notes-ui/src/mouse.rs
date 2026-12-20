@@ -4,7 +4,7 @@ use gpui::{
     Point, ScrollWheelEvent, Window, point, px,
 };
 
-use crate::editor::{ContextMenu, Drag, DragUnit, NotesEditor, NotesEvent};
+use crate::editor::{ContextMenu, Drag, DragUnit, NotesEditor, NotesEvent, RectSelection};
 use crate::layout;
 use crate::native::{
     ContextAction, ContextMenuExtra, ContextMenuState, CorrectionResponse, LookupTarget,
@@ -186,7 +186,22 @@ impl NotesEditor {
                 self.goal_x = None;
                 let drag = match event.click_count {
                     0 | 1 => {
-                        if event.modifiers.shift {
+                        if cfg!(target_os = "macos")
+                            && event.modifiers.alt
+                            && !event.modifiers.shift
+                            && !event.modifiers.platform
+                            && !event.modifiers.control
+                            && let Some(doc_pt) = self.doc_point(event.position)
+                        {
+                            self.editor.set_selection(Selection::caret(hit.pos));
+                            self.rect_selection =
+                                Some(self.compute_rect_selection(doc_pt, doc_pt, window));
+                            Drag {
+                                unit: DragUnit::Rect(doc_pt),
+                                anchor: (hit.pos, hit.pos),
+                            }
+                        } else if event.modifiers.shift {
+                            self.rect_selection = None;
                             self.editor.extend_to(hit.pos);
                             let anchor = self.editor.selection().anchor;
                             Drag {
@@ -194,6 +209,7 @@ impl NotesEditor {
                                 anchor: (anchor, anchor),
                             }
                         } else {
+                            self.rect_selection = None;
                             self.editor.set_selection(Selection::caret(hit.pos));
                             self.upstream = hit.upstream;
                             Drag {
@@ -203,6 +219,7 @@ impl NotesEditor {
                         }
                     }
                     2 => {
+                        self.rect_selection = None;
                         self.editor.select_word_at(hit.pos);
                         let selection = self.editor.selection();
                         Drag {
@@ -211,6 +228,7 @@ impl NotesEditor {
                         }
                     }
                     _ => {
+                        self.rect_selection = None;
                         self.editor.select_block_at(hit.pos);
                         let selection = self.editor.selection();
                         Drag {
@@ -472,6 +490,15 @@ impl NotesEditor {
                 .y
                 .clamp(bounds.top() + px(1.), bounds.bottom() - px(1.)),
         };
+        if let DragUnit::Rect(anchor) = drag.unit {
+            let Some(head) = self.doc_point(clamped) else {
+                return false;
+            };
+            let next = self.compute_rect_selection(anchor, head, window);
+            let changed = self.rect_selection.as_ref() != Some(&next);
+            self.rect_selection = Some(next);
+            return changed;
+        }
         let hit = self.hit_test(clamped, window);
         let doc = self.editor.document();
         let selection = match drag.unit {
@@ -493,6 +520,7 @@ impl NotesEditor {
                     Selection::new(drag.anchor.0, end.max(drag.anchor.1))
                 }
             }
+            DragUnit::Rect(_) => unreachable!(),
         };
         let changed = selection != self.editor.selection();
         self.editor.set_selection(selection);
@@ -693,6 +721,75 @@ impl NotesEditor {
             store.autoscroll = None;
         }
         self.note_scroll(cx);
+    }
+
+    fn doc_point(&self, position: Point<Pixels>) -> Option<Point<f32>> {
+        let store = self.store.borrow();
+        let geometry = store.geometry?;
+        Some(Point::new(
+            f32::from(position.x) - geometry.column_left,
+            f32::from(position.y - geometry.bounds.top()) + store.scroll_y() - store.top_padding(),
+        ))
+    }
+
+    fn compute_rect_selection(
+        &mut self,
+        anchor: Point<f32>,
+        head: Point<f32>,
+        window: &mut Window,
+    ) -> RectSelection {
+        let min_x = anchor.x.min(head.x);
+        let max_x = anchor.x.max(head.x);
+        let min_y = anchor.y.min(head.y);
+        let max_y = anchor.y.max(head.y);
+        let block_count = self.editor.document().blocks.len();
+        let mut slices = Vec::new();
+        for idx in 0..block_count {
+            let (block_top, gap, inset, pad_top) = {
+                let store = self.store.borrow();
+                let block = &self.editor.document().blocks[idx];
+                if block.kind.is_rule() {
+                    continue;
+                }
+                let m = layout::metrics(block, &self.theme);
+                (
+                    store.heights.prefix(idx),
+                    store.gap_of(self.editor.document(), idx, &self.theme),
+                    m.inset,
+                    m.pad_top,
+                )
+            };
+            let text_top = block_top + gap + pad_top;
+            let row_slices = self.with_layout(idx, window, |layout| {
+                let mut out = Vec::new();
+                for (row_idx, row) in layout.rows.iter().enumerate() {
+                    let row_top = text_top + row.top;
+                    let row_bottom = row_top + layout.metrics.line_height;
+                    if row_bottom < min_y || row_top > max_y {
+                        continue;
+                    }
+                    let (vstart, _) = layout.hit_row(row_idx, min_x - inset);
+                    let (vend, _) = layout.hit_row(row_idx, max_x - inset);
+                    let start = layout.to_real(vstart);
+                    let end = layout.to_real(vend);
+                    let (s, e) = if start <= end {
+                        (start, end)
+                    } else {
+                        (end, start)
+                    };
+                    out.push((idx, s..e));
+                }
+                out
+            });
+            if let Some(mut rows) = row_slices {
+                slices.append(&mut rows);
+            }
+        }
+        RectSelection {
+            anchor,
+            head,
+            slices,
+        }
     }
 }
 

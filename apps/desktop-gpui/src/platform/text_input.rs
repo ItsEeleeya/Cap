@@ -261,11 +261,19 @@ mod imp {
         _cx: &App,
     ) {
     }
+
+    pub fn register_multiline_text_bounds(
+        _window: &Window,
+        _id: EntityId,
+        _bounds: Bounds<Pixels>,
+        _cx: &mut App,
+    ) {
+    }
 }
 
 pub use imp::{
     SpellDocument, attach_writing_tools, default_text_checking_options, detach_writing_tools,
-    dismiss_correction_indicator, hide_native_caret, show_correction_indicator, show_lookup,
-    show_native_caret, show_text_context_menu, system_accent_color, system_selection_color,
-    update_writing_tools_bounds,
+    dismiss_correction_indicator, hide_native_caret, register_multiline_text_bounds,
+    show_correction_indicator, show_lookup, show_native_caret, show_text_context_menu,
+    system_accent_color, system_selection_color, update_writing_tools_bounds,
 };

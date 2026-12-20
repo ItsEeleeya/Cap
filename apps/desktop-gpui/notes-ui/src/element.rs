@@ -1141,11 +1141,43 @@ impl Element for NotesElement {
                 theme.ink_alpha(0.10)
             };
 
+        if let Some(rect_sel) = this.rect_selection.as_ref() {
+            for (block_idx, range) in &rect_sel.slices {
+                if range.is_empty() {
+                    continue;
+                }
+                let Some(p) = painted.iter().find(|p| p.index == *block_idx) else {
+                    continue;
+                };
+                let Some(layout) = store.slots[*block_idx].layout.as_ref() else {
+                    continue;
+                };
+                let vstart = layout.to_virtual(range.start);
+                let vend = layout.to_virtual(range.end);
+                for (x0, y0, x1, y1) in layout.range_rects(vstart..vend) {
+                    under.push(fill(
+                        rect(
+                            p.text_left + x0,
+                            p.text_top + y0,
+                            p.text_left + x1,
+                            p.text_top + y1,
+                        ),
+                        selection_color,
+                    ));
+                }
+            }
+        }
+
+        let has_rect_sel = this
+            .rect_selection
+            .as_ref()
+            .is_some_and(|r| r.slices.iter().any(|(_, range)| !range.is_empty()));
         let mut caret_quad = None;
         let mut caret_bounds = None;
         let show_caret = focused
             && active
             && !this.read_only
+            && !has_rect_sel
             && (selection.is_collapsed() || this.composition.is_some())
             && doc
                 .blocks
@@ -1353,6 +1385,17 @@ impl Element for NotesElement {
             }
         }
 
+        let mods = window.modifiers();
+        let alt_cursor = cfg!(target_os = "macos")
+            && !this.read_only
+            && ((mods.alt && !mods.shift && !mods.platform && !mods.control)
+                || matches!(
+                    this.drag,
+                    Some(crate::editor::Drag {
+                        unit: crate::editor::DragUnit::Rect(_),
+                        ..
+                    })
+                ));
         let cursor = if this.hover.scrollbar {
             CursorStyle::Arrow
         } else if this.hover.checkbox.is_some()
@@ -1360,6 +1403,8 @@ impl Element for NotesElement {
             || this.source_hover.is_some_and(|h| h.on_label)
         {
             CursorStyle::PointingHand
+        } else if alt_cursor {
+            CursorStyle::Crosshair
         } else {
             CursorStyle::IBeam
         };
@@ -1502,7 +1547,13 @@ impl Element for NotesElement {
                     window.paint_path(path, color);
                 }
             }
-            let native_host = self.view.read(cx).native_host.clone();
+            let (native_host, read_only) = {
+                let view = self.view.read(cx);
+                (view.native_host.clone(), view.read_only)
+            };
+            if !read_only && let Some(host) = native_host.as_ref() {
+                host.register_multiline_text_bounds(window, self.view.entity_id(), bounds, cx);
+            }
             if let Some(cb) = frame.caret_bounds.take() {
                 let painted_natively = native_host.as_ref().is_some_and(|host| {
                     host.show_native_caret(window, cb, window.content_mask().bounds, cx)

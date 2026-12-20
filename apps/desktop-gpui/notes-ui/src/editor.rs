@@ -101,17 +101,25 @@ impl Composition {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum DragUnit {
     Char,
     Word,
     Block,
+    Rect(Point<f32>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Drag {
     pub unit: DragUnit,
     pub anchor: (Pos, Pos),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RectSelection {
+    pub anchor: Point<f32>,
+    pub head: Point<f32>,
+    pub slices: Vec<(usize, Range<usize>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -341,6 +349,7 @@ pub struct NotesEditor {
     pub(crate) upstream: bool,
     pub(crate) composition: Option<Composition>,
     pub(crate) drag: Option<Drag>,
+    pub(crate) rect_selection: Option<RectSelection>,
     pub(crate) slash: Option<Slash>,
     pub(crate) mention: Option<Mention>,
     pub(crate) link_edit: Option<LinkEdit>,
@@ -441,6 +450,7 @@ impl NotesEditor {
             upstream: false,
             composition: None,
             drag: None,
+            rect_selection: None,
             slash: None,
             mention: None,
             link_edit: None,
@@ -625,6 +635,59 @@ impl NotesEditor {
         self.after_edit(change, before, true, cx);
     }
 
+    pub(crate) fn rect_selected_text(&self) -> Option<String> {
+        let rect = self.rect_selection.as_ref()?;
+        if rect.slices.is_empty() || rect.slices.iter().all(|(_, r)| r.is_empty()) {
+            return None;
+        }
+        let doc = self.editor.document();
+        let parts: Vec<&str> = rect
+            .slices
+            .iter()
+            .filter_map(|(block, range)| {
+                doc.blocks
+                    .get(*block)
+                    .and_then(|b| b.text.get(range.clone()))
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    }
+
+    pub(crate) fn replace_rect_selection(
+        &mut self,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(rect) = self.rect_selection.take() else {
+            return false;
+        };
+        if self.read_only || rect.slices.is_empty() {
+            return false;
+        }
+        let before = self.editor.selection();
+        let mut last_change = Change::default();
+        for (block, range) in rect.slices.into_iter().rev() {
+            self.editor.set_selection(Selection::new(
+                Pos::new(block, range.start),
+                Pos::new(block, range.end),
+            ));
+            let change = if replacement.is_empty() {
+                self.editor.delete_selection()
+            } else {
+                self.editor.insert_text(replacement)
+            };
+            if change.changed() {
+                last_change = change;
+            }
+        }
+        if last_change.changed() {
+            self.after_edit(last_change, before, true, cx);
+        } else {
+            cx.notify();
+        }
+        true
+    }
+
     pub(crate) fn insert_typed_with_window(
         &mut self,
         text: &str,
@@ -636,6 +699,9 @@ impl NotesEditor {
         }
         if let Some(host) = self.native_host.as_ref() {
             host.dismiss_correction_indicator(window);
+        }
+        if self.replace_rect_selection(text, cx) {
+            return;
         }
         let before = self.editor.selection();
         let change = self.editor.insert_text(text);

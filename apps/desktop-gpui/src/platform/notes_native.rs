@@ -304,6 +304,16 @@ impl NotesNativeHost for PlatformNotesHost {
     ) {
         platform_ti::update_writing_tools_bounds(window, bounds, content_mask, cx);
     }
+
+    fn register_multiline_text_bounds(
+        &self,
+        window: &Window,
+        id: EntityId,
+        bounds: Bounds<Pixels>,
+        cx: &mut App,
+    ) {
+        platform_ti::register_multiline_text_bounds(window, id, bounds, cx);
+    }
 }
 
 pub fn notes_native_host() -> Rc<dyn NotesNativeHost> {

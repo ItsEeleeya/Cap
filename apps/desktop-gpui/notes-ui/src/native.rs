@@ -217,4 +217,13 @@ pub trait NotesNativeHost: 'static {
         _cx: &App,
     ) {
     }
+
+    fn register_multiline_text_bounds(
+        &self,
+        _window: &Window,
+        _id: EntityId,
+        _bounds: Bounds<Pixels>,
+        _cx: &mut App,
+    ) {
+    }
 }
