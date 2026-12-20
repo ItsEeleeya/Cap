@@ -237,6 +237,504 @@ pub fn jelly_scales(velocity: f32, max_distortion: f32, velocity_scale: f32) -> 
     jelly_scales_axes(velocity, max_distortion, velocity_scale, 0.34, 0.28)
 }
 
+pub fn slider_jelly_scales_axes(
+    velocity: f32,
+    max_distortion: f32,
+    velocity_scale: f32,
+    main_axis: f32,
+    cross_axis: f32,
+) -> (f32, f32) {
+    let speed = velocity.abs();
+    if !speed.is_finite() || speed < 1e-4 {
+        return (1.0, 1.0);
+    }
+    let factor =
+        (speed / velocity_scale.max(0.05)).clamp(0.0, 1.0) * max_distortion.clamp(0.0, 1.0);
+    let scale_x = (1.0 + factor * main_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
+    let scale_y = (1.0 - factor * cross_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
+    (scale_x, scale_y)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IndicatorJellyPhysics {
+    pub enabled: bool,
+    pub travel_stretch: f32,
+    pub travel_stretch_duration: f32,
+    pub travel_stretch_bounce: f32,
+    pub travel_stretch_hold: f32,
+    pub travel_stretch_relax_duration: f32,
+    pub travel_thinning: f32,
+    pub travel_flatten: f32,
+    pub travel_flatten_duration: f32,
+    pub travel_flatten_hold: f32,
+    pub travel_flatten_relax_duration: f32,
+    pub trailing_duration: f32,
+    pub trailing_bounce: f32,
+    pub squish_anchor: f32,
+    pub compression_bulge: f32,
+    pub max_compression: f32,
+    pub drag_trailing_duration: f32,
+    pub max_drag_stretch: f32,
+    pub drag_thinning: f32,
+}
+
+impl IndicatorJellyPhysics {
+    pub const NATIVE: Self = Self {
+        enabled: true,
+        travel_stretch: 0.19,
+        travel_stretch_duration: 0.410,
+        travel_stretch_bounce: 0.15,
+        travel_stretch_hold: 0.120,
+        travel_stretch_relax_duration: 0.325,
+        travel_thinning: 0.55,
+        travel_flatten: 0.04,
+        travel_flatten_duration: 0.350,
+        travel_flatten_hold: 0.280,
+        travel_flatten_relax_duration: 0.200,
+        trailing_duration: 0.660,
+        trailing_bounce: 0.31,
+        squish_anchor: 0.95,
+        compression_bulge: 1.15,
+        max_compression: 0.40,
+        drag_trailing_duration: 0.140,
+        max_drag_stretch: 0.12,
+        drag_thinning: 0.65,
+    };
+
+    pub fn from_tuning(tuning: &GlassControlsTuning) -> Self {
+        let scale = tuning.segmented_jelly_distortion.clamp(0.0, 2.0);
+        Self {
+            enabled: tuning.elastic_physics && scale > 1e-4,
+            travel_stretch: tuning.segmented_jelly_travel_pulse.max(0.0) * scale,
+            travel_stretch_duration: tuning.segmented_jelly_launch_secs.max(0.04),
+            travel_stretch_hold: tuning.segmented_jelly_hold_secs.max(0.0),
+            travel_thinning: tuning.segmented_jelly_cross_axis.clamp(0.0, 2.0),
+            travel_flatten: Self::NATIVE.travel_flatten * scale,
+            trailing_duration: tuning.segmented_jelly_response.max(0.06),
+            trailing_bounce: tuning.segmented_jelly_bounce.clamp(-0.95, 0.95),
+            compression_bulge: tuning.segmented_jelly_landing_kick.max(0.0),
+            max_compression: (Self::NATIVE.max_compression * scale).clamp(0.0, 0.9),
+            drag_trailing_duration: tuning.segmented_jelly_velocity_scale.clamp(0.03, 1.0),
+            max_drag_stretch: tuning.segmented_jelly_main_axis.max(0.0) * scale,
+            ..Self::NATIVE
+        }
+    }
+}
+
+impl Default for IndicatorJellyPhysics {
+    fn default() -> Self {
+        Self::NATIVE
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IndicatorJelly {
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub offset_x: f32,
+}
+
+impl IndicatorJelly {
+    pub const IDENTITY: Self = Self {
+        scale_x: 1.0,
+        scale_y: 1.0,
+        offset_x: 0.0,
+    };
+
+    fn soft_limit(x: f32, cap: f32) -> f32 {
+        if cap <= 0.0 {
+            return 0.0;
+        }
+        let e = (-2.0 * x / cap).exp();
+        cap * (1.0 - e) / (1.0 + e)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve(
+        lead_cells: f32,
+        trail_cells: f32,
+        item_count: usize,
+        travel_direction: f32,
+        dragging: bool,
+        stretch: f32,
+        flatten: f32,
+        drag_deformation: Option<f32>,
+        physics: &IndicatorJellyPhysics,
+    ) -> Self {
+        if !physics.enabled
+            || item_count < 2
+            || !lead_cells.is_finite()
+            || !trail_cells.is_finite()
+            || !stretch.is_finite()
+            || !flatten.is_finite()
+            || drag_deformation.is_some_and(|u| !u.is_finite())
+        {
+            return Self::IDENTITY;
+        }
+
+        let separation = lead_cells - trail_cells;
+        let mut right = stretch.max(0.0);
+        let mut left = stretch.min(0.0);
+        let mut scale_y = 1.0 - physics.travel_thinning * stretch.abs() - flatten;
+
+        let apply_drag = |u: f32, left: &mut f32, right: &mut f32, scale_y: &mut f32| {
+            if u >= 0.0 {
+                let dx = Self::soft_limit(u, physics.max_drag_stretch);
+                *left -= dx * 0.5;
+                *right += dx * 0.5;
+                *scale_y -= physics.drag_thinning * dx;
+            } else {
+                let squish = Self::soft_limit(-u, 0.13);
+                *left += squish * 0.5;
+                *right -= squish * 0.5;
+                *scale_y += 1.55 * squish;
+            }
+        };
+
+        if dragging {
+            if let Some(u) = drag_deformation {
+                apply_drag(u, &mut left, &mut right, &mut scale_y);
+            } else {
+                let lag = Self::soft_limit(separation.abs(), physics.max_drag_stretch);
+                if separation >= 0.0 {
+                    left -= lag;
+                } else {
+                    right += lag;
+                }
+                scale_y -= physics.drag_thinning * lag;
+            }
+        } else {
+            let direction = if travel_direction >= 0.0 { 1.0 } else { -1.0 };
+            let overshoot = -separation * direction;
+            if overshoot > 0.0 {
+                let squish = overshoot.min(physics.max_compression);
+                let anchor = physics.squish_anchor.clamp(0.0, 1.0);
+                let trailing = squish * (1.0 + anchor) * 0.5;
+                let leading = squish * (1.0 - anchor) * 0.5;
+                if direction > 0.0 {
+                    left += trailing;
+                    right -= leading;
+                } else {
+                    right -= trailing;
+                    left += leading;
+                }
+                scale_y *= 1.0 + physics.compression_bulge * squish;
+            }
+
+            if let Some(u) = drag_deformation
+                && u.abs() > 1e-6
+            {
+                apply_drag(u, &mut left, &mut right, &mut scale_y);
+            }
+
+            let max_index = (item_count - 1) as f32;
+            if direction > 0.0 {
+                let past = (lead_cells - max_index) + right;
+                if past > 0.0 {
+                    right -= past;
+                }
+            } else {
+                let past = -lead_cells - left;
+                if past > 0.0 {
+                    left += past;
+                }
+            }
+        }
+
+        Self {
+            scale_x: (1.0 + right - left).max(0.05),
+            scale_y: scale_y.max(0.05),
+            offset_x: (right + left) * 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct DragJellyOscillator {
+    u: f32,
+    ud: f32,
+    v_smooth: f32,
+    speed_avg: f32,
+    last_lead: f32,
+    primed: bool,
+}
+
+impl DragJellyOscillator {
+    const TAU_IN: f32 = 0.035;
+    const OMEGA: f32 = 26.0;
+    const ZETA: f32 = 0.36;
+    const OMEGA2: f32 = Self::OMEGA * Self::OMEGA;
+    const TWO_ZETA_OMEGA: f32 = 2.0 * Self::ZETA * Self::OMEGA;
+    const GAIN: f32 = 0.014;
+    const MAX_SUB_STEP: f32 = 1.0 / 120.0;
+
+    fn value(&self) -> f32 {
+        self.u
+    }
+
+    fn is_active(&self) -> bool {
+        self.u.abs() >= 2e-4
+            || self.ud.abs() >= 2e-3
+            || self.v_smooth.abs() >= 1e-3
+            || self.speed_avg >= 1e-3
+    }
+
+    fn prime(&mut self, lead_cells: f32) {
+        self.last_lead = lead_cells;
+        self.primed = true;
+    }
+
+    fn advance(&mut self, dt: f32, lead_cells: f32, dragging: bool, tau_hp: f32) {
+        if !self.primed {
+            self.prime(lead_cells);
+            return;
+        }
+        if dt <= 1e-6 {
+            return;
+        }
+        let dt = dt.clamp(0.0, 0.05);
+        let v_cells = if dragging {
+            (lead_cells - self.last_lead) / dt
+        } else {
+            0.0
+        };
+        self.last_lead = lead_cells;
+
+        let clamped_tau_hp = tau_hp.clamp(0.03, 1.0);
+        let steps = ((dt / Self::MAX_SUB_STEP).ceil() as usize).clamp(1, 8);
+        let h = dt / steps as f32;
+        let alpha_in = 1.0 - (-h / Self::TAU_IN).exp();
+        let alpha_hp = 1.0 - (-h / clamped_tau_hp).exp();
+
+        for _ in 0..steps {
+            self.v_smooth += alpha_in * (v_cells - self.v_smooth);
+            let speed = self.v_smooth.abs();
+            self.speed_avg += alpha_hp * (speed - self.speed_avg);
+            let target = Self::GAIN * (speed - self.speed_avg);
+            let accel = Self::OMEGA2 * (target - self.u) - Self::TWO_ZETA_OMEGA * self.ud;
+            self.ud += accel * h;
+            self.u += self.ud * h;
+        }
+
+        if !self.is_active() {
+            self.u = 0.0;
+            self.ud = 0.0;
+            self.v_smooth = 0.0;
+            self.speed_avg = 0.0;
+            if !dragging {
+                self.primed = false;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.u = 0.0;
+        self.ud = 0.0;
+        self.v_smooth = 0.0;
+        self.speed_avg = 0.0;
+        self.primed = false;
+    }
+}
+
+pub struct IndicatorJellyState {
+    trail: Spring1D,
+    stretch: Spring1D,
+    flatten: Spring1D,
+    drag_osc: DragJellyOscillator,
+    stretch_relax_at: Option<Instant>,
+    flatten_relax_at: Option<Instant>,
+    direction: f32,
+    pending_direction: Option<f32>,
+    last_target: f32,
+    was_dragging: bool,
+}
+
+impl IndicatorJellyState {
+    const SETTLE_TOLERANCE: f32 = 5e-4;
+
+    pub fn new(initial_cells: f32) -> Self {
+        Self {
+            trail: Spring1D::from_response_bounce(
+                initial_cells,
+                IndicatorJellyPhysics::NATIVE.trailing_duration,
+                IndicatorJellyPhysics::NATIVE.trailing_bounce,
+            ),
+            stretch: Spring1D::from_response_bounce(0.0, 0.410, 0.15),
+            flatten: Spring1D::from_response_bounce(0.0, 0.350, 0.0),
+            drag_osc: DragJellyOscillator::default(),
+            stretch_relax_at: None,
+            flatten_relax_at: None,
+            direction: 1.0,
+            pending_direction: None,
+            last_target: initial_cells,
+            was_dragging: false,
+        }
+    }
+
+    pub fn snap(&mut self, target_cells: f32) {
+        self.trail.jump(target_cells);
+        self.stretch.jump(0.0);
+        self.flatten.jump(0.0);
+        self.drag_osc.reset();
+        self.stretch_relax_at = None;
+        self.flatten_relax_at = None;
+        self.pending_direction = None;
+        self.last_target = target_cells;
+        self.was_dragging = false;
+    }
+
+    fn latch_direction(&mut self, lead_cells: f32, next: f32) {
+        if (next - self.direction).abs() < 1e-6 {
+            self.pending_direction = None;
+            return;
+        }
+        if (lead_cells - self.trail.value) * next >= 0.0 {
+            self.direction = next;
+            self.pending_direction = None;
+        } else {
+            self.pending_direction = Some(next);
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.trail.is_active()
+            || self.stretch.is_active()
+            || self.flatten.is_active()
+            || self.drag_osc.is_active()
+            || self.stretch_relax_at.is_some()
+            || self.flatten_relax_at.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(
+        &mut self,
+        target_cells: f32,
+        lead_cells: f32,
+        item_count: usize,
+        dragging: bool,
+        physics: &IndicatorJellyPhysics,
+        dt: f32,
+        now: Instant,
+    ) -> IndicatorJelly {
+        if !physics.enabled {
+            self.snap(target_cells);
+            return IndicatorJelly::IDENTITY;
+        }
+
+        let started_drag = dragging && !self.was_dragging;
+        let released = self.was_dragging && !dragging;
+        let target_changed = (target_cells - self.last_target).abs() > 1e-5;
+        self.was_dragging = dragging;
+        self.last_target = target_cells;
+
+        if started_drag {
+            self.stretch
+                .animate_to(0.0, physics.travel_stretch_relax_duration, 0.0);
+            self.flatten
+                .animate_to(0.0, physics.travel_flatten_relax_duration, 0.0);
+            self.stretch_relax_at = None;
+            self.flatten_relax_at = None;
+            self.drag_osc.prime(lead_cells);
+        }
+
+        if dragging {
+            self.trail.jump(lead_cells);
+            self.drag_osc
+                .advance(dt, lead_cells, true, physics.drag_trailing_duration);
+        } else {
+            if self.drag_osc.is_active() || released {
+                self.drag_osc
+                    .advance(dt, lead_cells, false, physics.drag_trailing_duration);
+            }
+
+            if released {
+                self.trail.jump(lead_cells);
+                let delta = target_cells - self.trail.value;
+                if delta.abs() > 1e-6 {
+                    self.latch_direction(lead_cells, delta.signum());
+                    self.trail.animate_to(
+                        target_cells,
+                        physics.trailing_duration,
+                        physics.trailing_bounce,
+                    );
+                }
+            } else if target_changed {
+                let heading_delta = target_cells - lead_cells;
+                if heading_delta.abs() > 1e-6 {
+                    let heading = heading_delta.signum();
+                    self.stretch.animate_to(
+                        heading * physics.travel_stretch,
+                        physics.travel_stretch_duration,
+                        physics.travel_stretch_bounce,
+                    );
+                    self.flatten.animate_to(
+                        physics.travel_flatten,
+                        physics.travel_flatten_duration,
+                        0.0,
+                    );
+                    self.stretch_relax_at = Some(
+                        now + std::time::Duration::from_secs_f32(
+                            physics.travel_stretch_hold.max(0.0),
+                        ),
+                    );
+                    self.flatten_relax_at = Some(
+                        now + std::time::Duration::from_secs_f32(
+                            physics.travel_flatten_hold.max(0.0),
+                        ),
+                    );
+                }
+                let delta = target_cells - self.trail.value;
+                if delta.abs() > 1e-6 {
+                    self.latch_direction(lead_cells, delta.signum());
+                }
+                self.trail.animate_to(
+                    target_cells,
+                    physics.trailing_duration,
+                    physics.trailing_bounce,
+                );
+            }
+        }
+
+        if let Some(relax_at) = self.stretch_relax_at
+            && now >= relax_at
+        {
+            self.stretch_relax_at = None;
+            self.stretch
+                .animate_to(0.0, physics.travel_stretch_relax_duration, 0.0);
+        }
+        if let Some(relax_at) = self.flatten_relax_at
+            && now >= relax_at
+        {
+            self.flatten_relax_at = None;
+            self.flatten
+                .animate_to(0.0, physics.travel_flatten_relax_duration, 0.0);
+        }
+
+        self.trail.step(dt, Self::SETTLE_TOLERANCE);
+        self.stretch.step(dt, Self::SETTLE_TOLERANCE);
+        self.flatten.step(dt, Self::SETTLE_TOLERANCE);
+
+        if let Some(pending) = self.pending_direction
+            && (lead_cells - self.trail.value) * pending >= 0.0
+        {
+            self.direction = pending;
+            self.pending_direction = None;
+        }
+
+        IndicatorJelly::resolve(
+            lead_cells,
+            self.trail.value,
+            item_count,
+            self.direction,
+            dragging,
+            self.stretch.value,
+            self.flatten.value,
+            (dragging || self.drag_osc.is_active()).then_some(self.drag_osc.value()),
+            physics,
+        )
+    }
+}
+
 fn apply_edge_magnet(u: f32, magnet: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     let m = magnet.clamp(0.0, 1.0);
@@ -1023,7 +1521,7 @@ impl Default for SliderMotionState {
                 SLIDER_OVERSHOOT_SETTLE_SECS,
                 0.32,
             ),
-            jelly: Spring1D::from_response_bounce(0.0, 0.35, 0.20),
+            jelly: Spring1D::from_response_bounce(0.0, 0.35, 0.15),
             last_fraction: None,
             last_tick: Instant::now(),
         }
@@ -1334,7 +1832,7 @@ impl SliderMotionState {
         let body_drift_frac = bx * tuning.slider_body_stretch_drift.clamp(0.0, 0.1);
 
         let (jelly_scale_x, jelly_scale_y) = if glass_enabled && tuning.elastic_physics {
-            jelly_scales_axes(
+            slider_jelly_scales_axes(
                 self.jelly.velocity,
                 tuning.slider_jelly_distortion,
                 tuning.slider_jelly_velocity_scale,
@@ -1466,6 +1964,76 @@ mod tests {
         let (sx, sy) = jelly_scales(2.0, 0.6, 2.0);
         assert!(sx > 1.0);
         assert!(sy < 1.0);
+    }
+
+    #[test]
+    fn slider_jelly_matches_ios27_squash_and_stretch() {
+        assert_eq!(
+            slider_jelly_scales_axes(0.0, 0.6, 2.0, -0.5, -0.3),
+            (1.0, 1.0)
+        );
+        let (sx, sy) = slider_jelly_scales_axes(2.0, 0.6, 2.0, -0.5, -0.3);
+        assert!((sx - 0.70).abs() < 1e-5);
+        assert!((sy - 1.18).abs() < 1e-5);
+    }
+
+    #[test]
+    fn indicator_jelly_stretches_on_travel_and_squishes_on_landing() {
+        let physics = IndicatorJellyPhysics::NATIVE;
+        let mut pos = Spring1D::from_response_bounce(0.0, 0.35, 0.15);
+        let mut jelly_state = IndicatorJellyState::new(0.0);
+        let t0 = Instant::now();
+        pos.animate_to(2.0, 0.35, 0.15);
+
+        let mut max_stretch_x = 1.0_f32;
+        let mut min_squish_x = 1.0_f32;
+        let mut max_bulge_y = 1.0_f32;
+        let mut t = t0;
+        let dt = 1.0 / 120.0;
+        for _ in 0..140 {
+            t += Duration::from_secs_f32(dt);
+            pos.step(dt, 5e-4);
+            let j = jelly_state.step(2.0, pos.value, 4, false, &physics, dt, t);
+            max_stretch_x = max_stretch_x.max(j.scale_x);
+            min_squish_x = min_squish_x.min(j.scale_x);
+            max_bulge_y = max_bulge_y.max(j.scale_y);
+        }
+
+        assert!(max_stretch_x > 1.08);
+        assert!(min_squish_x < 0.96);
+        assert!(max_bulge_y > 1.04);
+    }
+
+    #[test]
+    fn indicator_jelly_drag_oscillator_stretches_on_accel_and_squishes_on_reversal() {
+        let physics = IndicatorJellyPhysics::NATIVE;
+        let mut jelly_state = IndicatorJellyState::new(1.0);
+        let t0 = Instant::now();
+        let dt = 1.0 / 120.0;
+        let mut t = t0;
+        let mut lead = 1.0_f32;
+        let mut saw_stretch = false;
+        let mut saw_squish = false;
+
+        for i in 0..30 {
+            t += Duration::from_secs_f32(dt);
+            let speed = (i as f32) * 0.4;
+            lead += speed * dt;
+            let j = jelly_state.step(lead, lead, 4, true, &physics, dt, t);
+            if j.scale_x > 1.01 {
+                saw_stretch = true;
+            }
+        }
+        for _ in 0..30 {
+            t += Duration::from_secs_f32(dt);
+            let j = jelly_state.step(lead, lead, 4, true, &physics, dt, t);
+            if j.scale_x < 0.99 && j.scale_y > 1.01 {
+                saw_squish = true;
+            }
+        }
+
+        assert!(saw_stretch);
+        assert!(saw_squish);
     }
 
     #[test]

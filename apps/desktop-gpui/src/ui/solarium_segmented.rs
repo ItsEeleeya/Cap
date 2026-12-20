@@ -1,7 +1,7 @@
 #![cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Bounds, DispatchPhase, ElementId, Entity, FontWeight, Hsla,
@@ -10,7 +10,10 @@ use gpui::{
     Window, WindowAppearance, canvas, div, hsla, point, prelude::FluentBuilder, px, size, svg,
 };
 
-use super::solarium_controls::{Spring1D, flex_stretch_amount, lens_id_for, rubber_band_offset};
+use super::solarium_controls::{
+    IndicatorJelly, IndicatorJellyPhysics, IndicatorJellyState, Spring1D, flex_stretch_amount,
+    lens_id_for, rubber_band_offset,
+};
 use crate::platform::glass_lens::{
     self, FloatingSegmentedItem, FloatingSegmentedParams, GlassControlsTuning, GlassReflection,
 };
@@ -321,12 +324,12 @@ pub struct SegmentedMotionState {
     count: usize,
     disabled_mask: Vec<bool>,
     position: Spring1D,
+    position_target: f32,
     bloom: Spring1D,
     displacement: Spring1D,
     overshoot: Spring1D,
     overshoot_raw: f32,
-    jelly: Spring1D,
-    jelly_relax_at: Option<Instant>,
+    jelly: IndicatorJellyState,
     hover_scales: Vec<Spring1D>,
     glow_alpha: Spring1D,
     body_stretch_x: Spring1D,
@@ -370,13 +373,13 @@ impl SegmentedMotionState {
             selected_index: idx,
             count,
             disabled_mask: vec![false; count],
-            position: Spring1D::from_response_bounce(pos, 0.33, 0.26),
-            bloom: Spring1D::from_response_bounce(0.0, 0.26, 0.0),
-            displacement: Spring1D::from_response_bounce(0.0, 0.26, 0.0),
+            position: Spring1D::from_response_bounce(pos, 0.35, 0.15),
+            position_target: pos,
+            bloom: Spring1D::from_response_bounce(0.0, 0.30, 0.15),
+            displacement: Spring1D::from_response_bounce(0.0, 0.30, 0.15),
             overshoot: Spring1D::from_response_bounce(0.0, 0.34, 0.0),
             overshoot_raw: 0.0,
-            jelly: Spring1D::from_response_bounce(0.0, 0.40, 0.36),
-            jelly_relax_at: None,
+            jelly: IndicatorJellyState::new(pos),
             hover_scales: (0..count)
                 .map(|_| Spring1D::from_response_bounce(1.0, 0.16, 0.0))
                 .collect(),
@@ -433,34 +436,13 @@ impl SegmentedMotionState {
         None
     }
 
-    fn trigger_travel_jelly(
-        &mut self,
-        delta: f32,
-        vel_segments: f32,
-        tuning: &GlassControlsTuning,
-        now: Instant,
-    ) {
-        if !tuning.elastic_physics {
-            self.jelly.jump(0.0);
-            self.jelly_relax_at = None;
-            return;
-        }
-        let dist = delta.abs().clamp(0.45, 2.0);
-        let vel_boost = (vel_segments.abs() * 0.08).min(0.55);
-        let pulse = (tuning.segmented_jelly_travel_pulse * dist + vel_boost).min(1.6);
-        self.jelly
-            .animate_to(pulse, tuning.segmented_jelly_launch_secs.max(0.04), 0.15);
-        self.jelly_relax_at =
-            Some(now + Duration::from_secs_f32(tuning.segmented_jelly_hold_secs.max(0.0)));
-    }
-
     pub fn sync_external(
         &mut self,
         selected_index: usize,
         disabled_mask: &[bool],
         tuning: &GlassControlsTuning,
         reduce_motion: bool,
-        now: Instant,
+        _now: Instant,
     ) {
         self.count = disabled_mask.len().max(1);
         if self.disabled_mask.as_slice() != disabled_mask {
@@ -474,19 +456,17 @@ impl SegmentedMotionState {
         }
         let clamped = selected_index.min(self.count - 1);
         if clamped != self.selected_index && !self.interaction.is_dragging() {
-            let delta = clamped as f32 - self.position.value;
             self.selected_index = clamped;
+            self.position_target = clamped as f32;
             if reduce_motion {
                 self.position.jump(clamped as f32);
-                self.jelly.jump(0.0);
-                self.jelly_relax_at = None;
+                self.jelly.snap(clamped as f32);
             } else {
                 self.position.animate_to(
                     clamped as f32,
                     tuning.segmented_travel_secs.max(0.06),
                     tuning.segmented_travel_bounce,
                 );
-                self.trigger_travel_jelly(delta, 0.0, tuning, now);
             }
         }
     }
@@ -536,9 +516,10 @@ impl SegmentedMotionState {
             let hit_idx = self.index_for_main_coord(main);
             if !self.is_disabled(hit_idx) {
                 let target = hit_idx as f32;
-                let delta = target - self.position.value;
+                self.position_target = target;
                 if reduce_motion {
                     self.position.jump(target);
+                    self.jelly.snap(target);
                     self.interaction = SegmentedInteraction::Pressing { catching_up: false };
                 } else {
                     self.position.animate_to(
@@ -546,7 +527,6 @@ impl SegmentedMotionState {
                         tuning.segmented_travel_secs.max(0.06),
                         tuning.segmented_travel_bounce,
                     );
-                    self.trigger_travel_jelly(delta, 0.0, tuning, now);
                 }
             }
         }
@@ -609,7 +589,7 @@ impl SegmentedMotionState {
             self.drag_segment_index =
                 (self.position.value.round() as isize).clamp(0, (self.count - 1) as isize) as usize;
         }
-        let SegmentedInteraction::Dragging { catching_up } = self.interaction else {
+        let SegmentedInteraction::Dragging { .. } = self.interaction else {
             return false;
         };
 
@@ -626,15 +606,11 @@ impl SegmentedMotionState {
             self.overshoot_raw = 0.0;
             self.layout.pos_for_origin(raw_origin)
         };
-        if catching_up && !reduce_motion {
-            if (self.position.value - target_pos).abs() < 0.03 {
-                self.interaction = SegmentedInteraction::Dragging { catching_up: false };
-                self.position.jump(target_pos);
-            } else {
-                self.position.animate_to(target_pos, 0.09, 0.0);
-            }
-        } else {
+        self.position_target = target_pos;
+        if reduce_motion {
             self.position.jump(target_pos);
+        } else {
+            self.position.animate_to(target_pos, 0.15, 0.14);
         }
         self.overshoot.jump(self.overshoot_raw);
 
@@ -690,19 +666,17 @@ impl SegmentedMotionState {
         if !prev_interaction.is_dragging() {
             let idx = self.index_for_main_coord(main);
             if idx != self.selected_index && !self.is_disabled(idx) {
-                let delta = idx as f32 - self.position.value;
                 self.selected_index = idx;
+                self.position_target = idx as f32;
                 if reduce_motion {
                     self.position.jump(idx as f32);
-                    self.jelly.jump(0.0);
-                    self.jelly_relax_at = None;
+                    self.jelly.snap(idx as f32);
                 } else {
                     self.position.animate_to(
                         idx as f32,
                         tuning.segmented_travel_secs.max(0.06),
                         tuning.segmented_travel_bounce,
                     );
-                    self.trigger_travel_jelly(delta, 0.0, tuning, now);
                 }
                 return Some(idx);
             }
@@ -723,6 +697,7 @@ impl SegmentedMotionState {
             .unwrap_or(self.selected_index);
         let changed = target_idx != self.selected_index;
         self.selected_index = target_idx;
+        self.position_target = target_idx as f32;
 
         if self.overshoot_raw.abs() > 0.01 && !reduce_motion {
             self.overshoot.jump(self.overshoot_raw);
@@ -738,29 +713,13 @@ impl SegmentedMotionState {
 
         if reduce_motion {
             self.position.jump(target_idx as f32);
-            self.jelly.jump(0.0);
-            self.jelly_relax_at = None;
+            self.jelly.snap(target_idx as f32);
         } else {
-            let snap_delta = target_idx as f32 - self.position.value;
-            self.position.velocity = vel_segments;
             self.position.animate_to(
                 target_idx as f32,
                 tuning.segmented_travel_secs.max(0.06),
                 tuning.segmented_travel_bounce,
             );
-            if tuning.elastic_physics {
-                if snap_delta.abs() > 0.15 || vel_segments.abs() > 1.5 {
-                    self.trigger_travel_jelly(snap_delta, vel_segments, tuning, now);
-                } else {
-                    self.jelly_relax_at = None;
-                    self.jelly.velocity -= self.jelly.value * tuning.segmented_jelly_landing_kick;
-                    self.jelly.animate_to(
-                        0.0,
-                        tuning.segmented_jelly_response.max(0.08),
-                        tuning.segmented_jelly_bounce,
-                    );
-                }
-            }
         }
 
         changed.then_some(target_idx)
@@ -788,9 +747,8 @@ impl SegmentedMotionState {
 
         let dragging = self.interaction.is_dragging();
         let pressing = self.interaction.is_pressing();
-        let catching_up = self.interaction.is_catching_up();
 
-        if (!dragging || catching_up) && self.position.step(dt, 5e-4) {
+        if self.position.step(dt, 5e-4) {
             running = true;
         }
 
@@ -803,15 +761,19 @@ impl SegmentedMotionState {
             }
         }
 
-        let is_moving = self.position.is_active()
-            && ((self.position.value - self.selected_index as f32).abs() > 0.04
-                || self.position.velocity.abs() > 0.35);
+        let alignment_delta = if self.count > 1 {
+            ((self.position.value - self.selected_index as f32) * 2.0 / (self.count - 1) as f32)
+                .abs()
+        } else {
+            0.0
+        };
+        let is_moving = alignment_delta > 0.05;
         let wants_bloom = !reduce_motion && (keep_active || pressing || is_moving);
         let bloom_target = if wants_bloom { 1.0 } else { 0.0 };
         let bloom_time_scale = 1.0 / tuning.segmented_bloom_speed.max(0.25);
         if (self.bloom.target - bloom_target).abs() > 1e-4 {
             let dur = tuning.segmented_bloom_secs.max(0.06) * bloom_time_scale;
-            self.bloom.animate_to(bloom_target, dur, 0.0);
+            self.bloom.animate_to(bloom_target, dur, 0.15);
         }
         if self.bloom.step(dt, 1e-3) {
             running = true;
@@ -835,40 +797,30 @@ impl SegmentedMotionState {
             self.displacement.jump(bloom_val);
         }
 
-        if tuning.elastic_physics && !reduce_motion {
-            if dragging {
-                self.jelly_relax_at = None;
-                let avg_main = self.layout.avg_seg_main();
-                let target_norm = if self.overshoot_raw.abs() > 0.5 {
-                    0.0
-                } else {
-                    let vel_segs = (self.velocity_main / avg_main).abs();
-                    (vel_segs / tuning.segmented_jelly_velocity_scale.max(0.5)).tanh()
-                };
-                self.jelly.animate_to(
-                    target_norm,
-                    (tuning.segmented_jelly_response * 0.30).max(0.05),
-                    0.0,
-                );
-            } else if let Some(relax_at) = self.jelly_relax_at {
-                if now >= relax_at {
-                    self.jelly_relax_at = None;
-                    self.jelly.velocity -= self.jelly.value * tuning.segmented_jelly_landing_kick;
-                    self.jelly.animate_to(
-                        0.0,
-                        tuning.segmented_jelly_response.max(0.08),
-                        tuning.segmented_jelly_bounce.clamp(0.0, 0.90),
-                    );
-                }
+        let jelly = if tuning.elastic_physics && !reduce_motion {
+            let jelly_physics = IndicatorJellyPhysics::from_tuning(tuning);
+            let target_cells = if dragging {
+                self.position_target
+            } else {
+                self.selected_index as f32
+            };
+            let result = self.jelly.step(
+                target_cells,
+                self.position.value,
+                self.count,
+                dragging,
+                &jelly_physics,
+                dt,
+                now,
+            );
+            if self.jelly.is_animating() {
                 running = true;
             }
-            if self.jelly.step(dt, 5e-4) {
-                running = true;
-            }
+            result
         } else {
-            self.jelly.jump(0.0);
-            self.jelly_relax_at = None;
-        }
+            self.jelly.snap(self.position_target);
+            IndicatorJelly::IDENTITY
+        };
 
         let hovered_idx = self.hovered_index;
         for (i, spring) in self.hover_scales.iter_mut().enumerate() {
@@ -956,15 +908,7 @@ impl SegmentedMotionState {
             self.velocity_main = 0.0;
         }
 
-        let (jelly_main, jelly_cross) = if tuning.elastic_physics && !reduce_motion {
-            let d = self.jelly.value.clamp(-1.4, 1.6)
-                * tuning.segmented_jelly_distortion.clamp(0.0, 2.0);
-            let s_main = (1.0 + d * tuning.segmented_jelly_main_axis).clamp(0.65, 1.55);
-            let s_cross = (1.0 - d * tuning.segmented_jelly_cross_axis).clamp(0.65, 1.50);
-            (s_main, s_cross)
-        } else {
-            (1.0, 1.0)
-        };
+        let (jelly_main, jelly_cross) = (jelly.scale_x, jelly.scale_y);
 
         let flex = flex_stretch_amount(
             band,
@@ -980,21 +924,25 @@ impl SegmentedMotionState {
             1.0
         };
 
-        let (scale_x, scale_y) = match orientation {
+        let (scale_x, scale_y, offset_x, offset_y) = match orientation {
             SegmentedOrientation::Horizontal => (
                 jelly_main * (1.0 + flex) * fallback_scale,
                 jelly_cross * (1.0 - flex) * fallback_scale,
+                jelly.offset_x * base_w,
+                0.0,
             ),
             SegmentedOrientation::Vertical => (
                 jelly_cross * (1.0 - flex) * fallback_scale,
                 jelly_main * (1.0 + flex) * fallback_scale,
+                0.0,
+                jelly.offset_x * base_h,
             ),
         };
 
         let deformed_w = (base_w * scale_x).max(1.0);
         let deformed_h = (base_h * scale_y).max(1.0);
-        let mid_x = base_x + base_w * 0.5;
-        let mid_y = base_y + base_h * 0.5;
+        let mid_x = base_x + base_w * 0.5 + offset_x;
+        let mid_y = base_y + base_h * 0.5 + offset_y;
         let indicator_rect = Bounds {
             origin: point(px(mid_x - deformed_w * 0.5), px(mid_y - deformed_h * 0.5)),
             size: size(px(deformed_w), px(deformed_h)),
