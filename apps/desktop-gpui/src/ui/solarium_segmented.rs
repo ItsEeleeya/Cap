@@ -762,8 +762,7 @@ impl SegmentedMotionState {
         }
 
         let alignment_delta = if self.count > 1 {
-            ((self.position.value - self.selected_index as f32) * 2.0 / (self.count - 1) as f32)
-                .abs()
+            ((self.position.value - self.position_target) * 2.0 / (self.count - 1) as f32).abs()
         } else {
             0.0
         };
@@ -799,13 +798,8 @@ impl SegmentedMotionState {
 
         let jelly = if tuning.elastic_physics && !reduce_motion {
             let jelly_physics = IndicatorJellyPhysics::from_tuning(tuning);
-            let target_cells = if dragging {
-                self.position_target
-            } else {
-                self.selected_index as f32
-            };
             let result = self.jelly.step(
-                target_cells,
+                self.position_target,
                 self.position.value,
                 self.count,
                 dragging,

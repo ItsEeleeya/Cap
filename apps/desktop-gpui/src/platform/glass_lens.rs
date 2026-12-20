@@ -381,12 +381,12 @@ impl Default for GlassControlsTuning {
             slider_scale_secs: 0.15,
             slider_thickness_secs: 0.30,
             slider_jelly_distortion: 1.00,
-            slider_jelly_response: 0.35,
-            slider_jelly_bounce: 0.15,
-            slider_jelly_velocity_scale: 0.14,
+            slider_jelly_response: 0.50,
+            slider_jelly_bounce: 0.10,
+            slider_jelly_velocity_scale: 0.17,
             slider_jelly_main_axis: 0.12,
             slider_jelly_cross_axis: 0.65,
-            slider_material_fade_rate: 1.35,
+            slider_material_fade_rate: 2.0,
             slider_rubber_band_max: 24.0,
             slider_rubber_band_resistance: 0.40,
             slider_overshoot_settle_secs: 0.36,
@@ -600,4 +600,8 @@ pub fn ensure_accessibility_observer(cx: &App) {
 
 pub fn perform_alignment_haptic() {
     imp::perform_alignment_haptic();
+}
+
+pub fn perform_level_change_haptic() {
+    imp::perform_level_change_haptic();
 }

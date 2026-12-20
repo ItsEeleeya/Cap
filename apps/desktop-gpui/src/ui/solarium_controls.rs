@@ -1028,7 +1028,7 @@ impl SwitchMotionState {
         if now_above != self.drag_was_above_midpoint {
             self.drag_was_above_midpoint = now_above;
             if tuning.haptics {
-                glass_lens::perform_alignment_haptic();
+                glass_lens::perform_level_change_haptic();
                 self.drag_midpoint_haptic_fired = true;
             }
         }
@@ -1079,7 +1079,7 @@ impl SwitchMotionState {
         self.deflate_bloom(tuning.switch_total_bloom_secs);
 
         if tuning.haptics && value_changing && !self.drag_midpoint_haptic_fired {
-            glass_lens::perform_alignment_haptic();
+            glass_lens::perform_level_change_haptic();
         }
         self.drag_midpoint_haptic_fired = false;
 
