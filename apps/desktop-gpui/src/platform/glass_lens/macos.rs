@@ -1622,3 +1622,11 @@ pub fn perform_alignment_haptic() {
         NSHapticFeedbackPerformanceTime::Now,
     );
 }
+
+pub fn perform_level_change_haptic() {
+    let performer = NSHapticFeedbackManager::defaultPerformer();
+    performer.performFeedbackPattern_performanceTime(
+        NSHapticFeedbackPattern::LevelChange,
+        NSHapticFeedbackPerformanceTime::Now,
+    );
+}

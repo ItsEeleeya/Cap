@@ -56,3 +56,5 @@ pub fn differentiate_without_color() -> bool {
 pub fn ensure_accessibility_observer(_cx: &App) {}
 
 pub fn perform_alignment_haptic() {}
+
+pub fn perform_level_change_haptic() {}
