@@ -237,24 +237,6 @@ pub fn jelly_scales(velocity: f32, max_distortion: f32, velocity_scale: f32) -> 
     jelly_scales_axes(velocity, max_distortion, velocity_scale, 0.34, 0.28)
 }
 
-pub fn slider_jelly_scales_axes(
-    velocity: f32,
-    max_distortion: f32,
-    velocity_scale: f32,
-    main_axis: f32,
-    cross_axis: f32,
-) -> (f32, f32) {
-    let speed = velocity.abs();
-    if !speed.is_finite() || speed < 1e-4 {
-        return (1.0, 1.0);
-    }
-    let factor =
-        (speed / velocity_scale.max(0.05)).clamp(0.0, 1.0) * max_distortion.clamp(0.0, 1.0);
-    let scale_x = (1.0 + factor * main_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
-    let scale_y = (1.0 - factor * cross_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
-    (scale_x, scale_y)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IndicatorJellyPhysics {
     pub enabled: bool,
@@ -1491,6 +1473,7 @@ pub fn switch_lens_bounds(
 
 const SLIDER_OVERSHOOT_SETTLE_SECS: f32 = 0.28;
 const SLIDER_MAX_OVERDRAG: f32 = 48.0;
+const SLIDER_JELLY_CELLS: f32 = 4.0;
 
 pub struct SliderMotionState {
     pub pressed: bool,
@@ -1501,8 +1484,7 @@ pub struct SliderMotionState {
     thickness_t: f32,
     overshoot_px: f32,
     overshoot_spring: Spring1D,
-    jelly: Spring1D,
-    last_fraction: Option<f32>,
+    drag_osc: DragJellyOscillator,
     last_tick: Instant,
 }
 
@@ -1521,8 +1503,7 @@ impl Default for SliderMotionState {
                 SLIDER_OVERSHOOT_SETTLE_SECS,
                 0.32,
             ),
-            jelly: Spring1D::from_response_bounce(0.0, 0.35, 0.15),
-            last_fraction: None,
+            drag_osc: DragJellyOscillator::default(),
             last_tick: Instant::now(),
         }
     }
@@ -1573,9 +1554,7 @@ impl SliderMotionState {
         self.press_pos = pointer_pos;
         self.bloom_armed = hit_thumb;
         self.overshoot_spring.jump(self.overshoot_px);
-        if self.last_fraction.is_none() {
-            self.jelly.jump(fraction);
-        }
+        self.drag_osc.prime(fraction * SLIDER_JELLY_CELLS);
         self.last_tick = Instant::now();
     }
 
@@ -1698,8 +1677,7 @@ impl SliderMotionState {
             self.thickness_t = 0.0;
             self.overshoot_px = 0.0;
             self.overshoot_spring.jump(0.0);
-            self.jelly.jump(fraction);
-            self.last_fraction = Some(fraction);
+            self.drag_osc.reset();
             return SliderFrame {
                 scale: 1.0,
                 thickness: 0.0,
@@ -1718,24 +1696,13 @@ impl SliderMotionState {
             };
         }
 
-        if self.last_fraction.is_none() || (!self.pressed && !self.jelly.is_active()) {
-            self.jelly.jump(fraction);
-        }
-        self.last_fraction = Some(fraction);
-        if self.pressed && self.bloom_armed && (self.jelly.target - fraction).abs() > 1e-5 {
-            self.jelly.animate_to(
-                fraction,
-                tuning.slider_jelly_response,
-                tuning.slider_jelly_bounce,
-            );
-        }
-
         let speed = tuning.slider_bloom_speed.clamp(0.25, 3.0);
         let scale_secs = tuning.slider_scale_secs.clamp(0.04, 0.6);
         let thickness_secs = tuning.slider_thickness_secs.clamp(0.04, 0.8);
         let mut animating = false;
 
-        let lifted = (self.pressed && self.bloom_armed) || hold_lifted;
+        let dragging = self.pressed && self.bloom_armed;
+        let lifted = dragging || hold_lifted;
         if hold_lifted {
             self.scale_t = 1.0;
             self.thickness_t = if glass_enabled { 1.0 } else { 0.0 };
@@ -1776,9 +1743,33 @@ impl SliderMotionState {
             self.overshoot_px = self.overshoot_spring.value;
         }
 
-        if self.jelly.step(dt, 0.001) {
-            animating = true;
-        }
+        let (jelly_scale_x, jelly_scale_y) = if glass_enabled && tuning.elastic_physics {
+            let lead_cells = fraction * SLIDER_JELLY_CELLS;
+            if dragging || self.drag_osc.is_active() {
+                self.drag_osc.advance(
+                    dt,
+                    lead_cells,
+                    dragging,
+                    tuning.slider_jelly_velocity_scale.clamp(0.03, 1.0),
+                );
+                if self.drag_osc.is_active() {
+                    animating = true;
+                }
+            }
+            let u = self.drag_osc.value() * tuning.slider_jelly_distortion.clamp(0.0, 2.0);
+            if u >= 0.0 {
+                let max_stretch = tuning.slider_jelly_main_axis.clamp(0.0, 0.40);
+                let thinning = tuning.slider_jelly_cross_axis.clamp(0.0, 1.50);
+                let dx = IndicatorJelly::soft_limit(u, max_stretch);
+                (1.0 + dx, (1.0 - thinning * dx).max(0.05))
+            } else {
+                let squish = IndicatorJelly::soft_limit(-u, 0.13);
+                ((1.0 - squish).max(0.05), 1.0 + 1.55 * squish)
+            }
+        } else {
+            self.drag_osc.reset();
+            (1.0, 1.0)
+        };
 
         let scale_curve = if !glass_enabled {
             Curve::EASE_OUT.eval(self.scale_t)
@@ -1830,18 +1821,6 @@ impl SliderMotionState {
         let body_scale_y = (1.0 - stretch_x * squash).clamp(0.80, 1.0);
         let track_squash_y = (1.0 - bx.abs() * squash).clamp(0.45, 1.0);
         let body_drift_frac = bx * tuning.slider_body_stretch_drift.clamp(0.0, 0.1);
-
-        let (jelly_scale_x, jelly_scale_y) = if glass_enabled && tuning.elastic_physics {
-            slider_jelly_scales_axes(
-                self.jelly.velocity,
-                tuning.slider_jelly_distortion,
-                tuning.slider_jelly_velocity_scale,
-                tuning.slider_jelly_main_axis,
-                tuning.slider_jelly_cross_axis,
-            )
-        } else {
-            (1.0, 1.0)
-        };
 
         let fade_rate = tuning.slider_material_fade_rate.max(0.2);
         let white_opacity = if glass_enabled {
@@ -1964,17 +1943,6 @@ mod tests {
         let (sx, sy) = jelly_scales(2.0, 0.6, 2.0);
         assert!(sx > 1.0);
         assert!(sy < 1.0);
-    }
-
-    #[test]
-    fn slider_jelly_matches_ios27_squash_and_stretch() {
-        assert_eq!(
-            slider_jelly_scales_axes(0.0, 0.6, 2.0, -0.5, -0.3),
-            (1.0, 1.0)
-        );
-        let (sx, sy) = slider_jelly_scales_axes(2.0, 0.6, 2.0, -0.5, -0.3);
-        assert!((sx - 0.70).abs() < 1e-5);
-        assert!((sy - 1.18).abs() < 1e-5);
     }
 
     #[test]
