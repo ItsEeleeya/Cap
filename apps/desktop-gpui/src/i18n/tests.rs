@@ -1456,3 +1456,139 @@ fn windows_force_ffmpeg_description_drops_the_parenthetical() {
         );
     }
 }
+
+#[test]
+fn rtl_tag_detection_handles_languages_and_scripts() {
+    for rtl in [
+        "ar",
+        "ar-SA",
+        "ar_EG.UTF-8",
+        "he",
+        "he-IL",
+        "iw",
+        "fa-IR",
+        "ur-PK",
+        "ps",
+        "sd",
+        "ug",
+        "yi",
+        "ckb-IQ",
+        "ku-Arab",
+        "az-Arab-IR",
+    ] {
+        assert!(is_rtl_tag(rtl), "expected RTL for {rtl}");
+    }
+
+    for ltr in [
+        "",
+        "en",
+        "en-US",
+        "de-DE",
+        "fr",
+        "ja-JP",
+        "zh-Hans-CN",
+        "hi-IN",
+        "ug-Latn",
+        "ku-Latn",
+        "az-Latn-AZ",
+    ] {
+        assert!(!is_rtl_tag(ltr), "expected LTR for {ltr}");
+    }
+}
+
+#[test]
+fn rtl_override_parsing_handles_truthy_and_falsy_values() {
+    for rtl in ["1", "true", "TRUE", "yes", "on", "rtl", " Rtl "] {
+        assert_eq!(parse_rtl_override(rtl), Some(LayoutDirection::Rtl), "{rtl}");
+    }
+    for ltr in ["0", "false", "FALSE", "no", "off", "ltr", " Ltr "] {
+        assert_eq!(parse_rtl_override(ltr), Some(LayoutDirection::Ltr), "{ltr}");
+    }
+    for invalid in ["", "   ", "auto", "2"] {
+        assert_eq!(parse_rtl_override(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
+fn layout_direction_precedence_respects_env_override_locale_and_system() {
+    let arabic = vec!["ar-SA".to_string(), "en-US".to_string()];
+    let english = vec!["en-US".to_string()];
+
+    assert_eq!(
+        resolve_layout_direction(
+            Some("1"),
+            None,
+            Some("en"),
+            Preference::Fixed(Locale::En),
+            &english,
+            LayoutDirection::Ltr,
+        ),
+        LayoutDirection::Rtl
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            Some("0"),
+            Some(LayoutDirection::Rtl),
+            Some("ar"),
+            Preference::System,
+            &arabic,
+            LayoutDirection::Rtl,
+        ),
+        LayoutDirection::Ltr
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            None,
+            Some(LayoutDirection::Rtl),
+            Some("en"),
+            Preference::Fixed(Locale::En),
+            &english,
+            LayoutDirection::Ltr,
+        ),
+        LayoutDirection::Rtl
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            None,
+            None,
+            Some("he-IL"),
+            Preference::Fixed(Locale::En),
+            &english,
+            LayoutDirection::Ltr,
+        ),
+        LayoutDirection::Rtl
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            None,
+            None,
+            None,
+            Preference::System,
+            &arabic,
+            LayoutDirection::Ltr,
+        ),
+        LayoutDirection::Rtl
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            None,
+            None,
+            None,
+            Preference::System,
+            &english,
+            LayoutDirection::Rtl,
+        ),
+        LayoutDirection::Rtl
+    );
+    assert_eq!(
+        resolve_layout_direction(
+            None,
+            None,
+            None,
+            Preference::Fixed(Locale::En),
+            &arabic,
+            LayoutDirection::Rtl,
+        ),
+        LayoutDirection::Ltr
+    );
+}

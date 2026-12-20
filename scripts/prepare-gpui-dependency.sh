@@ -8,6 +8,7 @@ patch_paths=(
 	"apps/desktop-gpui/patches/gpui-streaming-image.patch"
 	"apps/desktop-gpui/patches/gpui-continuous-corners.patch"
 	"apps/desktop-gpui/patches/gpui-filters.patch"
+	"apps/desktop-gpui/patches/gpui-rtl.patch"
 )
 patch_files=("${patch_paths[@]/#/$repo_root/}")
 base_revision="0905f884a690af7dd70e260767bad81ec3d8c862"

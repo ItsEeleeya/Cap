@@ -156,6 +156,8 @@ actions!(
         Zoom,
         /// `PredefinedMenuItem::fullscreen` -- ⌃⌘F.
         ToggleFullscreen,
+        #[cfg(debug_assertions)]
+        ToggleLayoutDirection,
     ]
 );
 
@@ -205,6 +207,16 @@ pub fn init(cx: &mut App) {
     // `on_key_down` project-undo). A global binding here would shadow both.
     cx.bind_keys(bindings());
     cx.bind_keys(timeline_bindings());
+    #[cfg(debug_assertions)]
+    cx.bind_keys([KeyBinding::new(
+        if cfg!(target_os = "macos") {
+            "ctrl-alt-cmd-r"
+        } else {
+            "ctrl-alt-shift-r"
+        },
+        ToggleLayoutDirection,
+        None,
+    )]);
 
     cx.on_action(|_: &About, cx: &mut App| {
         cx.spawn(async move |_| platform::show_about_panel(APP_NAME, app_version()))
@@ -293,6 +305,10 @@ pub fn init(cx: &mut App) {
         }
         #[cfg(not(target_os = "windows"))]
         with_key_native(cx, platform::toggle_fullscreen_native)
+    });
+    #[cfg(debug_assertions)]
+    cx.on_action(|_: &ToggleLayoutDirection, cx: &mut App| {
+        crate::i18n::toggle_layout_direction(cx);
     });
 
     cx.set_global(MenuRegistration(UpdateRow::of(&updates::status(cx))));
