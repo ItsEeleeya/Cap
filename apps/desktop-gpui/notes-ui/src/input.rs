@@ -103,7 +103,7 @@ impl EntityInputHandler for NotesEditor {
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.read_only {
@@ -145,7 +145,7 @@ impl EntityInputHandler for NotesEditor {
             self.editor
                 .set_selection(Selection::new(Pos::new(block, start), Pos::new(block, end)));
         }
-        self.insert_typed(text, cx);
+        self.insert_typed_with_window(text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(

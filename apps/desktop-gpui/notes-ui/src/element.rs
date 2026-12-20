@@ -70,7 +70,9 @@ pub(crate) struct Frame {
     veils: Vec<PaintQuad>,
     writer: Option<crate::writing::Scene>,
     caret: Option<PaintQuad>,
+    caret_bounds: Option<Bounds<Pixels>>,
     caret_drawn: bool,
+    focused: bool,
     scrollbar: Option<PaintQuad>,
     cursor: CursorStyle,
     animating: bool,
@@ -1140,6 +1142,7 @@ impl Element for NotesElement {
             };
 
         let mut caret_quad = None;
+        let mut caret_bounds = None;
         let show_caret = focused
             && active
             && !this.read_only
@@ -1160,10 +1163,6 @@ impl Element for NotesElement {
             let caret = layout.caret(virtual_offset, upstream);
             let target_x = p.text_left + caret.x - column_left;
             let target_y = p.text_top + caret.top - top + scroll;
-            // The caret sits where the text is, the moment it is painted. It
-            // used to glide 70 ms to each new place: every keystroke started
-            // a run of animation frames, so the next key waited for the
-            // display's next refresh and the caret trailed the text.
             let (x, y) = (target_x, target_y);
             let (alpha, next) = blink(now.saturating_duration_since(this.caret_epoch));
             match next {
@@ -1173,6 +1172,7 @@ impl Element for NotesElement {
             let w = f32::from(theme.caret_width);
             let x = column_left + x - w / 2.;
             let y = top + y - scroll;
+            caret_bounds = Some(rect(x, y, x + w.max(1.), y + caret.height));
             if alpha > 0.01 {
                 caret_quad = Some(quad(
                     rect(x, y, x + w, y + caret.height),
@@ -1182,6 +1182,57 @@ impl Element for NotesElement {
                     transparent_black(),
                     Default::default(),
                 ));
+            }
+        }
+
+        if !this.read_only && this.checking_options.spell_check && this.native_host.is_some() {
+            let spell_color = gpui::hsla(0.0, 0.85, 0.52, 0.85);
+            for p in &painted {
+                let Some(block) = doc.blocks.get(p.index) else {
+                    continue;
+                };
+                if matches!(block.kind, BlockKind::Code { .. } | BlockKind::Rule) {
+                    continue;
+                }
+                let Some(layout) = store.slots[p.index].layout.as_ref() else {
+                    continue;
+                };
+                let misspelled = this.misspelled_ranges_for_block(block.id, &block.text);
+                for range in misspelled {
+                    if focused
+                        && selection.is_collapsed()
+                        && head.block == p.index
+                        && head.offset >= range.start
+                        && head.offset <= range.end
+                    {
+                        continue;
+                    }
+                    let vstart = layout.to_virtual(range.start);
+                    let vend = layout.to_virtual(range.end);
+                    for (x0, _, x1, y1) in layout.range_rects(vstart..vend) {
+                        let sx = p.text_left + x0;
+                        let ex = p.text_left + x1;
+                        let y = p.text_top + y1 - 1.5;
+                        if ex - sx < 2. {
+                            continue;
+                        }
+                        let mut builder = PathBuilder::stroke(px(1.25));
+                        let step = 2.5_f32;
+                        let amp = 0.9_f32;
+                        let mut cx_pos = sx;
+                        let mut up = false;
+                        builder.move_to(point(px(cx_pos), px(y)));
+                        while cx_pos < ex {
+                            cx_pos = (cx_pos + step).min(ex);
+                            let wy = if up { y - amp } else { y + amp };
+                            builder.line_to(point(px(cx_pos), px(wy)));
+                            up = !up;
+                        }
+                        if let Ok(path) = builder.build() {
+                            strokes.push((path, spell_color));
+                        }
+                    }
+                }
             }
         }
 
@@ -1375,7 +1426,9 @@ impl Element for NotesElement {
             veils,
             writer,
             caret: caret_quad,
+            caret_bounds,
             caret_drawn: false,
+            focused,
             scrollbar,
             cursor,
             animating,
@@ -1449,9 +1502,26 @@ impl Element for NotesElement {
                     window.paint_path(path, color);
                 }
             }
-            if let Some(caret) = frame.caret.take() {
-                frame.caret_drawn = true;
-                window.paint_quad(caret);
+            let native_host = self.view.read(cx).native_host.clone();
+            if let Some(cb) = frame.caret_bounds.take() {
+                let painted_natively = native_host.as_ref().is_some_and(|host| {
+                    host.show_native_caret(window, cb, window.content_mask().bounds, cx)
+                });
+                if painted_natively {
+                    frame.caret_drawn = true;
+                } else if let Some(caret) = frame.caret.take() {
+                    frame.caret_drawn = true;
+                    window.paint_quad(caret);
+                }
+            } else if frame.focused
+                && let Some(host) = native_host.as_ref()
+            {
+                host.hide_native_caret(window, cx);
+            }
+            if frame.focused
+                && let Some(host) = native_host.as_ref()
+            {
+                host.update_writing_tools_bounds(window, bounds, window.content_mask().bounds, cx);
             }
             if let Some(thumb) = frame.scrollbar.take() {
                 window.paint_quad(thumb);

@@ -784,7 +784,7 @@ impl TextInputState {
             if !this.disabled {
                 platform_text_input::attach_writing_tools(
                     window,
-                    cx.weak_entity(),
+                    Rc::new(cx.weak_entity()),
                     this.text_bounds,
                     cx,
                 );
@@ -794,7 +794,7 @@ impl TextInputState {
             this.drag = None;
             platform_text_input::dismiss_correction_indicator(window);
             platform_text_input::hide_native_caret(window, cx);
-            platform_text_input::detach_writing_tools(window, &cx.weak_entity(), cx);
+            platform_text_input::detach_writing_tools(window, cx.entity_id(), cx);
             cx.emit(TextInputEvent::Blurred);
         });
         Self {
@@ -2292,7 +2292,7 @@ impl TextInputState {
             }
             platform_text_input::attach_writing_tools(
                 window,
-                cx.weak_entity(),
+                Rc::new(cx.weak_entity()),
                 self.text_bounds,
                 cx,
             );
@@ -2323,7 +2323,8 @@ impl TextInputState {
             checking_options: self.checking_options,
             selected_text,
             full_text: self.content.to_string(),
-            input: weak.clone(),
+            target: Rc::new(weak.clone()),
+            extra_items: Vec::new(),
         };
         platform_text_input::show_text_context_menu(
             window,
@@ -2385,6 +2386,7 @@ impl TextInputState {
                         this.invalidate_layout();
                         this.changed(cx);
                     }
+                    platform_text_input::ContextAction::Custom(_) => {}
                 });
             },
             cx,
@@ -2496,6 +2498,41 @@ impl TextInputState {
 impl TextInputState {
     fn set_align(&mut self, align: TextAlign) {
         self.align = align;
+    }
+}
+
+impl platform_text_input::NativeTextTarget for gpui::WeakEntity<TextInputState> {
+    fn target_id(&self) -> EntityId {
+        self.entity_id()
+    }
+
+    fn replace_selection_from_service(&self, text: &str, cx: &mut App) {
+        let _ = self.update(cx, |input, cx| {
+            input.replace_selection_from_service(text, cx);
+        });
+    }
+
+    fn writing_tools_snapshot(&self, cx: &App) -> Option<(String, Range<usize>)> {
+        self.read_with(cx, |input, _| input.writing_tools_snapshot())
+            .ok()
+    }
+
+    fn apply_writing_tools_replacement(
+        &self,
+        utf16_range: Range<usize>,
+        replacement: &str,
+        cx: &mut App,
+    ) -> bool {
+        self.update(cx, |input, cx| {
+            input.apply_writing_tools_replacement(utf16_range, replacement, cx)
+        })
+        .unwrap_or(false)
+    }
+
+    fn apply_writing_tools_selection(&self, utf16_range: Range<usize>, cx: &mut App) {
+        let _ = self.update(cx, |input, cx| {
+            input.apply_writing_tools_selection(utf16_range, cx);
+        });
     }
 }
 
@@ -4023,6 +4060,7 @@ impl Element for TextBody {
                     if bounds.contains(&window.mouse_position())
                         || state.read(cx).is_rectangular_drag()
                     {
+                        state.update(cx, |this, cx| this.changed(cx));
                         window.refresh();
                     }
                 },

@@ -4,12 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::ptr::{self, NonNull};
+use std::rc::Rc;
 use std::sync::{Mutex, Once};
 
 use block2::{DynBlock, RcBlock, StackBlock};
 use gpui::{
-    AnyWindowHandle, App, AsyncWindowContext, Bounds, Global, Hsla, Pixels, Point, Rgba,
-    WeakEntity, Window,
+    AnyWindowHandle, App, AsyncWindowContext, Bounds, EntityId, Global, Hsla, Pixels, Point, Rgba,
+    Window,
 };
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool, Imp, NSObject, ProtocolObject, Sel};
@@ -41,10 +42,9 @@ use objc2_foundation::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{
-    ContextAction, ContextMenuState, CorrectionResponse, LookupTarget, SpellingTarget,
-    TextCheckingOptions, TextCheckingToggle, TextReplacement,
+    ContextAction, ContextMenuState, CorrectionResponse, LookupTarget, NativeTextTarget,
+    SpellingTarget, TextCheckingOptions, TextCheckingToggle, TextReplacement,
 };
-use crate::ui::TextInputState;
 use crate::ui::text_input::{offset_from_utf16, offset_to_utf16};
 
 const WT_ACTION_SHOW: isize = 0;
@@ -982,7 +982,7 @@ impl<'a> MenuBuilder<'a> {
 struct ServicesMenuViewIvars {
     selected_text: RefCell<Option<String>>,
     editable: Cell<bool>,
-    active_input: RefCell<Option<WeakEntity<TextInputState>>>,
+    active_target: RefCell<Option<Rc<dyn NativeTextTarget>>>,
     window_cx: AsyncWindowContext,
 }
 
@@ -1053,15 +1053,13 @@ define_class!(
             let Some(ns_text) = pboard.stringForType(unsafe { NSPasteboardTypeString }) else {
                 return Bool::NO;
             };
-            let Some(weak_input) = self.ivars().active_input.borrow().clone() else {
+            let Some(target) = self.ivars().active_target.borrow().clone() else {
                 return Bool::NO;
             };
             let replacement = ns_text.to_string();
             let mut window_cx = self.ivars().window_cx.clone();
             let _ = window_cx.update(|_, cx| {
-                if let Some(entity) = weak_input.upgrade() {
-                    entity.update(cx, |input, cx| input.replace_selection_from_service(&replacement, cx));
-                }
+                target.replace_selection_from_service(&replacement, cx);
             });
             Bool::YES
         }
@@ -1073,7 +1071,7 @@ impl ServicesMenuView {
         let this = Self::alloc(mtm).set_ivars(ServicesMenuViewIvars {
             selected_text: RefCell::new(None),
             editable: Cell::new(false),
-            active_input: RefCell::new(None),
+            active_target: RefCell::new(None),
             window_cx,
         });
         unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
@@ -1197,7 +1195,7 @@ pub fn show_text_context_menu(
             .map(ToOwned::to_owned),
     );
     ivars.editable.set(!state.disabled);
-    ivars.active_input.replace(Some(state.input.clone()));
+    ivars.active_target.replace(Some(state.target.clone()));
     let event = NSApplication::sharedApplication(mtm).currentEvent();
     let mut window_cx = window.to_async(cx);
     // Defer outside GPUI's mouse handler so `NSMenu`'s modal tracking loop never runs while `AppCell` is borrowed.
@@ -1307,6 +1305,17 @@ fn run_text_context_menu(
         MenuChoice::Action(ContextAction::SelectAll),
         state.has_text,
     );
+
+    if !state.extra_items.is_empty() {
+        m.sep();
+        for extra in &state.extra_items {
+            m.add(
+                &extra.label,
+                MenuChoice::Action(ContextAction::Custom(extra.id)),
+                extra.enabled,
+            );
+        }
+    }
 
     if state.can_undo || state.can_redo {
         let (undo_t, redo_t) = undo_redo_titles(mtm);
@@ -1564,7 +1573,7 @@ fn run_text_context_menu(
 }
 
 struct WritingToolsDelegateIvars {
-    active_input: RefCell<Option<WeakEntity<TextInputState>>>,
+    active_target: RefCell<Option<Rc<dyn NativeTextTarget>>>,
     window_cx: AsyncWindowContext,
     view: Weak<NSView>,
 }
@@ -1587,7 +1596,7 @@ define_class!(
             completion: &DynBlock<dyn Fn(NonNull<NSArray<NSWritingToolsCoordinatorContext>>)>,
         ) {
             let contexts = self
-                .with_input(|w, cx| w.read_with(cx, |s, _| s.writing_tools_snapshot()).ok())
+                .with_target(|t, cx| t.writing_tools_snapshot(cx))
                 .map_or_else(NSArray::new, |(text, sel)| {
                     let ns = NSString::from_str(&text);
                     let len = ns.length();
@@ -1625,11 +1634,8 @@ define_class!(
                 .checked_add(range.length)
                 .and_then(|end| {
                     let text = replacement_text.string().to_string();
-                    self.with_input(|w, cx| {
-                        w.update(cx, |s, cx| {
-                            s.apply_writing_tools_replacement(range.location..end, &text, cx)
-                        })
-                        .ok()
+                    self.with_target(|t, cx| {
+                        Some(t.apply_writing_tools_replacement(range.location..end, &text, cx))
                     })
                 })
                 .unwrap_or(false);
@@ -1651,10 +1657,8 @@ define_class!(
             if let Some(first) = ranges.firstObject() {
                 let r = unsafe { first.rangeValue() };
                 if let Some(end) = r.location.checked_add(r.length) {
-                    self.with_input(|w, cx| {
-                        let _ = w.update(cx, |s, cx| {
-                            s.apply_writing_tools_selection(r.location..end, cx)
-                        });
+                    self.with_target(|t, cx| {
+                        t.apply_writing_tools_selection(r.location..end, cx);
                         Some(())
                     });
                 }
@@ -1750,22 +1754,22 @@ impl WritingToolsDelegate {
         view: &Retained<NSView>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(WritingToolsDelegateIvars {
-            active_input: RefCell::new(None),
+            active_target: RefCell::new(None),
             window_cx,
             view: Weak::from_retained(view),
         });
         unsafe { msg_send![super(this), init] }
     }
 
-    fn with_input<R>(
+    fn with_target<R>(
         &self,
-        f: impl FnOnce(&WeakEntity<TextInputState>, &mut App) -> Option<R>,
+        f: impl FnOnce(&Rc<dyn NativeTextTarget>, &mut App) -> Option<R>,
     ) -> Option<R> {
-        let weak = self.ivars().active_input.borrow().clone()?;
+        let target = self.ivars().active_target.borrow().clone()?;
         self.ivars()
             .window_cx
             .clone()
-            .update(|_, cx| f(&weak, cx))
+            .update(|_, cx| f(&target, cx))
             .ok()
             .flatten()
     }
@@ -1942,7 +1946,7 @@ pub fn update_writing_tools_bounds(
 
 pub fn attach_writing_tools(
     window: &mut Window,
-    input: WeakEntity<TextInputState>,
+    target: Rc<dyn NativeTextTarget>,
     bounds: Option<Bounds<Pixels>>,
     cx: &mut App,
 ) {
@@ -1990,12 +1994,12 @@ pub fn attach_writing_tools(
     } else {
         set_anchor_rect(&view, None);
     }
-    wt.delegate.ivars().active_input.replace(Some(input));
+    wt.delegate.ivars().active_target.replace(Some(target));
     wt.anchor.setWritingToolsCoordinator(None);
     view.setWritingToolsCoordinator(Some(&wt.coordinator));
 }
 
-pub fn detach_writing_tools(window: &Window, input: &WeakEntity<TextInputState>, cx: &mut App) {
+pub fn detach_writing_tools(window: &Window, target_id: EntityId, cx: &mut App) {
     if !available!(macos = 15.2) || !cx.has_global::<WindowHosts>() {
         return;
     }
@@ -2009,10 +2013,18 @@ pub fn detach_writing_tools(window: &Window, input: &WeakEntity<TextInputState>,
     let Some(wt) = host.writing_tools.as_ref() else {
         return;
     };
-    if wt.delegate.ivars().active_input.borrow().as_ref() != Some(input) {
+    if wt
+        .delegate
+        .ivars()
+        .active_target
+        .borrow()
+        .as_ref()
+        .map(|t| t.target_id())
+        != Some(target_id)
+    {
         return;
     }
-    wt.delegate.ivars().active_input.replace(None);
+    wt.delegate.ivars().active_target.replace(None);
     set_anchor_rect(&host.view, None);
     if wt.coordinator.state() != NSWritingToolsCoordinatorState::Inactive {
         wt.coordinator.stopWritingTools();

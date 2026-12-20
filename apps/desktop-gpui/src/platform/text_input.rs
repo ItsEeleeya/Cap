@@ -1,4 +1,24 @@
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
+
+pub trait NativeTextTarget: 'static {
+    fn target_id(&self) -> gpui::EntityId;
+    fn replace_selection_from_service(&self, text: &str, cx: &mut gpui::App);
+    fn writing_tools_snapshot(&self, cx: &gpui::App) -> Option<(String, Range<usize>)>;
+    fn apply_writing_tools_replacement(
+        &self,
+        utf16_range: Range<usize>,
+        replacement: &str,
+        cx: &mut gpui::App,
+    ) -> bool;
+    fn apply_writing_tools_selection(&self, utf16_range: Range<usize>, cx: &mut gpui::App);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextMenuExtra {
+    pub label: String,
+    pub id: usize,
+    pub enabled: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextCheckingOptions {
@@ -91,6 +111,7 @@ pub enum ContextAction {
     LearnSpelling(String),
     UnlearnSpelling(String),
     ToggleChecking(TextCheckingToggle),
+    Custom(usize),
 }
 
 pub struct LookupTarget {
@@ -113,7 +134,8 @@ pub struct ContextMenuState {
     pub checking_options: TextCheckingOptions,
     pub selected_text: Option<String>,
     pub full_text: String,
-    pub input: gpui::WeakEntity<crate::ui::TextInputState>,
+    pub target: Rc<dyn NativeTextTarget>,
+    pub extra_items: Vec<ContextMenuExtra>,
 }
 
 #[cfg(target_os = "macos")]
@@ -122,15 +144,14 @@ mod imp;
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    use std::ops::Range;
+    use std::{ops::Range, rc::Rc};
 
-    use gpui::{App, Bounds, Hsla, Pixels, Point, WeakEntity, Window};
+    use gpui::{App, Bounds, EntityId, Hsla, Pixels, Point, Window};
 
     use super::{
-        ContextAction, ContextMenuState, CorrectionResponse, LookupTarget, SpellingTarget,
-        TextCheckingOptions, TextReplacement,
+        ContextAction, ContextMenuState, CorrectionResponse, LookupTarget, NativeTextTarget,
+        SpellingTarget, TextCheckingOptions, TextReplacement,
     };
-    use crate::ui::TextInputState;
 
     #[derive(Default)]
     pub struct SpellDocument;
@@ -225,18 +246,13 @@ mod imp {
 
     pub fn attach_writing_tools(
         _window: &mut Window,
-        _input: WeakEntity<TextInputState>,
+        _target: Rc<dyn NativeTextTarget>,
         _bounds: Option<Bounds<Pixels>>,
         _cx: &mut App,
     ) {
     }
 
-    pub fn detach_writing_tools(
-        _window: &Window,
-        _input: &WeakEntity<TextInputState>,
-        _cx: &mut App,
-    ) {
-    }
+    pub fn detach_writing_tools(_window: &Window, _target_id: EntityId, _cx: &mut App) {}
 
     pub fn update_writing_tools_bounds(
         _window: &Window,

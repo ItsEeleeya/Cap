@@ -1,11 +1,14 @@
 use cap_notes::{BlockKind, LinkAt, Pos, Selection, word_range_at};
 use gpui::{
-    Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollWheelEvent, Window, px,
+    ClipboardItem, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollWheelEvent, Window, point, px,
 };
 
 use crate::editor::{ContextMenu, Drag, DragUnit, NotesEditor, NotesEvent};
 use crate::layout;
+use crate::native::{
+    ContextAction, ContextMenuExtra, ContextMenuState, CorrectionResponse, LookupTarget,
+};
 use crate::store::SourceTarget;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -231,8 +234,218 @@ impl NotesEditor {
                     self.after_motion(before, false, cx);
                     self.store.borrow_mut().autoscroll = None;
                 }
-                let serial = self.next_serial();
                 self.toolbar_visible = false;
+                if let Some(host) = self.native_host.clone() {
+                    let bounds = self.store.borrow().geometry.map(|g| g.bounds);
+                    if !self.read_only {
+                        host.attach_writing_tools(window, cx.weak_entity(), bounds, cx);
+                    }
+                    let sel = self.editor.selection();
+                    let block_idx = hit.pos.block;
+                    let block = self.editor.document().blocks.get(block_idx);
+                    let is_code = block.is_some_and(|b| matches!(b.kind, BlockKind::Code { .. }));
+                    let block_text = block.map_or("", |b| b.text.as_str()).to_string();
+                    let spelling = (!self.read_only && !is_code)
+                        .then(|| {
+                            let range = word_range_at(&block_text, hit.pos.offset);
+                            (!range.is_empty())
+                                .then(|| host.spelling_target(&block_text, range))
+                                .flatten()
+                        })
+                        .flatten();
+                    let selected_text = (!sel.is_collapsed())
+                        .then(|| self.editor.selected_plain_text())
+                        .filter(|s| !s.is_empty());
+                    let lookup = {
+                        let text = selected_text.clone().or_else(|| {
+                            let range = word_range_at(&block_text, hit.pos.offset);
+                            (!range.is_empty()).then(|| block_text[range].to_string())
+                        });
+                        text.map(|t| LookupTarget {
+                            text: t,
+                            baseline_origin: point(event.position.x, event.position.y),
+                            font_family: self.theme.body_font.to_string(),
+                            font_size: f32::from(self.theme.body_size),
+                            font_weight: 400.0,
+                        })
+                    };
+                    let has_clipboard_text = cx
+                        .read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .is_some_and(|text| !text.is_empty());
+                    let has_text = self
+                        .editor
+                        .document()
+                        .blocks
+                        .iter()
+                        .any(|b| !b.text.is_empty());
+                    const EXTRA_PASTE_PLAIN: usize = 1;
+                    const EXTRA_OPEN_LINK: usize = 2;
+                    const EXTRA_COPY_LINK: usize = 3;
+                    const EXTRA_REMOVE_LINK: usize = 4;
+                    let mut extra_items = Vec::new();
+                    if !self.read_only && has_clipboard_text {
+                        extra_items.push(ContextMenuExtra {
+                            label: "Paste and Match Style".to_string(),
+                            id: EXTRA_PASTE_PLAIN,
+                            enabled: true,
+                        });
+                    }
+                    let link = hit.link.clone();
+                    if link.is_some() {
+                        extra_items.push(ContextMenuExtra {
+                            label: self.labels.open_link.to_string(),
+                            id: EXTRA_OPEN_LINK,
+                            enabled: true,
+                        });
+                        extra_items.push(ContextMenuExtra {
+                            label: self.labels.copy_link.to_string(),
+                            id: EXTRA_COPY_LINK,
+                            enabled: true,
+                        });
+                        if !self.read_only {
+                            extra_items.push(ContextMenuExtra {
+                                label: self.labels.remove_link.to_string(),
+                                id: EXTRA_REMOVE_LINK,
+                                enabled: true,
+                            });
+                        }
+                    }
+                    let menu_state = ContextMenuState {
+                        can_undo: self.editor.can_undo(),
+                        can_redo: self.editor.can_redo(),
+                        has_selection: !sel.is_collapsed(),
+                        has_clipboard_text,
+                        has_text,
+                        disabled: self.read_only,
+                        lookup,
+                        spelling,
+                        checking_options: self.checking_options,
+                        selected_text,
+                        full_text: block_text,
+                        editor: cx.weak_entity(),
+                        extra_items,
+                    };
+                    let weak = cx.weak_entity();
+                    let action_host = host.clone();
+                    let shown = host.show_context_menu(
+                        window,
+                        event.position,
+                        menu_state,
+                        Box::new(move |action, window, cx| {
+                            let _ = weak.update(cx, |this, cx| match action {
+                                ContextAction::Undo => {
+                                    this.on_undo(&crate::actions::Undo, window, cx);
+                                }
+                                ContextAction::Redo => {
+                                    this.on_redo(&crate::actions::Redo, window, cx);
+                                }
+                                ContextAction::Cut => {
+                                    if !this.read_only && this.copy_selection(cx) {
+                                        this.edit(cx, |e| e.delete_selection());
+                                    }
+                                }
+                                ContextAction::Copy => {
+                                    this.copy_selection(cx);
+                                }
+                                ContextAction::Paste => this.paste_clipboard(false, cx),
+                                ContextAction::Delete => {
+                                    if !this.read_only && !this.editor.selection().is_collapsed() {
+                                        this.edit(cx, |e| e.delete_selection());
+                                    }
+                                }
+                                ContextAction::SelectAll => {
+                                    let before = this.editor.selection();
+                                    this.editor.select_all();
+                                    this.after_motion(before, false, cx);
+                                    this.store.borrow_mut().autoscroll = None;
+                                }
+                                ContextAction::Uppercase => {
+                                    this.transform_selection(|s| s.to_uppercase(), cx);
+                                }
+                                ContextAction::Lowercase => {
+                                    this.transform_selection(|s| s.to_lowercase(), cx);
+                                }
+                                ContextAction::Capitalize => {
+                                    this.transform_selection(capitalize_words, cx);
+                                }
+                                ContextAction::ReplaceSpelling {
+                                    range,
+                                    replacement,
+                                    original,
+                                } => {
+                                    if !this.read_only {
+                                        action_host.record_response(
+                                            CorrectionResponse::Accepted,
+                                            &replacement,
+                                            &original,
+                                        );
+                                        let before = this.editor.selection();
+                                        this.editor.set_selection(Selection::new(
+                                            Pos::new(block_idx, range.start),
+                                            Pos::new(block_idx, range.end),
+                                        ));
+                                        let change = this.editor.insert_text(&replacement);
+                                        this.invalidate_spell_cache();
+                                        this.after_edit(change, before, true, cx);
+                                    }
+                                }
+                                ContextAction::IgnoreSpelling(word) => {
+                                    action_host.ignore_word(&word);
+                                    this.invalidate_spell_cache();
+                                    cx.notify();
+                                }
+                                ContextAction::LearnSpelling(word) => {
+                                    action_host.learn_word(&word);
+                                    this.invalidate_spell_cache();
+                                    cx.notify();
+                                }
+                                ContextAction::UnlearnSpelling(word) => {
+                                    action_host.unlearn_word(&word);
+                                    this.invalidate_spell_cache();
+                                    cx.notify();
+                                }
+                                ContextAction::ToggleChecking(toggle) => {
+                                    this.checking_options.toggle(toggle);
+                                    this.invalidate_spell_cache();
+                                    cx.notify();
+                                }
+                                ContextAction::Custom(EXTRA_PASTE_PLAIN) => {
+                                    this.paste_clipboard(true, cx);
+                                }
+                                ContextAction::Custom(EXTRA_OPEN_LINK) => {
+                                    if let Some(link) = &link {
+                                        cx.emit(NotesEvent::OpenLink(link.url.clone()));
+                                    }
+                                }
+                                ContextAction::Custom(EXTRA_COPY_LINK) => {
+                                    if let Some(link) = &link {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            link.url.clone(),
+                                        ));
+                                    }
+                                }
+                                ContextAction::Custom(EXTRA_REMOVE_LINK) => {
+                                    if let Some(link) = &link {
+                                        this.edit(cx, |editor| {
+                                            editor.set_selection(Selection::new(
+                                                Pos::new(link.block, link.range.start),
+                                                Pos::new(link.block, link.range.end),
+                                            ));
+                                            editor.set_link(None)
+                                        });
+                                    }
+                                }
+                                ContextAction::Custom(_) => {}
+                            });
+                        }),
+                        cx,
+                    );
+                    if shown {
+                        return;
+                    }
+                }
+                let serial = self.next_serial();
                 self.menu = Some(ContextMenu {
                     position: event.position,
                     link: hit.link,
@@ -323,10 +536,7 @@ impl NotesEditor {
             return;
         }
         let over_scrollbar = hovered && self.on_scrollbar(event.position);
-        self.hover_source(
-            (hovered && !over_scrollbar).then_some(event.position),
-            cx,
-        );
+        self.hover_source((hovered && !over_scrollbar).then_some(event.position), cx);
         let (link, checkbox) = if hovered && !over_scrollbar {
             let hit = self.hit_test(event.position, window);
             (hit.link, hit.checkbox)
@@ -484,4 +694,23 @@ impl NotesEditor {
         }
         self.note_scroll(cx);
     }
+}
+
+fn capitalize_words(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut new_word = true;
+    for ch in s.chars() {
+        if ch.is_alphanumeric() {
+            if new_word {
+                out.extend(ch.to_uppercase());
+                new_word = false;
+            } else {
+                out.extend(ch.to_lowercase());
+            }
+        } else {
+            out.push(ch);
+            new_word = true;
+        }
+    }
+    out
 }

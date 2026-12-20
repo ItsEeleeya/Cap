@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -13,8 +15,10 @@ use gpui::{
 use crate::field::{FieldEvent, LineField};
 use crate::layout::{BlockLayout, Marked};
 use crate::menu::{self, Builtin, Entry, SlashAction, SlashItem};
+use crate::native::{CorrectionResponse, NotesNativeHost, TextCheckingOptions};
 use crate::store::{Autoscroll, FrameStats, LayoutRequest, Store};
 use crate::stream;
+use crate::text::{offset_from_utf16, offset_to_utf16};
 use crate::theme::{NotesLabels, NotesTheme};
 
 const UNDO_IDLE: Duration = Duration::from_secs(1);
@@ -360,6 +364,9 @@ pub struct NotesEditor {
     pub(crate) source_hover: Option<SourceHover>,
     pub(crate) serial: u64,
     pub(crate) tasks: Tasks,
+    pub(crate) native_host: Option<Rc<dyn NotesNativeHost>>,
+    pub(crate) checking_options: TextCheckingOptions,
+    pub(crate) spell_cache: RefCell<HashMap<BlockId, (String, Vec<Range<usize>>)>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -390,8 +397,14 @@ impl NotesEditor {
         let store = Rc::new(RefCell::new(Store::default()));
         store.borrow_mut().reset(editor.document(), &theme);
         let subscriptions = vec![
-            cx.on_focus(&focus, window, |this: &mut Self, _, cx| {
+            cx.on_focus(&focus, window, |this: &mut Self, window, cx| {
                 this.caret_epoch = Instant::now();
+                if !this.read_only
+                    && let Some(host) = this.native_host.clone()
+                {
+                    let bounds = this.store.borrow().geometry.map(|g| g.bounds);
+                    host.attach_writing_tools(window, cx.weak_entity(), bounds, cx);
+                }
                 cx.emit(NotesEvent::Focused);
                 cx.notify();
             }),
@@ -399,6 +412,11 @@ impl NotesEditor {
                 this.drag = None;
                 this.toolbar_visible = false;
                 this.slash = None;
+                if let Some(host) = this.native_host.clone() {
+                    host.dismiss_correction_indicator(window);
+                    host.hide_native_caret(window, cx);
+                    host.detach_writing_tools(window, cx.entity_id(), cx);
+                }
                 if this.composition.is_some() {
                     this.commit_composition(window, cx);
                 }
@@ -443,8 +461,300 @@ impl NotesEditor {
             source_hover: None,
             serial: 0,
             tasks: Tasks::default(),
+            native_host: None,
+            checking_options: TextCheckingOptions::disabled(),
+            spell_cache: RefCell::new(HashMap::new()),
             _subscriptions: subscriptions,
         }
+    }
+
+    pub fn set_native_host(&mut self, host: Rc<dyn NotesNativeHost>, cx: &mut Context<Self>) {
+        self.checking_options = host.default_checking_options();
+        self.native_host = Some(host);
+        self.spell_cache.borrow_mut().clear();
+        cx.notify();
+    }
+
+    pub(crate) fn invalidate_spell_cache(&self) {
+        self.spell_cache.borrow_mut().clear();
+    }
+
+    pub(crate) fn misspelled_ranges_for_block(
+        &self,
+        block_id: BlockId,
+        text: &str,
+    ) -> Vec<Range<usize>> {
+        if self.read_only || !self.checking_options.spell_check || text.is_empty() {
+            return Vec::new();
+        }
+        let Some(host) = self.native_host.as_ref() else {
+            return Vec::new();
+        };
+        let mut cache = self.spell_cache.borrow_mut();
+        if let Some((cached_text, ranges)) = cache.get(&block_id)
+            && cached_text == text
+        {
+            return ranges.clone();
+        }
+        let ranges = host.misspelled_ranges(text);
+        cache.insert(block_id, (text.to_string(), ranges.clone()));
+        ranges
+    }
+
+    pub fn replace_selection_from_service(&mut self, replacement: &str, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        let before = self.editor.selection();
+        let change = self.editor.insert_text(replacement);
+        self.after_edit(change, before, true, cx);
+    }
+
+    pub fn writing_tools_snapshot(&self) -> (String, Range<usize>) {
+        let selection = self.editor.selection();
+        let block = selection.head.block;
+        let text = self
+            .editor
+            .document()
+            .blocks
+            .get(block)
+            .map_or("", |b| b.text.as_str());
+        let start = if selection.start().block == block {
+            selection.start().offset
+        } else {
+            0
+        };
+        let end = if selection.end().block == block {
+            selection.end().offset
+        } else {
+            text.len()
+        };
+        (
+            text.to_string(),
+            offset_to_utf16(text, start)..offset_to_utf16(text, end),
+        )
+    }
+
+    pub fn apply_writing_tools_replacement(
+        &mut self,
+        utf16_range: Range<usize>,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let block = self.editor.selection().head.block;
+        let Some(text) = self
+            .editor
+            .document()
+            .blocks
+            .get(block)
+            .map(|b| b.text.clone())
+        else {
+            return false;
+        };
+        let start = offset_from_utf16(&text, utf16_range.start);
+        let end = offset_from_utf16(&text, utf16_range.end).max(start);
+        let before = self.editor.selection();
+        self.editor
+            .set_selection(Selection::new(Pos::new(block, start), Pos::new(block, end)));
+        let change = self.editor.insert_text(replacement);
+        self.after_edit(change, before, true, cx);
+        true
+    }
+
+    pub fn apply_writing_tools_selection(
+        &mut self,
+        utf16_range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let block = self.editor.selection().head.block;
+        let Some(text) = self
+            .editor
+            .document()
+            .blocks
+            .get(block)
+            .map(|b| b.text.clone())
+        else {
+            return;
+        };
+        let start = offset_from_utf16(&text, utf16_range.start);
+        let end = offset_from_utf16(&text, utf16_range.end).max(start);
+        let before = self.editor.selection();
+        self.editor
+            .set_selection(Selection::new(Pos::new(block, start), Pos::new(block, end)));
+        self.after_motion(before, false, cx);
+    }
+
+    pub(crate) fn transform_selection(
+        &mut self,
+        transform: impl Fn(&str) -> String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only || self.editor.selection().is_collapsed() {
+            return;
+        }
+        let sel = self.editor.selection();
+        if sel.start().block != sel.end().block {
+            return;
+        }
+        let block = sel.start().block;
+        let range = sel.start().offset..sel.end().offset;
+        let Some(selected) = self
+            .editor
+            .document()
+            .blocks
+            .get(block)
+            .and_then(|b| b.text.get(range.clone()))
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let replaced = transform(&selected);
+        if replaced == selected {
+            return;
+        }
+        let before = sel;
+        let change = self.editor.insert_text(&replaced);
+        let new_end = range.start + replaced.len();
+        self.editor.set_selection(Selection::new(
+            Pos::new(block, range.start),
+            Pos::new(block, new_end),
+        ));
+        self.after_edit(change, before, true, cx);
+    }
+
+    pub(crate) fn insert_typed_with_window(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.read_only {
+            return;
+        }
+        if let Some(host) = self.native_host.as_ref() {
+            host.dismiss_correction_indicator(window);
+        }
+        let before = self.editor.selection();
+        let change = self.editor.insert_text(text);
+        self.typed(text, cx);
+        self.after_edit(change, before, true, cx);
+
+        if !self.checking_options.any_substitution() || text.is_empty() {
+            return;
+        }
+        let Some(host) = self.native_host.clone() else {
+            return;
+        };
+        let head = self.editor.selection().head;
+        let Some(block) = self.editor.document().blocks.get(head.block) else {
+            return;
+        };
+        if matches!(block.kind, BlockKind::Code { .. }) {
+            return;
+        }
+        let block_text = block.text.clone();
+        let trigger_offset = head.offset.saturating_sub(text.len());
+        let Some(rep) = host.check_replacement(
+            &block_text,
+            0..block_text.len(),
+            trigger_offset,
+            text,
+            self.checking_options,
+        ) else {
+            return;
+        };
+        if rep.range.end > block_text.len() || rep.range.start > rep.range.end {
+            return;
+        }
+        let block_idx = head.block;
+        let before_rep = self.editor.selection();
+        let delta = rep.replacement.len() as isize - (rep.range.end - rep.range.start) as isize;
+        let next_caret = (head.offset as isize + delta).max(0) as usize;
+        self.editor.set_selection(Selection::new(
+            Pos::new(block_idx, rep.range.start),
+            Pos::new(block_idx, rep.range.end),
+        ));
+        let rep_change = self.editor.insert_text(&rep.replacement);
+        let clamped_caret = self
+            .editor
+            .document()
+            .blocks
+            .get(block_idx)
+            .map_or(next_caret, |b| next_caret.min(b.text.len()));
+        self.editor
+            .set_selection(Selection::caret(Pos::new(block_idx, clamped_caret)));
+        self.after_edit(rep_change, before_rep, true, cx);
+
+        if rep.is_autocorrect {
+            let rep_range = rep.range.start..rep.range.start + rep.replacement.len();
+            if let Some(word_bounds) = self.block_range_bounds(block_idx, rep_range.clone(), window)
+            {
+                let weak = cx.weak_entity();
+                let original = rep.original.clone();
+                let replacement = rep.replacement.clone();
+                let revert_host = host.clone();
+                host.show_correction_indicator(
+                    window,
+                    word_bounds,
+                    rep.original,
+                    Box::new(move |_, cx| {
+                        revert_host.record_response(
+                            CorrectionResponse::Reverted,
+                            &replacement,
+                            &original,
+                        );
+                        let _ = weak.update(cx, |this, cx| {
+                            let Some(b) = this.editor.document().blocks.get(block_idx) else {
+                                return;
+                            };
+                            if b.text.get(rep_range.clone()) == Some(replacement.as_str()) {
+                                let before = this.editor.selection();
+                                this.editor.set_selection(Selection::new(
+                                    Pos::new(block_idx, rep_range.start),
+                                    Pos::new(block_idx, rep_range.end),
+                                ));
+                                let change = this.editor.insert_text(&original);
+                                this.after_edit(change, before, true, cx);
+                            }
+                        });
+                    }),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn block_range_bounds(
+        &mut self,
+        block_idx: usize,
+        range: Range<usize>,
+        window: &mut Window,
+    ) -> Option<Bounds<Pixels>> {
+        let geometry = self.store.borrow().geometry?;
+        let (scroll, top_padding, block_top, gap) = {
+            let store = self.store.borrow();
+            let block_top = store.heights.prefix(block_idx);
+            let gap = store.gap_of(self.editor.document(), block_idx, &self.theme);
+            (store.scroll_y(), store.top_padding(), block_top, gap)
+        };
+        let block = self.editor.document().blocks.get(block_idx)?;
+        let m = crate::layout::metrics(block, &self.theme);
+        let text_left = geometry.column_left + m.inset;
+        let text_top =
+            f32::from(geometry.bounds.top()) + top_padding + block_top + gap + m.pad_top - scroll;
+        let rects = self.with_layout(block_idx, window, |layout| {
+            let vstart = layout.to_virtual(range.start);
+            let vend = layout.to_virtual(range.end);
+            layout.range_rects(vstart..vend)
+        })?;
+        let (x0, y0, x1, y1) = rects.first().copied()?;
+        Some(Bounds::from_corners(
+            point(px(text_left + x0), px(text_top + y0)),
+            point(px(text_left + x1), px(text_top + y1)),
+        ))
     }
 
     pub fn document(&self) -> &Document {
@@ -1248,16 +1558,6 @@ impl NotesEditor {
                 query: String::new(),
             });
         }
-    }
-
-    pub(crate) fn insert_typed(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.read_only {
-            return;
-        }
-        let before = self.editor.selection();
-        let change = self.editor.insert_text(text);
-        self.typed(text, cx);
-        self.after_edit(change, before, true, cx);
     }
 
     pub(crate) fn slash_entries(&self) -> Vec<Entry> {

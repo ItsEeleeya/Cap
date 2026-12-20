@@ -1,0 +1,220 @@
+use std::ops::Range;
+
+use gpui::{App, Bounds, EntityId, Hsla, Pixels, Point, WeakEntity, Window};
+
+use crate::editor::NotesEditor;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextCheckingOptions {
+    pub spell_check: bool,
+    pub auto_correct: bool,
+    pub smart_quotes: bool,
+    pub smart_dashes: bool,
+    pub text_replacement: bool,
+}
+
+impl TextCheckingOptions {
+    pub const fn disabled() -> Self {
+        Self {
+            spell_check: false,
+            auto_correct: false,
+            smart_quotes: false,
+            smart_dashes: false,
+            text_replacement: false,
+        }
+    }
+
+    pub fn toggle(&mut self, toggle: TextCheckingToggle) {
+        let flag = match toggle {
+            TextCheckingToggle::SpellCheck => &mut self.spell_check,
+            TextCheckingToggle::AutoCorrect => &mut self.auto_correct,
+            TextCheckingToggle::SmartQuotes => &mut self.smart_quotes,
+            TextCheckingToggle::SmartDashes => &mut self.smart_dashes,
+            TextCheckingToggle::TextReplacement => &mut self.text_replacement,
+        };
+        *flag = !*flag;
+    }
+
+    pub const fn any_substitution(self) -> bool {
+        self.auto_correct || self.smart_quotes || self.smart_dashes || self.text_replacement
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextCheckingToggle {
+    SpellCheck,
+    AutoCorrect,
+    SmartQuotes,
+    SmartDashes,
+    TextReplacement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CorrectionResponse {
+    Accepted,
+    Rejected,
+    Ignored,
+    Reverted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextReplacement {
+    pub range: Range<usize>,
+    pub replacement: String,
+    pub original: String,
+    pub is_autocorrect: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpellingTarget {
+    pub range: Range<usize>,
+    pub word: String,
+    pub guesses: Vec<String>,
+    pub misspelled: bool,
+    pub learned: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LookupTarget {
+    pub text: String,
+    pub baseline_origin: Point<Pixels>,
+    pub font_family: String,
+    pub font_size: f32,
+    pub font_weight: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContextMenuExtra {
+    pub label: String,
+    pub id: usize,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextAction {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+    Uppercase,
+    Lowercase,
+    Capitalize,
+    ReplaceSpelling {
+        range: Range<usize>,
+        replacement: String,
+        original: String,
+    },
+    IgnoreSpelling(String),
+    LearnSpelling(String),
+    UnlearnSpelling(String),
+    ToggleChecking(TextCheckingToggle),
+    Custom(usize),
+}
+
+pub struct ContextMenuState {
+    pub can_undo: bool,
+    pub can_redo: bool,
+    pub has_selection: bool,
+    pub has_clipboard_text: bool,
+    pub has_text: bool,
+    pub disabled: bool,
+    pub lookup: Option<LookupTarget>,
+    pub spelling: Option<SpellingTarget>,
+    pub checking_options: TextCheckingOptions,
+    pub selected_text: Option<String>,
+    pub full_text: String,
+    pub editor: WeakEntity<NotesEditor>,
+    pub extra_items: Vec<ContextMenuExtra>,
+}
+
+pub trait NotesNativeHost: 'static {
+    fn default_checking_options(&self) -> TextCheckingOptions {
+        TextCheckingOptions::disabled()
+    }
+
+    fn misspelled_ranges(&self, _text: &str) -> Vec<Range<usize>> {
+        Vec::new()
+    }
+
+    fn check_replacement(
+        &self,
+        _text: &str,
+        _check_range: Range<usize>,
+        _trigger_offset: usize,
+        _trigger: &str,
+        _options: TextCheckingOptions,
+    ) -> Option<TextReplacement> {
+        None
+    }
+
+    fn spelling_target(&self, _text: &str, _word_range: Range<usize>) -> Option<SpellingTarget> {
+        None
+    }
+
+    fn ignore_word(&self, _word: &str) {}
+    fn learn_word(&self, _word: &str) {}
+    fn unlearn_word(&self, _word: &str) {}
+    fn record_response(&self, _response: CorrectionResponse, _correction: &str, _original: &str) {}
+
+    fn system_accent_color(&self, _window: &Window) -> Option<Hsla> {
+        None
+    }
+
+    fn show_native_caret(
+        &self,
+        _window: &mut Window,
+        _caret_bounds: Bounds<Pixels>,
+        _content_mask: Bounds<Pixels>,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    fn hide_native_caret(&self, _window: &Window, _cx: &mut App) {}
+
+    fn show_correction_indicator(
+        &self,
+        _window: &mut Window,
+        _word_bounds: Bounds<Pixels>,
+        _original: String,
+        _on_revert: Box<dyn FnOnce(&mut Window, &mut App) + 'static>,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn dismiss_correction_indicator(&self, _window: &Window) {}
+
+    fn show_context_menu(
+        &self,
+        _window: &mut Window,
+        _position: Point<Pixels>,
+        _state: ContextMenuState,
+        _on_action: Box<dyn FnOnce(ContextAction, &mut Window, &mut App) + 'static>,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    fn attach_writing_tools(
+        &self,
+        _window: &mut Window,
+        _editor: WeakEntity<NotesEditor>,
+        _bounds: Option<Bounds<Pixels>>,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn detach_writing_tools(&self, _window: &Window, _editor_id: EntityId, _cx: &mut App) {}
+
+    fn update_writing_tools_bounds(
+        &self,
+        _window: &Window,
+        _bounds: Bounds<Pixels>,
+        _content_mask: Bounds<Pixels>,
+        _cx: &App,
+    ) {
+    }
+}
