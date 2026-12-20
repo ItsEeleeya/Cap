@@ -258,6 +258,17 @@ const OPTICS_GROUPS: &[SpecGroup] = &[
                 get: |t, tab| lens_ref(t, tab).shadow as f32,
                 set: |t, tab, v| lens_mut(t, tab).shadow = f64::from(v),
             },
+            TuningSliderSpec {
+                id: "opt-lens-brightness",
+                label: "Lens brightness",
+                description: "Multiplicative brightness filter applied inside the lens (1.10 = 110%).",
+                min: 0.50,
+                max: 1.60,
+                step: 0.02,
+                unit: "×",
+                get: |t, tab| lens_ref(t, tab).lens_brightness as f32,
+                set: |t, tab, v| lens_mut(t, tab).lens_brightness = f64::from(v),
+            },
         ],
     },
 ];

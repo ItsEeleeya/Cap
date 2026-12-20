@@ -410,6 +410,7 @@ struct LensStack {
     surface: Retained<CALayer>,
     backdrop_layer: Retained<CALayer>,
     background_layer: Retained<CALayer>,
+    brightness_layer: Retained<CALayer>,
     content_layer: Retained<CALayer>,
     lensed_content_layer: Retained<CALayer>,
     content_mask: Retained<CALayer>,
@@ -448,6 +449,19 @@ impl LensStack {
 
         let backdrop_layer = runtime.make_backdrop_layer("@0");
         let background_layer = runtime.make_backdrop_layer("@1");
+        let brightness_layer = runtime.make_backdrop_layer("@1b");
+        brightness_layer.setMasksToBounds(true);
+        brightness_layer.setHidden(true);
+        if let Some(brightness_filter) =
+            runtime.make_filter("vibrantColorMatrix", &["inputColorMatrix", "inputClamp"])
+        {
+            unsafe {
+                brightness_filter
+                    .setValue_forKey(Some(ns_string!("lensBrightness")), ns_string!("name"));
+            }
+            set_f64(&brightness_filter, ns_string!("inputClamp"), 1.0);
+            set_layer_single_filter(&brightness_layer, &brightness_filter);
+        }
         let content_layer = CALayer::new();
         content_layer.setName(Some(ns_string!("@2")));
         content_layer.setAnchorPoint(NSPoint::ZERO);
@@ -722,6 +736,7 @@ impl LensStack {
         surface.setMasksToBounds(false);
         surface.addSublayer(&backdrop_layer);
         surface.addSublayer(&background_layer);
+        surface.addSublayer(&brightness_layer);
         surface.addSublayer(&content_layer);
         surface.addSublayer(&foreground_layer);
         surface.addSublayer(&highlight_layer);
@@ -737,6 +752,7 @@ impl LensStack {
             surface,
             backdrop_layer,
             background_layer,
+            brightness_layer,
             content_layer,
             lensed_content_layer,
             content_mask,
@@ -889,6 +905,8 @@ impl LensStack {
             || prev.is_none_or(|s| s.settings.content_scale != settings.content_scale);
         let content_sat_changed =
             prev.is_none_or(|s| s.settings.content_saturation != settings.content_saturation);
+        let brightness_changed =
+            prev.is_none_or(|s| s.settings.lens_brightness != settings.lens_brightness);
         let backdrop_amount_changed = size_changed
             || prev.is_none_or(|s| {
                 s.disp_p != disp_p
@@ -947,6 +965,7 @@ impl LensStack {
             let opacity = p as f32;
             self.backdrop_layer.setOpacity(opacity);
             self.background_layer.setOpacity(opacity);
+            self.brightness_layer.setOpacity(opacity);
             self.content_layer.setOpacity(opacity);
             self.foreground_layer.setOpacity(opacity);
             self.highlight_layer
@@ -962,6 +981,9 @@ impl LensStack {
                 layer.setFrame(field_bounds);
                 layer.setBounds(field_bounds);
             }
+            self.brightness_layer.setFrame(local_bounds);
+            self.brightness_layer.setBounds(local_bounds);
+            self.brightness_layer.setCornerRadius(radius);
             self.content_layer.setFrame(local_bounds);
             self.content_layer.setBounds(local_bounds);
             self.content_mask.setFrame(local_bounds);
@@ -984,6 +1006,7 @@ impl LensStack {
             }
         }
         if curve_changed {
+            self.brightness_layer.setCornerCurve(curve);
             self.content_mask.setCornerCurve(curve);
             for element in &self.elements {
                 element.setCornerCurve(curve);
@@ -993,6 +1016,7 @@ impl LensStack {
             for layer in [
                 &self.backdrop_layer,
                 &self.background_layer,
+                &self.brightness_layer,
                 &self.foreground_layer,
                 &self.content_layer,
                 &self.content_mask,
@@ -1007,6 +1031,31 @@ impl LensStack {
             }
             for element in &self.elements {
                 element.setContentsScale(scale);
+            }
+        }
+        if brightness_changed {
+            let b = settings.lens_brightness.clamp(0.5, 2.0) as f32;
+            let active = (b - 1.0).abs() > 1e-4;
+            self.brightness_layer.setHidden(!active);
+            if active {
+                let matrix: [f32; 20] = [
+                    b, 0.0, 0.0, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                ];
+                let encoding =
+                    CStr::from_bytes_with_nul(b"{CAColorMatrix=ffffffffffffffffffff}\0").unwrap();
+                let matrix_val = unsafe {
+                    NSValue::valueWithBytes_objCType(
+                        ptr::NonNull::new(matrix.as_ptr() as *mut _).unwrap(),
+                        ptr::NonNull::new(encoding.as_ptr() as *mut _).unwrap(),
+                    )
+                };
+                unsafe {
+                    self.brightness_layer.setValue_forKeyPath(
+                        Some(&matrix_val),
+                        ns_string!("filters.lensBrightness.inputColorMatrix"),
+                    );
+                }
             }
         }
 

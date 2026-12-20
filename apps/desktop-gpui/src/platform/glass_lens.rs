@@ -96,6 +96,7 @@ pub struct GlassEffectSettings {
     pub edge_start: f64,
     pub rim_highlight: f64,
     pub shadow: f64,
+    pub lens_brightness: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +136,7 @@ impl GlassEffectSettings {
             edge_start: 1.0,
             rim_highlight: 1.0,
             shadow: 1.0,
+            lens_brightness: 1.0,
         };
         match preset {
             GlassEffectPreset::MacOS => base,
@@ -318,6 +320,7 @@ impl Default for GlassControlsTuning {
             edge_start: 0.35,
             rim_highlight: 2.5,
             shadow: 2.5,
+            lens_brightness: 1.10,
             ..base_ios
         };
         let segmented_lens = GlassEffectSettings {
