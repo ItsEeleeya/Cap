@@ -1,100 +1,132 @@
-//! `Toggle` -- `apps/desktop/src/components/Toggle.tsx`, a Kobalte `Switch`.
-//!
-//! The `.cap-toggle` / `.cap-toggle-thumb` class names exist in the Solid app
-//! *solely* so the macOS material layer can re-skin the track, which is why
-//! this has one constructor per surface rather than one palette.
-
-use std::time::{Duration, Instant};
+use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
-    App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    App, Bounds, ClickEvent, Corners, DispatchPhase, ElementId, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, fill, point, prelude::FluentBuilder, px,
 };
 
+use super::glass_lens::sync_glass_lens;
 use super::keyboard_nav;
+use super::solarium_controls::{
+    SwitchMotionState, SwitchReleaseOutcome, lens_id_for, switch_lens_bounds,
+};
+use crate::platform::glass_lens::{self, GlassLensParams};
 use crate::theme::Theme;
 
-/// `cva` sizes. `lg` is `w-14 h-7 p-0.75` with a `size-6` thumb; no window
-/// here uses it yet, but the scale is transcribed whole for the same reason
-/// `Theme` carries the unused Radix steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToggleSize {
-    /// `w-9 h-5 p-0.5`, `size-4` thumb.
     Sm,
-    /// `w-11 h-6 p-0.5`, `size-5` thumb -- the `cva` default.
     Md,
-    /// `w-14 h-7 p-0.75`, `size-6` thumb.
     Lg,
-    /// The system's mini switch, measured from macOS's own in a grouped
-    /// settings form (`scripts/glass-reference/gallery.swift`): a 36 x 16
-    /// track and a 22 x 14 capsule knob.
     Mini,
+    Solarium,
 }
+
+const CANONICAL_SWITCH_W: f32 = 63.0;
+const CANONICAL_SWITCH_H: f32 = 28.0;
+const CANONICAL_THUMB_W: f32 = 36.0;
+const CANONICAL_THUMB_H: f32 = 24.0;
+const CANONICAL_SWITCH_PAD: f32 = 2.0;
 
 impl ToggleSize {
-    fn track(self) -> (Pixels, Pixels, Pixels) {
+    fn solarium_height(self) -> f32 {
         match self {
-            ToggleSize::Sm => (px(34.), px(20.), px(2.)),
-            ToggleSize::Md => (px(44.), px(24.), px(2.)),
-            ToggleSize::Lg => (px(56.), px(28.), px(3.)),
-            ToggleSize::Mini => (px(36.), px(16.), px(1.)),
+            ToggleSize::Mini => 16.0,
+            ToggleSize::Sm => 20.0,
+            ToggleSize::Md => 24.0,
+            ToggleSize::Lg | ToggleSize::Solarium => 28.0,
         }
     }
 
-    fn thumb(self) -> (Pixels, Pixels) {
+    fn solarium_metrics(self) -> (f32, f32, f32, f32, f32) {
+        let scale = self.solarium_height() / CANONICAL_SWITCH_H;
+        (
+            CANONICAL_SWITCH_W * scale,
+            CANONICAL_SWITCH_H * scale,
+            CANONICAL_SWITCH_PAD * scale,
+            CANONICAL_THUMB_W * scale,
+            CANONICAL_THUMB_H * scale,
+        )
+    }
+
+    fn classic_metrics(self) -> (f32, f32, f32, f32, f32) {
         match self {
-            ToggleSize::Sm => (px(16.), px(16.)),
-            ToggleSize::Md => (px(20.), px(20.)),
-            ToggleSize::Lg => (px(24.), px(24.)),
-            ToggleSize::Mini => (px(22.), px(14.)),
+            ToggleSize::Mini => (30.0, 16.0, 2.0, 12.0, 12.0),
+            ToggleSize::Sm => (36.0, 20.0, 2.0, 16.0, 16.0),
+            ToggleSize::Md => (44.0, 24.0, 2.0, 20.0, 20.0),
+            ToggleSize::Lg | ToggleSize::Solarium => (52.0, 28.0, 2.0, 24.0, 24.0),
         }
     }
 }
+
+struct ToggleState {
+    focus_handle: FocusHandle,
+    motion: SwitchMotionState,
+    suppress_next_click: bool,
+    last_track_bounds: Option<Bounds<Pixels>>,
+}
+
+impl ToggleState {
+    fn new(cx: &mut App) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            motion: SwitchMotionState::default(),
+            suppress_next_click: false,
+            last_track_bounds: None,
+        }
+    }
+}
+
+type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct Toggle {
     id: ElementId,
     checked: bool,
     size: ToggleSize,
-    /// `bg-gray-6`, or whatever the surface remaps it to.
+    custom_dims: Option<(f32, f32, f32, f32)>,
+    zoom: f32,
+    keep_active: bool,
+    hold_rubber_band: bool,
+    force_solarium: bool,
+    dark: bool,
     off_fill: Hsla,
-    /// `data-checked:bg-blue-500`, or `--macos-settings-accent`.
     on_fill: Hsla,
-    /// `bg-white` -- the thumb is white on every surface.
     thumb: Hsla,
-    ring: Hsla,
     disabled: bool,
     label: Option<SharedString>,
-    on_click: Option<crate::ui::button::ClickHandler>,
+    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_change: Option<ChangeHandler>,
 }
 
 impl Toggle {
-    /// The editor track: `ed-ctl-active` off, `ed-accent` on, white knob.
     pub fn plain(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             id: id.into(),
             checked,
             size: ToggleSize::Sm,
-            off_fill: Hsla::from(theme.editor.track),
+            custom_dims: None,
+            zoom: 1.0,
+            keep_active: false,
+            hold_rubber_band: false,
+            force_solarium: false,
+            dark: theme.is_dark(),
+            off_fill: Hsla::from(theme.editor.ctl_active),
             on_fill: Hsla::from(theme.editor.accent),
             thumb: gpui::white(),
-            ring: Hsla::from(theme.editor.line),
             disabled: false,
             label: None,
             on_click: None,
+            on_change: None,
         }
     }
 
-    /// The settings window: `[data-macos-native-material="settings"]
-    /// .cap-toggle { background: var(--macos-settings-control-fill) }`, checked
-    /// `var(--macos-settings-accent)`. The `inset 0 1px 2px rgba(0,0,0,.16)`
-    /// bevel the same rule adds has no gpui equivalent (README deviation).
     pub fn settings(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             size: ToggleSize::Mini,
-            // The material's control fill is near-white in light mode, so an
-            // off toggle read as a blank pill on the white settings cards.
             off_fill: if theme.is_dark() {
                 gpui::hsla(0., 0., 1., 0.16)
             } else {
@@ -105,8 +137,6 @@ impl Toggle {
         }
     }
 
-    /// The teleprompter's settings popover: bare glass, so the track is a
-    /// `gray-12/10` wash rather than a material token.
     pub fn glass(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             size: ToggleSize::Sm,
@@ -118,6 +148,56 @@ impl Toggle {
 
     pub fn size(mut self, size: ToggleSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn custom_dimensions(
+        mut self,
+        track_w: f32,
+        track_h: f32,
+        thumb_w: f32,
+        thumb_h: f32,
+    ) -> Self {
+        self.custom_dims = Some((track_w, track_h, thumb_w, thumb_h));
+        self
+    }
+
+    pub fn zoom(mut self, zoom: f32) -> Self {
+        self.zoom = zoom.clamp(0.5, 4.0);
+        self
+    }
+
+    pub fn keep_active(mut self, keep_active: bool) -> Self {
+        self.keep_active = keep_active;
+        self
+    }
+
+    pub fn hold_rubber_band(mut self, hold_rubber_band: bool) -> Self {
+        self.hold_rubber_band = hold_rubber_band;
+        self
+    }
+
+    pub fn solarium(mut self, solarium: bool) -> Self {
+        self.force_solarium = solarium;
+        self
+    }
+
+    pub fn dark(mut self, dark: bool) -> Self {
+        self.dark = dark;
+        self
+    }
+
+    pub fn on_fill(mut self, color: Hsla) -> Self {
+        self.on_fill = color;
+        self
+    }
+
+    pub fn accent_color(self, color: Hsla) -> Self {
+        self.on_fill(color)
+    }
+
+    pub fn off_fill(mut self, color: Hsla) -> Self {
+        self.off_fill = color;
         self
     }
 
@@ -138,92 +218,193 @@ impl Toggle {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
         self
     }
 }
 
-struct Travel {
-    checked: bool,
-    from: f32,
-    since: Option<Instant>,
-}
-
-impl Travel {
-    fn level_at(&self, now: Instant) -> (f32, bool) {
-        let target = if self.checked { 1. } else { 0. };
-        let Some(since) = self.since else {
-            return (target, false);
-        };
-        let t = (now.saturating_duration_since(since).as_secs_f32() / TRAVEL.as_secs_f32())
-            .clamp(0., 1.);
-        let eased = 1. - (1. - t).powi(3);
-        (self.from + (target - self.from) * eased, t < 1.)
-    }
-}
-
-const TRAVEL: Duration = Duration::from_millis(160);
-const PRESS_STRETCH: f32 = 4.;
-
 impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        glass_lens::ensure_accessibility_observer(cx);
         let Toggle {
             id,
             checked,
             size,
+            custom_dims,
+            zoom,
+            keep_active,
+            hold_rubber_band,
+            force_solarium,
+            dark,
             off_fill,
             on_fill,
             thumb,
-            ring,
             disabled,
             label,
             on_click,
+            on_change,
         } = self;
-        let (width, height, padding) = size.track();
-        let (thumb_width, thumb_height) = size.thumb();
 
-        let travel = window.use_keyed_state(
-            ElementId::Name(format!("{id}-travel").into()),
-            cx,
-            |_, _| Travel {
-                checked,
-                from: if checked { 1. } else { 0. },
-                since: None,
-            },
-        );
+        let use_solarium = force_solarium
+            || crate::if_solarium!(
+                { crate::experimental::is_desktop_redesign_enabled_cached() },
+                { false }
+            );
+
+        let (base_w, base_h, base_pad, base_tw, base_th) =
+            if let Some((tw, th, kw, kh)) = custom_dims {
+                let pad = ((th - kh) * 0.5).max(0.5);
+                (tw, th, pad, kw, kh)
+            } else if use_solarium {
+                size.solarium_metrics()
+            } else {
+                size.classic_metrics()
+            };
+        let width = base_w * zoom;
+        let height = base_h * zoom;
+        let padding = base_pad * zoom;
+        let thumb_w = base_tw * zoom;
+        let thumb_h = base_th * zoom;
+        let eff_scale = (height / CANONICAL_SWITCH_H).max(0.25);
+        let travel = (width - thumb_w - padding * 2.0).max(0.0);
+
+        let state = window.use_keyed_state(id.clone(), cx, |_, cx| ToggleState::new(cx));
+        let tuning = glass_lens::tuning(cx);
+        let glass_enabled = use_solarium && glass_lens::is_glass_lens_enabled(&tuning);
+        let lens_id = lens_id_for(&id);
         let now = Instant::now();
-        if travel.read(cx).checked != checked {
-            travel.update(cx, |travel, _| {
-                travel.from = travel.level_at(now).0;
-                travel.checked = checked;
-                travel.since = Some(now);
-            });
-        }
-        let (level, moving) = if cx.reduce_motion() {
-            (if checked { 1. } else { 0. }, false)
-        } else {
-            travel.read(cx).level_at(now)
-        };
-        if moving {
+
+        let (frame, is_pressed, focus_handle) = state.update(cx, |state, _| {
+            if disabled || !use_solarium {
+                state.motion.cancel(checked, &tuning, now);
+            }
+            let frame = state.motion.tick(
+                checked,
+                use_solarium && keep_active,
+                use_solarium && hold_rubber_band,
+                travel,
+                thumb_w,
+                eff_scale,
+                &tuning,
+                now,
+            );
+            (frame, state.motion.pressed, state.focus_handle.clone())
+        });
+
+        let owner_view = window.current_view();
+        if frame.needs_frame {
             window.request_animation_frame();
         }
 
-        let span = width - padding * 2. - thumb_width;
-        let left = padding + span * level;
-        let group: SharedString = format!("{id}-group").into();
-        let stretch = px(PRESS_STRETCH);
-        let ring = Hsla {
-            a: ring.a * (1. - level),
-            ..ring
+        let interact_t = if use_solarium {
+            if glass_enabled {
+                frame.bloom
+            } else if is_pressed {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            0.0
         };
+        let mut active_on_fill = on_fill;
+        active_on_fill.l = (active_on_fill.l + 0.08 * interact_t).clamp(0.0, 0.92);
+        active_on_fill.s = (active_on_fill.s + 0.06 * interact_t).clamp(0.0, 1.0);
+        let track_bg = super::hover_fade::blend(off_fill, active_on_fill, frame.track_color_t);
+
+        let bloom = if use_solarium && glass_enabled {
+            frame.bloom
+        } else {
+            0.0
+        };
+        let thumb_scale = if use_solarium { frame.thumb_scale } else { 1.0 };
+        let pressed_inset = padding - 0.1667 * eff_scale * bloom;
+        let effective_travel = (width - thumb_w - pressed_inset * 2.0).max(0.0);
+        let expand_w = thumb_h * (21.0 / 24.0) * bloom;
+        let expand_h = thumb_h * (7.1667 / 24.0) * 2.0 * bloom;
+        let drawn_w = (thumb_w + expand_w) * thumb_scale * frame.elastic_scale_x;
+        let drawn_h = (thumb_h + expand_h) * thumb_scale * frame.elastic_scale_y;
+        let rest_center_x = pressed_inset
+            + effective_travel * frame.thumb_pos
+            + if use_solarium {
+                frame.rubber_band_px
+            } else {
+                0.0
+            }
+            + thumb_w * 0.5;
+        let rest_center_y = height * 0.5;
+        let thumb_left = rest_center_x - drawn_w * 0.5;
+        let thumb_top = rest_center_y - drawn_h * 0.5;
+
+        let show_on_off_labels = tuning
+            .differentiate_without_color_override
+            .unwrap_or_else(glass_lens::differentiate_without_color);
+        let label_scale = (height / CANONICAL_SWITCH_H).max(0.4);
+        let gap_center = (width - padding - thumb_w) * 0.5;
+        let on_label_x = gap_center + 2.5 * label_scale;
+        let off_label_x = width - (gap_center + 3.0 * label_scale);
+        let label_vis = (1.0 - bloom).clamp(0.0, 1.0);
+        let on_label_alpha = (frame.track_color_t * label_vis).clamp(0.0, 1.0);
+        let off_label_alpha = ((1.0 - frame.track_color_t) * label_vis).clamp(0.0, 1.0);
+        let on_mark_w = (1.75 * label_scale).max(1.5);
+        let on_mark_h = 8.5 * label_scale;
+        let off_ring_d = 7.8 * label_scale;
+        let off_ring_border = (1.75 * label_scale).max(1.5);
+        let off_ring_color: Hsla = if dark {
+            gpui::hsla(0., 0., 1., 0.36 * off_label_alpha)
+        } else {
+            gpui::hsla(0., 0., 0., 0.34 * off_label_alpha)
+        };
+
+        let white_opacity = if use_solarium && glass_enabled {
+            frame.white_opacity
+        } else {
+            1.0
+        };
+        let thumb_rgba = gpui::Rgba::from(thumb);
+        let thumb_bg: Hsla = gpui::Rgba {
+            a: thumb_rgba.a * white_opacity,
+            ..thumb_rgba
+        }
+        .into();
+        let shadow_alpha = 0.18 * (1.0 - bloom) * white_opacity;
+
+        let prepaint_state = state.clone();
+        let paint_state = state.clone();
+        let paint_on_click = on_click.clone();
+        let paint_on_change = on_change.clone();
+
+        let up_root_state = state.clone();
+        let up_root_on_click = on_click.clone();
+        let up_root_on_change = on_change.clone();
+        let up_out_state = state.clone();
+        let up_out_on_click = on_click.clone();
+        let up_out_on_change = on_change.clone();
+
+        let key_on_click = on_click.clone();
+        let key_on_change = on_change.clone();
+
+        let down_state = state.clone();
+        let click_state = state;
 
         div()
             .id(id)
-            .group(group.clone())
-            .when(
-                keyboard_nav::active(window, cx) && !disabled,
-                keyboard_nav::stop,
-            )
+            .when(!disabled, |this| {
+                let this = this.track_focus(&focus_handle);
+                if bloom > 0.02 {
+                    this
+                } else {
+                    keyboard_nav::ring(this)
+                }
+            })
+            .when(keyboard_nav::active(window, cx) && !disabled, |this| {
+                this.tab_index(0)
+            })
             .role(gpui::Role::Switch)
             .aria_toggled(if checked {
                 gpui::Toggled::True
@@ -232,61 +413,280 @@ impl RenderOnce for Toggle {
             })
             .when_some(label, |this, label| this.aria_label(label))
             .relative()
-            .w(width)
-            .h(height)
+            .w(px(width))
+            .h(px(height))
             .flex_shrink_0()
             .rounded_full()
-            .when(!disabled, |this| this.cursor_pointer())
-            .bg(super::hover_fade::blend(off_fill, on_fill, level))
-            .when(ring.a > 0., |this| {
-                this.shadow(vec![gpui::BoxShadow {
-                    color: ring,
-                    offset: gpui::point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(1.),
-                    inset: true,
-                }])
+            .when(disabled, |this| this.opacity(0.5))
+            .bg(track_bg)
+            .when(show_on_off_labels && on_label_alpha > 0.01, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(on_label_x - on_mark_w * 0.5))
+                        .top(px((height - on_mark_h) * 0.5))
+                        .w(px(on_mark_w))
+                        .h(px(on_mark_h))
+                        .rounded_full()
+                        .bg(gpui::hsla(0., 0., 1., 0.85 * on_label_alpha)),
+                )
+            })
+            .when(show_on_off_labels && off_label_alpha > 0.01, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left(px(off_label_x - off_ring_d * 0.5))
+                        .top(px((height - off_ring_d) * 0.5))
+                        .w(px(off_ring_d))
+                        .h(px(off_ring_d))
+                        .rounded_full()
+                        .border(px(off_ring_border))
+                        .border_color(off_ring_color),
+                )
             })
             .child(
-                div()
-                    .id("thumb")
-                    .absolute()
-                    .top(padding)
-                    .left(left)
-                    .w(thumb_width)
-                    .h(thumb_height)
-                    .rounded_full()
-                    .bg(thumb)
-                    .shadow(vec![
-                        gpui::BoxShadow {
-                            color: gpui::hsla(0., 0., 0., 0.16),
-                            offset: gpui::point(px(0.), px(0.5)),
-                            blur_radius: px(1.5),
-                            spread_radius: px(0.),
-                            inset: false,
-                        },
-                        gpui::BoxShadow {
-                            color: gpui::hsla(0., 0., 0., 0.06),
-                            offset: gpui::point(px(0.), px(2.)),
-                            blur_radius: px(4.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        },
-                    ])
-                    // gpui only tracks a group's press for elements with a
-                    // hitbox, and a cursor is what gives the thumb one.
-                    .when(!disabled, |this| {
-                        this.cursor_pointer().group_active(group, move |style| {
-                            if checked {
-                                style.left(left - stretch).w(thumb_width + stretch)
-                            } else {
-                                style.w(thumb_width + stretch)
-                            }
-                        })
-                    }),
+                canvas(
+                    move |bounds, _window, cx| {
+                        prepaint_state.update(cx, |s, _| s.last_track_bounds = Some(bounds));
+                        bounds
+                    },
+                    move |bounds, _prepaint, window, cx| {
+                        let thumb_bounds = Bounds::new(
+                            point(
+                                bounds.origin.x + px(thumb_left),
+                                bounds.origin.y + px(thumb_top),
+                            ),
+                            gpui::size(px(drawn_w), px(drawn_h)),
+                        );
+                        let thumb_radius = Corners::all(px(drawn_w.min(drawn_h) * 0.5));
+                        if shadow_alpha > 0.005 {
+                            let shadows = [gpui::BoxShadow {
+                                color: gpui::hsla(0., 0., 0., shadow_alpha),
+                                offset: point(px(0.), px(0.5 * zoom)),
+                                blur_radius: px(1.5 * zoom),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }];
+                            window.paint_drop_shadows(thumb_bounds, thumb_radius, &shadows);
+                        }
+                        if white_opacity > 0.005 {
+                            window.paint_quad(
+                                fill(thumb_bounds, thumb_bg).corner_radii(thumb_radius),
+                            );
+                        }
+
+                        let lens_bounds =
+                            switch_lens_bounds(bounds, thumb_w, thumb_h, padding, frame);
+                        sync_glass_lens(
+                            window,
+                            cx,
+                            glass_enabled,
+                            GlassLensParams {
+                                lens_id,
+                                bounds: lens_bounds,
+                                progress: bloom,
+                                displacement_progress: frame.displacement_progress,
+                                lens_height_progress: frame.lens_height_progress,
+                                settings: tuning.switch_lens,
+                                dark,
+                            },
+                        );
+
+                        if !disabled && use_solarium && is_pressed {
+                            let move_state = paint_state.clone();
+                            let move_on_click = paint_on_click.clone();
+                            let move_on_change = paint_on_change.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase != DispatchPhase::Bubble {
+                                        return;
+                                    }
+                                    if !move_state.read(cx).motion.pressed {
+                                        return;
+                                    }
+                                    if event.pressed_button == Some(MouseButton::Left) {
+                                        let tuning = glass_lens::tuning(cx);
+                                        let track_start_x =
+                                            f32::from(bounds.origin.x) + padding + thumb_w * 0.5;
+                                        move_state.update(cx, |state, cx| {
+                                            state.motion.drag_move(
+                                                f32::from(event.position.x),
+                                                track_start_x,
+                                                travel,
+                                                eff_scale,
+                                                &tuning,
+                                                Instant::now(),
+                                            );
+                                            cx.notify();
+                                        });
+                                        cx.notify(owner_view);
+                                    } else {
+                                        finish_switch_release(
+                                            &move_state,
+                                            owner_view,
+                                            checked,
+                                            eff_scale,
+                                            move_on_change.as_ref(),
+                                            move_on_click.as_ref(),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            );
+
+                            let up_state = paint_state.clone();
+                            let up_on_click = paint_on_click.clone();
+                            let up_on_change = paint_on_change.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseUpEvent, phase, window, cx| {
+                                    if phase != DispatchPhase::Bubble
+                                        || event.button != MouseButton::Left
+                                    {
+                                        return;
+                                    }
+                                    if !up_state.read(cx).motion.pressed {
+                                        return;
+                                    }
+                                    finish_switch_release(
+                                        &up_state,
+                                        owner_view,
+                                        checked,
+                                        eff_scale,
+                                        up_on_change.as_ref(),
+                                        up_on_click.as_ref(),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
             )
-            .when_some(on_click.filter(|_| !disabled), |this, handler| {
-                this.on_click(move |event, window, cx| handler(event, window, cx))
+            .when(!disabled && use_solarium, |this| {
+                this.on_mouse_down(MouseButton::Left, move |event, _window, cx| {
+                    let pointer_x = f32::from(event.position.x);
+                    down_state.update(cx, |state, cx| {
+                        state.suppress_next_click = false;
+                        let thumb_cx = state
+                            .last_track_bounds
+                            .map_or(pointer_x, |b| f32::from(b.origin.x) + rest_center_x);
+                        state
+                            .motion
+                            .press(pointer_x, thumb_cx, thumb_w, Instant::now());
+                        cx.notify();
+                    });
+                    cx.notify(owner_view);
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    if up_root_state.read(cx).motion.pressed {
+                        finish_switch_release(
+                            &up_root_state,
+                            owner_view,
+                            checked,
+                            eff_scale,
+                            up_root_on_change.as_ref(),
+                            up_root_on_click.as_ref(),
+                            window,
+                            cx,
+                        );
+                    }
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                    if up_out_state.read(cx).motion.pressed {
+                        finish_switch_release(
+                            &up_out_state,
+                            owner_view,
+                            checked,
+                            eff_scale,
+                            up_out_on_change.as_ref(),
+                            up_out_on_click.as_ref(),
+                            window,
+                            cx,
+                        );
+                    }
+                })
             })
+            .when(
+                !disabled && (on_click.is_some() || on_change.is_some()),
+                |this| {
+                    this.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let mods = event.keystroke.modifiers;
+                        if mods.control || mods.alt || mods.platform || mods.function {
+                            return;
+                        }
+                        let next = match event.keystroke.key.as_str() {
+                            "space" | "enter" => Some(!checked),
+                            "left" => checked.then_some(false),
+                            "right" => (!checked).then_some(true),
+                            _ => None,
+                        };
+                        let Some(next) = next else {
+                            return;
+                        };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        if let Some(handler) = key_on_change.as_ref() {
+                            handler(&next, window, cx);
+                        } else if let Some(handler) = key_on_click.as_ref() {
+                            handler(&ClickEvent::default(), window, cx);
+                        }
+                        cx.notify(owner_view);
+                    })
+                    .on_click(move |event, window, cx| {
+                        if event.is_keyboard() {
+                            return;
+                        }
+                        let suppressed = click_state.update(cx, |state, _| {
+                            let was = state.suppress_next_click;
+                            state.suppress_next_click = false;
+                            was
+                        });
+                        if suppressed {
+                            return;
+                        }
+                        if let Some(handler) = on_change.as_ref() {
+                            handler(&!checked, window, cx);
+                        } else if let Some(handler) = on_click.as_ref() {
+                            handler(event, window, cx);
+                        }
+                    })
+                },
+            )
+    }
+}
+
+fn finish_switch_release(
+    state: &gpui::Entity<ToggleState>,
+    owner_view: gpui::EntityId,
+    checked: bool,
+    eff_scale: f32,
+    on_change: Option<&ChangeHandler>,
+    on_click: Option<&Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let tuning = glass_lens::tuning(cx);
+    let outcome = state.update(cx, |state, cx| {
+        let was_dragging = state.motion.dragging;
+        let outcome = state
+            .motion
+            .release(checked, eff_scale, &tuning, Instant::now());
+        if was_dragging && outcome != SwitchReleaseOutcome::Tap {
+            state.suppress_next_click = true;
+        }
+        cx.notify();
+        outcome
+    });
+    cx.notify(owner_view);
+    if let SwitchReleaseOutcome::Commit(next) = outcome {
+        if let Some(handler) = on_change {
+            handler(&next, window, cx);
+        } else if let Some(handler) = on_click {
+            handler(&ClickEvent::default(), window, cx);
+        }
     }
 }

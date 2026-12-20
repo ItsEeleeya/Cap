@@ -132,11 +132,12 @@ impl OverlayWindow {
                             ),
                     )
                     .child(
-                        crate::ui::GlassSwitch::new(
+                        crate::ui::Toggle::glass(
+                            &theme,
                             "recording-control-strip-toggle",
                             selected,
-                            theme.is_dark(),
                         )
+                        .size(crate::ui::ToggleSize::Md)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_control_strip(cx))),
                     ),
             )

@@ -1,0 +1,15 @@
+[package]
+name = "cap-native-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862" }
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-foundation = "0.3.2"
+objc2-quartz-core = "0.3.2"
+raw-window-handle = "0.6"

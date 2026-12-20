@@ -101,6 +101,8 @@ pub enum Page {
     Integrations,
     License,
     Experimental,
+    #[cfg(feature = "experimental-redesign")]
+    NativeDemo,
     Feedback,
     Changelog,
 }
@@ -120,9 +122,22 @@ impl Page {
         Page::Integrations,
         Page::License,
         Page::Experimental,
+        #[cfg(feature = "experimental-redesign")]
+        Page::NativeDemo,
         Page::Feedback,
         Page::Changelog,
     ];
+
+    fn is_visible(self) -> bool {
+        match self {
+            #[cfg(feature = "experimental-redesign")]
+            Self::NativeDemo => {
+                cfg!(all(target_os = "macos", feature = "gpui-native-host"))
+                    && crate::experimental::is_desktop_redesign_unlocked()
+            }
+            _ => true,
+        }
+    }
 
     /// The `name` field. Note "Shortcuts" for the `hotkeys` route -- the label
     /// and the route disagree in the shipping app.
@@ -141,6 +156,8 @@ impl Page {
             Self::Integrations => tr::settings::nav::integrations(),
             Self::License => tr::settings::nav::license(),
             Self::Experimental => tr::settings::nav::experimental(),
+            #[cfg(feature = "experimental-redesign")]
+            Self::NativeDemo => "Native Demo",
             Self::Feedback => tr::settings::nav::feedback(),
             Self::Changelog => tr::settings::nav::changelog(),
         }
@@ -162,6 +179,8 @@ impl Page {
             Self::Integrations => "integrations",
             Self::License => "license",
             Self::Experimental => "experimental",
+            #[cfg(feature = "experimental-redesign")]
+            Self::NativeDemo => "native-demo",
             Self::Feedback => "feedback",
             Self::Changelog => "changelog",
         }
@@ -175,6 +194,8 @@ impl Page {
         match self {
             Self::General => "icons/settings.svg",
             Self::Experimental => "icons/settings-2.svg",
+            #[cfg(feature = "experimental-redesign")]
+            Self::NativeDemo => "icons/settings-2.svg",
             Self::Shortcuts => "icons/hotkeys.svg",
             Self::Cli => "icons/terminal.svg",
             Self::Quality => "icons/gauge.svg",
@@ -2239,7 +2260,7 @@ impl Render for SettingsWindow {
             |shell| shell.child(linux_close_button(theme)),
         );
 
-        shell
+        let root = shell
             // Painted last so it lands over the page: the select menus, and
             // the drag layer the zoom slider needs while the button is held.
             .children(self.render_menu(cx))
@@ -2248,7 +2269,16 @@ impl Render for SettingsWindow {
             .children(self.render_output_overlays(cx))
             .children(self.render_card_size_drag_layer(cx))
             .children(self.render_capture_output_drag_layer(cx))
-            .children(crate::keylat::probe())
+            .children(crate::keylat::probe());
+
+        #[cfg(all(target_os = "macos", feature = "gpui-native-host"))]
+        {
+            cap_native_host::native_root(root).into_any_element()
+        }
+        #[cfg(not(all(target_os = "macos", feature = "gpui-native-host")))]
+        {
+            root.into_any_element()
+        }
     }
 }
 
@@ -2416,52 +2446,58 @@ impl SettingsWindow {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .children(Page::ALL.iter().copied().map(|page| {
-                let selected = page == self.page;
-                div()
-                    .id(SharedString::from(page.slug()))
-                    .when(self.keyboard_nav, ui::keyboard_nav::stop)
-                    .role(gpui::Role::Tab)
-                    .aria_label(page.label())
-                    .aria_selected(selected)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    // `.cap-settings-nav-item { height: 32px; padding: 6px;
-                    //  border-radius: 8px }`, `gap-1.5 text-[13px]`.
-                    .h(px(30.))
-                    .px(px(6.))
-                    .gap(px(8.))
-                    .rounded(px(8.))
-                    .text_size(px(13.))
-                    .when(selected, |this| {
-                        this.bg(Theme::with_alpha(
-                            rgb(Theme::SETTINGS_ACCENT),
-                            if theme.is_dark() { 0.22 } else { 0.12 },
-                        ))
-                        .font_weight(FontWeight::MEDIUM)
-                    })
-                    .when(!selected, |this| {
-                        this.hover(|style| style.bg(theme.settings_hover()))
-                    })
-                    .child(
-                        svg()
-                            .path(page.icon())
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .text_color(if selected {
-                                rgb(Theme::SETTINGS_ACCENT).into()
-                            } else {
-                                theme.settings_muted()
-                            }),
-                    )
-                    .child(page.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // Navigating *is* a remount in the Solid router, so the
-                        // new page's query runs -- `set_page` carries that.
-                        this.set_page(page, window, cx);
-                    }))
-            }))
+            .children(
+                Page::ALL
+                    .iter()
+                    .copied()
+                    .filter(|page| page.is_visible())
+                    .map(|page| {
+                        let selected = page == self.page;
+                        div()
+                            .id(SharedString::from(page.slug()))
+                            .when(self.keyboard_nav, ui::keyboard_nav::stop)
+                            .role(gpui::Role::Tab)
+                            .aria_label(page.label())
+                            .aria_selected(selected)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            // `.cap-settings-nav-item { height: 32px; padding: 6px;
+                            //  border-radius: 8px }`, `gap-1.5 text-[13px]`.
+                            .h(px(30.))
+                            .px(px(6.))
+                            .gap(px(8.))
+                            .rounded(px(8.))
+                            .text_size(px(13.))
+                            .when(selected, |this| {
+                                this.bg(Theme::with_alpha(
+                                    rgb(Theme::SETTINGS_ACCENT),
+                                    if theme.is_dark() { 0.22 } else { 0.12 },
+                                ))
+                                .font_weight(FontWeight::MEDIUM)
+                            })
+                            .when(!selected, |this| {
+                                this.hover(|style| style.bg(theme.settings_hover()))
+                            })
+                            .child(
+                                svg()
+                                    .path(page.icon())
+                                    .size(px(16.))
+                                    .flex_shrink_0()
+                                    .text_color(if selected {
+                                        rgb(Theme::SETTINGS_ACCENT).into()
+                                    } else {
+                                        theme.settings_muted()
+                                    }),
+                            )
+                            .child(page.label())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                // Navigating *is* a remount in the Solid router, so the
+                                // new page's query runs -- `set_page` carries that.
+                                this.set_page(page, window, cx);
+                            }))
+                    }),
+            )
     }
 
     fn render_account(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2790,6 +2826,8 @@ impl SettingsWindow {
                         Page::Integrations => self.render_integrations(cx),
                         Page::License => self.render_license(cx),
                         Page::Experimental => self.render_experimental(cx),
+                        #[cfg(feature = "experimental-redesign")]
+                        Page::NativeDemo => self.render_native_demo(cx),
                         Page::Feedback => self.render_feedback(cx),
                         Page::Changelog => self.render_changelog(cx),
                     }),
@@ -6509,6 +6547,9 @@ mod tests {
     /// addresses by slug.
     #[test]
     fn every_page_round_trips_through_its_slug() {
+        #[cfg(feature = "experimental-redesign")]
+        assert_eq!(Page::ALL.len(), 16);
+        #[cfg(not(feature = "experimental-redesign"))]
         assert_eq!(Page::ALL.len(), 15);
         for page in Page::ALL {
             assert_eq!(Page::from_slug(page.slug()), Some(*page));

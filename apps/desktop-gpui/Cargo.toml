@@ -5,7 +5,7 @@
 # gpui's tree does not want.
 [workspace]
 resolver = "2"
-members = [".", "gpui-tokio", "kernels", "i18n-build", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
+members = [".", "gpui-tokio", "kernels", "i18n-build", "glass", "native-host", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
 
 [package]
 name = "cap-desktop-gpui"
@@ -24,8 +24,13 @@ name = "studio-finalization-benchmark"
 path = "../../crates/recording/examples/studio-finalization-benchmark.rs"
 
 [features]
+default = []
 hot-reload = ["gpui/hot-reload"]
 cap-ui-tuning = []
+experimental-redesign = ["gpui-continuous-corners", "gpui-native-host"]
+gpui-continuous-corners = ["gpui/continuous-corners"]
+gpui-native-host = ["dep:cap-native-host"]
+solarium-controls-test = ["experimental-redesign"]
 
 [dependencies]
 memmap2 = "0.9"
@@ -312,6 +317,7 @@ rqrr = { version = "0.9", default-features = false }
 qrcode = { version = "0.14", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+cap-native-host = { path = "native-host", optional = true }
 # Native window treatment (panel levels, Spaces) gpui does not expose. Same
 # direct 0.6 line used by this app's class definitions and AppKit bindings.
 objc2 = { version = "0.6.5", features = ["exception"] }
@@ -319,36 +325,72 @@ objc2 = { version = "0.6.5", features = ["exception"] }
 # only -- the versions stay pinned, or a second objc2 universe gets built.
 objc2-app-kit = { version = "0.3.2", features = [
     "NSAppearance",
+    "NSApplication",
+    "NSBezierPath",
     "NSColor",
     "NSColorSpace",
+    "NSEvent",
+    "NSFont",
     "NSWindow",
     "NSView",
     "NSResponder",
     "NSGraphics",
+    "NSGraphicsContext",
+    "NSHapticFeedback",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
     "NSPasteboard",
     "NSPasteboardItem",
     "NSMenuItemBadge",
+    "NSSharingService",
+    "NSSpeechSynthesizer",
+    "NSStringDrawing",
+    "NSTextCheckingClient",
+    "NSTextInsertionIndicator",
     "NSVisualEffectView",
     "NSWorkspace",
+    "NSWritingToolsCoordinator",
+    "NSWritingToolsCoordinatorAnimationParameters",
+    "NSWritingToolsCoordinatorContext",
     "NSAccessibility",
+    "block2",
 ] }
 objc2-quartz-core = { version = "0.3.2", features = [
+    "CAGradientLayer",
     "CALayer",
     "CAMediaTimingFunction",
+    "CAShapeLayer",
     "CATransaction",
+    "CATransform3D",
     "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-core-graphics = { version = "0.3.2", features = [
+    "CGBitmapContext",
+    "CGColor",
+    "CGColorSpace",
+    "CGContext",
+    "CGImage",
+    "CGPath",
 ] }
 objc2-core-foundation = "=0.3.2"
-objc2-core-graphics = { version = "0.3.2", features = ["CGColor"] }
 objc2-core-video = "=0.3.2"
 # NSRect/NSPoint/NSSize for `setFrame:display:`. Already in the tree as
 # objc2-app-kit's own dependency, so this adds nothing to the build.
 objc2-foundation = { version = "0.3.2", features = [
+    "NSArray",
+    "NSAttributedString",
     "NSBundle",
     "NSError",
+    "NSKeyValueCoding",
     "NSNotification",
     "NSOperation",
+    "NSRange",
     "NSString",
+    "NSURL",
+    "NSUserDefaults",
+    "NSValue",
     "block2",
 ] }
 # Asks for notification permission when Cap first needs it (a failed automatic

@@ -1582,6 +1582,7 @@ dependencies = [
  "cap-meeting-platform",
  "cap-meetings",
  "cap-nano-metal",
+ "cap-native-host",
  "cap-notes",
  "cap-notes-ui",
  "cap-project",
@@ -1842,6 +1843,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap-glass"
+version = "0.1.0"
+dependencies = [
+ "image 0.25.10",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cap-gpui-kernels"
 version = "0.1.0"
 dependencies = [
@@ -1956,6 +1966,19 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cap-native-host"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "raw-window-handle",
 ]
 
 [[package]]

@@ -11,6 +11,8 @@
 //! the main thread, and every caller sits inside a `Window` update, so that
 //! holds by construction.
 
+pub mod glass_lens;
+
 /// `MAIN_PANEL_LEVEL` in `windows.rs`: above normal windows and the Dock's
 /// auto-hide reveal, below context menus.
 pub const MAIN_WINDOW_LEVEL: isize = 100;

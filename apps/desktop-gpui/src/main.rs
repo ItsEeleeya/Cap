@@ -25,9 +25,13 @@ mod capture_history;
 mod capture_overlay;
 mod capture_wallpaper;
 mod controls_window;
+#[cfg(all(test, target_os = "macos"))]
+mod corner_curve_test;
 mod crash_capture;
 mod deeplink;
 mod desktop_icons;
+#[cfg(feature = "solarium-controls-test")]
+mod dev;
 mod dev_restore;
 mod devices;
 mod diagnostics;
@@ -57,6 +61,7 @@ mod editor_timeline;
 mod editor_voice_eq;
 mod editor_window;
 mod encoder_recovery;
+mod experimental;
 mod feeds;
 mod focus_border;
 mod foreign_window;
@@ -461,6 +466,9 @@ fn main() {
     // A copy of Cap started to self-test a hardware H264 encoder runs only
     // that test and exits, before logging, crash capture or single-instance.
     cap_enc_ffmpeg::isolated_self_test::run_child_or_register_host();
+    crate::experimental::sync_redesign_defaults(
+        crate::experimental::is_desktop_redesign_enabled_cached(),
+    );
 
     #[cfg(target_os = "linux")]
     if let Some(status) = single_instance::stop_review::run_from_args() {
@@ -777,6 +785,8 @@ fn main() {
         upload::queue::init(cx);
         upload::instant_cleanup::init(cx);
         automation::init(cx);
+        #[cfg(feature = "solarium-controls-test")]
+        dev::solarium_controls::open(cx);
 
         // The app menu (and with it ⌘W/⌘M/⌘Q) and the status-bar item. Both
         // reach into the window registry, so they come after it -- and the menu

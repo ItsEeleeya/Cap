@@ -3820,7 +3820,8 @@ impl OverlayWindow {
             )
             .child(
                 div().flex_shrink_0().child(
-                    crate::ui::GlassSwitch::new("window-focus-toggle", focus, theme.is_dark())
+                    crate::ui::Toggle::glass(&theme, "window-focus-toggle", focus)
+                        .size(crate::ui::ToggleSize::Md)
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             let focus = this.select.read(cx).focus_window;
@@ -3880,11 +3881,12 @@ impl OverlayWindow {
                         )
                         .child(
                             div().flex_shrink_0().child(
-                                crate::ui::GlassSwitch::new(
+                                crate::ui::Toggle::glass(
+                                    &theme,
                                     "window-focus-center-toggle",
                                     center,
-                                    theme.is_dark(),
                                 )
+                                .size(crate::ui::ToggleSize::Md)
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         cx.stop_propagation();

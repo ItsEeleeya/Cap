@@ -1,0 +1,84 @@
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index cf351d1..83d0ae6 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -1386,6 +1386,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn background_appearance(&self) -> WindowBackgroundAppearance;
+     fn set_title(&mut self, title: &str);
+     fn set_layout_direction(&self, _direction: LayoutDirection) {}
++    fn set_presents_with_transaction(&self, _presents_with_transaction: bool) {}
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+     fn minimize(&self);
+     fn zoom(&self);
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 183e746..323f27f 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3499,6 +3499,11 @@ impl Window {
+             .set_background_appearance(background_appearance);
+     }
+ 
++    pub fn set_presents_with_transaction(&self, presents_with_transaction: bool) {
++        self.platform_window
++            .set_presents_with_transaction(presents_with_transaction);
++    }
++
+     /// Mark the window as dirty at the platform level.
+     pub fn set_window_edited(&mut self, edited: bool) {
+         self.platform_window.set_edited(edited);
+diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
+index 9476cbc..fcf16c5 100644
+--- a/crates/gpui_platform_macos/src/window.rs
++++ b/crates/gpui_platform_macos/src/window.rs
+@@ -765,6 +765,7 @@ struct MacWindowState {
+     cursor_visible: Arc<AtomicBool>,
+     frame_source: FrameSource,
+     renderer: renderer::Renderer,
++    presents_with_transaction: bool,
+     drawable: DrawableRequest,
+     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
+@@ -1312,6 +1313,7 @@ impl MacWindow {
+                     cursor_visible,
+                     frame_source,
+                     renderer,
++                    presents_with_transaction: false,
+                     drawable: DrawableRequest::default(),
+                     request_frame_callback: None,
+                     event_callback: None,
+@@ -2181,6 +2183,13 @@ impl PlatformWindow for MacWindow {
+ 
+     fn set_app_id(&mut self, _app_id: &str) {}
+ 
++    fn set_presents_with_transaction(&self, presents_with_transaction: bool) {
++        let mut this = self.0.as_ref().lock();
++        this.presents_with_transaction = presents_with_transaction;
++        this.renderer
++            .set_presents_with_transaction(presents_with_transaction);
++    }
++
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance) {
+         let mut this = self.0.as_ref().lock();
+         this.background_appearance = background_appearance;
+@@ -3841,7 +3850,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
+ 
+                 let mut lock = window_state.lock();
+                 lock.request_frame_callback = Some(callback);
+-                lock.renderer.set_presents_with_transaction(false);
++                let presents_with_transaction = lock.presents_with_transaction;
++                lock.renderer
++                    .set_presents_with_transaction(presents_with_transaction);
+                 lock.start_display_link();
+             }
+         } else {
+@@ -3973,7 +3984,9 @@ extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+ 
+         let mut lock = window_state.lock();
+         lock.request_frame_callback = Some(callback);
+-        lock.renderer.set_presents_with_transaction(false);
++        let presents_with_transaction = lock.presents_with_transaction;
++        lock.renderer
++            .set_presents_with_transaction(presents_with_transaction);
+         lock.start_display_link();
+         drop(lock);
+         native_views::check_pointer_after_frame(&window_state);
