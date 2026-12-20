@@ -24,6 +24,9 @@ fn main() {
     }
 
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    // Canonicalize OUT_DIR so symlinked target directories (e.g. external SSDs) do not
+    // cause Clang/Swift to load the same .pcm module under both symlink and realpath and crash.
+    let out = fs::canonicalize(&out).unwrap_or(out);
     let metal = out.join("EmbeddedMetal.swift");
     let mut sources = String::new();
     for shader in ["Kernels", "Alignment"] {
