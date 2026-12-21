@@ -611,17 +611,19 @@ impl Theme {
         match (self.platform, self.appearance) {
             (VisualPlatform::Windows, Appearance::Light) => rgb(0xF3F3F3).into(),
             (VisualPlatform::Windows, Appearance::Dark) => rgb(0x202020).into(),
-            (VisualPlatform::Linux, Appearance::Light) => rgb(0xFAFAFA).into(),
-            (VisualPlatform::Linux, Appearance::Dark) => rgb(0x1E1E1E).into(),
+            (VisualPlatform::Linux, Appearance::Light) => rgb(0xF5F5F5).into(),
+            (VisualPlatform::Linux, Appearance::Dark) => rgb(0x1B1B1B).into(),
             (_, Appearance::Light) => rgb(0xF5F5F7).into(),
             (_, Appearance::Dark) => rgb(0x18181B).into(),
         }
     }
 
     pub fn sidebar_bg(self) -> Hsla {
-        match self.appearance {
-            Appearance::Light => rgba(0xFFFFFFB8).into(),
-            Appearance::Dark => rgba(0x141418C8).into(),
+        match (self.platform, self.appearance) {
+            (VisualPlatform::Linux, Appearance::Light) => rgb(0xFFFFFF).into(),
+            (VisualPlatform::Linux, Appearance::Dark) => rgb(0x242424).into(),
+            (_, Appearance::Light) => rgba(0xFFFFFFB8).into(),
+            (_, Appearance::Dark) => rgba(0x141418C8).into(),
         }
     }
 
@@ -635,6 +637,8 @@ impl Theme {
             }
             (VisualPlatform::Windows, Appearance::Light) => rgba(0xFFFFFFE8).into(),
             (VisualPlatform::Windows, Appearance::Dark) => rgba(0x2B2B2BE8).into(),
+            (VisualPlatform::Linux, Appearance::Light) => rgb(0xFFFFFF).into(),
+            (VisualPlatform::Linux, Appearance::Dark) => rgb(0x242424).into(),
             (_, Appearance::Light) => rgba(0xFFFFFFDE).into(),
             (_, Appearance::Dark) => rgba(0x242429D8).into(),
         }

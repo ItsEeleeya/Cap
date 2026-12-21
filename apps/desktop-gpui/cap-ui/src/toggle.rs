@@ -382,7 +382,7 @@ impl RenderOnce for Toggle {
         let down_state = state.clone();
         let click_state = state;
 
-        div()
+        let root = div()
             .id(id)
             .when(!disabled, |this| {
                 let this = this.track_focus(&focus_handle);
@@ -406,8 +406,12 @@ impl RenderOnce for Toggle {
             .w(px(width))
             .h(px(height))
             .flex_shrink_0()
-            .rounded_full()
-            .when(disabled, |this| this.opacity(0.5))
+            .rounded_full();
+
+        #[cfg(feature = "gpui-continuous-corners")]
+        let root = root.corner_curve(gpui::CornerCurve::Continuous);
+
+        root.when(disabled, |this| this.opacity(0.5))
             .bg(track_bg)
             .when(show_on_off_labels && on_label_alpha > 0.01, |this| {
                 this.child(
@@ -645,6 +649,9 @@ impl RenderOnce for Toggle {
                         });
                         if suppressed {
                             return;
+                        }
+                        if use_solarium && glass_lens::tuning(cx).haptics {
+                            glass_lens::perform_level_change_haptic();
                         }
                         if let Some(handler) = on_change.as_ref() {
                             handler(&!checked, window, cx);

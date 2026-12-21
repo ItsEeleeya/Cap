@@ -4,9 +4,8 @@ use gpui::{
 };
 
 use crate::theme::{Appearance, Theme};
-use crate::visual_platform::{
-    LinuxDesktop, RtlStyled, VisualPlatform, layout_direction, linux_desktop, visual_platform,
-};
+use crate::visual_platform::{RtlStyled, VisualPlatform, layout_direction, visual_platform};
+use crate::widgets::continuous;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolbarPresentation {
@@ -124,7 +123,7 @@ pub fn render_cap_toolbar(
 ) -> Div {
     let dir = layout_direction(cx);
     let platform = visual_platform(cx);
-    let de = linux_desktop(cx);
+    let is_macos = platform.is_macos();
 
     let item_radius = match platform {
         VisualPlatform::MacOs => {
@@ -135,10 +134,7 @@ pub fn render_cap_toolbar(
             }
         }
         VisualPlatform::Windows => px(4.),
-        VisualPlatform::Linux => match de {
-            LinuxDesktop::Cosmic => px(999.),
-            _ => px(8.),
-        },
+        VisualPlatform::Linux => px(999.),
     };
 
     let render_group = |placement: ToolbarPlacement| -> Vec<AnyElement> {
@@ -159,6 +155,7 @@ pub fn render_cap_toolbar(
                         .px(px(11.))
                         .h(px(28.))
                         .rounded(item_radius)
+                        .when(is_macos, continuous)
                         .border_1()
                         .border_color(if *prominent {
                             theme.accent.fill
@@ -195,6 +192,7 @@ pub fn render_cap_toolbar(
                         .px(px(11.))
                         .h(px(28.))
                         .rounded(item_radius)
+                        .when(is_macos, continuous)
                         .border_1()
                         .border_color(if *active {
                             theme.accent.focus_ring
@@ -224,13 +222,15 @@ pub fn render_cap_toolbar(
                     ToolbarItemKind::Segmented { options, selected } => {
                         let seg_outer_radius = match platform {
                             VisualPlatform::MacOs if theme.solarium_glass => px(999.),
+                            VisualPlatform::MacOs => px(6.),
                             VisualPlatform::Windows => px(4.),
-                            _ => px(8.),
+                            VisualPlatform::Linux => px(16.),
                         };
                         let seg_inner_radius = match platform {
                             VisualPlatform::MacOs if theme.solarium_glass => px(999.),
+                            VisualPlatform::MacOs => px(4.),
                             VisualPlatform::Windows => px(3.),
-                            _ => px(6.),
+                            VisualPlatform::Linux => px(13.),
                         };
                         div()
                             .flex()
@@ -238,6 +238,7 @@ pub fn render_cap_toolbar(
                             .gap(px(2.))
                             .p(px(2.))
                             .rounded(seg_outer_radius)
+                            .when(is_macos, continuous)
                             .border_1()
                             .border_color(theme.border())
                             .bg(theme.track_bg())
@@ -250,6 +251,7 @@ pub fn render_cap_toolbar(
                                     .px(px(9.))
                                     .h(px(22.))
                                     .rounded(seg_inner_radius)
+                                    .when(is_macos, continuous)
                                     .flex()
                                     .items_center()
                                     .text_size(px(12.))

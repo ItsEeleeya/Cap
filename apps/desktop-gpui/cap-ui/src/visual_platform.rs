@@ -9,7 +9,7 @@ pub enum LinuxDesktop {
 }
 
 impl LinuxDesktop {
-    pub const ALL: &'static [Self] = &[Self::Adwaita, Self::Breeze, Self::Cosmic, Self::Generic];
+    pub const ALL: &'static [Self] = &[Self::Cosmic];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -21,29 +21,7 @@ impl LinuxDesktop {
     }
 
     pub fn detect() -> Self {
-        #[cfg(target_os = "linux")]
-        {
-            static DETECTED: std::sync::OnceLock<LinuxDesktop> = std::sync::OnceLock::new();
-            *DETECTED.get_or_init(|| {
-                let raw = std::env::var("XDG_CURRENT_DESKTOP")
-                    .or_else(|_| std::env::var("XDG_SESSION_DESKTOP"))
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                if raw.contains("gnome") || raw.contains("ubuntu") || raw.contains("pantheon") {
-                    Self::Adwaita
-                } else if raw.contains("kde") || raw.contains("plasma") {
-                    Self::Breeze
-                } else if raw.contains("cosmic") {
-                    Self::Cosmic
-                } else {
-                    Self::Generic
-                }
-            })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            Self::Adwaita
-        }
+        Self::Cosmic
     }
 }
 

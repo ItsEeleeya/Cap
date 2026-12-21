@@ -11,7 +11,7 @@ path = "src/bin/gallery.rs"
 
 [features]
 default = []
-cap-ui-tuning = []
+cap-ui-tuning = ["gpui-continuous-corners", "gpui-native-host"]
 hot-reload = ["gpui/hot-reload"]
 gpui-continuous-corners = ["gpui/continuous-corners"]
 gpui-native-host = ["dep:cap-native-host"]

@@ -1730,12 +1730,16 @@ impl RenderOnce for SolariumSegmentedControl {
             let ind_w = f32::from(frame.indicator_rect.size.width);
             let ind_h = f32::from(frame.indicator_rect.size.height);
 
-            let mut track = div()
+            let track = div()
                 .absolute()
                 .inset_0()
                 .rounded_full()
                 .overflow_hidden()
                 .bg(track_bg);
+            #[cfg(feature = "gpui-continuous-corners")]
+            let mut track = track.corner_curve(gpui::CornerCurve::Continuous);
+            #[cfg(not(feature = "gpui-continuous-corners"))]
+            let mut track = track;
 
             let item_color = |i: usize, disabled: bool, allow_active: bool| -> Hsla {
                 if disabled {
@@ -1845,7 +1849,7 @@ impl RenderOnce for SolariumSegmentedControl {
 
                 track = track.child(pill_quad);
 
-                let mut selection_clip = div()
+                let selection_clip = div()
                     .absolute()
                     .left(px(ind_x))
                     .top(px(ind_y))
@@ -1853,6 +1857,10 @@ impl RenderOnce for SolariumSegmentedControl {
                     .h(px(ind_h))
                     .rounded_full()
                     .overflow_hidden();
+                #[cfg(feature = "gpui-continuous-corners")]
+                let mut selection_clip = selection_clip.corner_curve(gpui::CornerCurve::Continuous);
+                #[cfg(not(feature = "gpui-continuous-corners"))]
+                let mut selection_clip = selection_clip;
                 for (item, rect) in self.items.iter().zip(&cell_rects) {
                     let color = if item.disabled {
                         disabled_color

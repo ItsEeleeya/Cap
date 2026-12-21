@@ -5,12 +5,12 @@ use cap_ui::theme::{
 use cap_ui::toolbar::{
     ToolbarItemKind, ToolbarItemSpec, ToolbarPlacement, ToolbarSpec, render_cap_toolbar,
 };
-use cap_ui::visual_platform::{self, LayoutDirection, LinuxDesktop, RtlStyled, VisualPlatform};
-use cap_ui::widgets::{self, ButtonVariant, WidgetContext};
+use cap_ui::visual_platform::{self, LayoutDirection, RtlStyled, VisualPlatform};
+use cap_ui::widgets::{self, ButtonVariant, WidgetContext, continuous};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds,
-    WindowOptions, div, prelude::FluentBuilder, px, rgb, size,
+    AnyElement, App, AppContext as _, Bounds, Context, FontWeight, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    WindowBounds, WindowOptions, div, prelude::FluentBuilder, px, rgb, size,
 };
 
 const ACCENT_SWATCHES: &[(&str, u32)] = &[
@@ -26,11 +26,13 @@ struct GalleryView {
     click_count: usize,
     toolbar_pinned: bool,
     toolbar_segment: usize,
-    switch_a: bool,
-    switch_b: bool,
+    switch_camera: bool,
+    switch_audio: bool,
+    switch_cursor: bool,
     slider_volume: f32,
     slider_blur: f32,
     segmented_mode: usize,
+    segmented_quality: usize,
     last_action: SharedString,
 }
 
@@ -40,11 +42,13 @@ impl Default for GalleryView {
             click_count: 0,
             toolbar_pinned: true,
             toolbar_segment: 0,
-            switch_a: true,
-            switch_b: false,
+            switch_camera: true,
+            switch_audio: false,
+            switch_cursor: true,
             slider_volume: 0.68,
             slider_blur: 0.35,
             segmented_mode: 0,
+            segmented_quality: 2,
             last_action: "Ready".into(),
         }
     }
@@ -72,6 +76,7 @@ impl GalleryView {
             .px(px(9.))
             .py(px(4.))
             .rounded(px(6.))
+            .when(theme.platform.is_macos(), continuous)
             .border_1()
             .border_color(if active {
                 theme.accent.fill
@@ -96,10 +101,42 @@ impl GalleryView {
             .into_any_element()
     }
 
+    fn accent_swatch_card(label: &'static str, color: Hsla, theme: Theme) -> AnyElement {
+        div()
+            .flex_1()
+            .min_w(px(96.))
+            .p(px(8.))
+            .rounded(px(10.))
+            .when(theme.platform.is_macos(), continuous)
+            .bg(theme.control_bg())
+            .border_1()
+            .border_color(theme.border())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(28.))
+                    .rounded(px(6.))
+                    .when(theme.platform.is_macos(), continuous)
+                    .bg(color)
+                    .border_1()
+                    .border_color(theme.border()),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text())
+                    .child(label),
+            )
+            .into_any_element()
+    }
+
     fn render_tuning_sidebar(&self, theme: Theme, cx: &Context<Self>) -> AnyElement {
         let state = theme::current_state(cx);
         let active_platform = visual_platform::visual_platform(cx);
-        let active_de = visual_platform::linux_desktop(cx);
         let active_dir = visual_platform::layout_direction(cx);
         let active_glass = visual_platform::solarium_glass(cx);
 
@@ -147,31 +184,6 @@ impl GalleryView {
                         let _ = cx;
                     }),
                 ]))
-        });
-
-        let linux_row = active_platform.is_linux().then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(Self::section_header("LINUX DESKTOP", theme))
-                .child(div().flex().flex_row().flex_wrap().gap(px(5.)).children(
-                    LinuxDesktop::ALL.iter().enumerate().map(|(i, de)| {
-                        let d = *de;
-                        Self::tune_chip(
-                            ("gal-de", i),
-                            d.label(),
-                            active_de == d,
-                            theme,
-                            move |cx| {
-                                #[cfg(feature = "cap-ui-tuning")]
-                                visual_platform::set_linux_desktop(Some(d), cx);
-                                #[cfg(not(feature = "cap-ui-tuning"))]
-                                let _ = (d, cx);
-                            },
-                        )
-                    }),
-                ))
         });
 
         let dir_row = div().flex().flex_row().gap(px(5.)).children([
@@ -301,13 +313,14 @@ impl GalleryView {
             .id("tuning-sidebar")
             .w(px(280.))
             .h_full()
+            .flex_shrink_0()
             .overflow_y_scroll()
             .bg(theme.sidebar_bg())
             .border_e_1(active_dir)
             .border_color(theme.border())
             .px(px(16.))
             .pt(px(38.))
-            .pb(px(16.))
+            .pb(px(18.))
             .flex()
             .flex_col()
             .gap(px(14.))
@@ -321,13 +334,13 @@ impl GalleryView {
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text())
-                            .child("CapUI Tuning"),
+                            .child("CapUI Workbench"),
                     )
                     .child(
                         div()
                             .text_size(px(11.))
                             .text_color(theme.text_muted())
-                            .child("Live multi-platform widget gallery"),
+                            .child("macOS · WinUI 3 · COSMIC"),
                     ),
             )
             .child(
@@ -339,7 +352,6 @@ impl GalleryView {
                     .child(platform_row),
             )
             .when_some(solarium_row, |el, row| el.child(row))
-            .when_some(linux_row, |el, row| el.child(row))
             .child(
                 div()
                     .flex()
@@ -474,24 +486,28 @@ impl Render for GalleryView {
         let view_btn3 = cx.entity().clone();
         let view_sw1 = cx.entity().clone();
         let view_sw2 = cx.entity().clone();
+        let view_sw3 = cx.entity().clone();
         let view_sl1 = cx.entity().clone();
         let view_sl2 = cx.entity().clone();
-        let view_seg = cx.entity().clone();
+        let view_seg1 = cx.entity().clone();
+        let view_seg2 = cx.entity().clone();
+
+        let platform_flavor = match wctx.platform {
+            VisualPlatform::MacOs => {
+                if wctx.solarium_glass {
+                    "Solarium Glass (26+)"
+                } else {
+                    "Sequoia (Pre-26)"
+                }
+            }
+            VisualPlatform::Windows => "Fluent 2 / WinUI 3",
+            VisualPlatform::Linux => "COSMIC (libcosmic)",
+        };
 
         let status_badge = format!(
             "{} · {} · {} · {} · {}",
             wctx.platform.label(),
-            if wctx.platform.is_macos() {
-                if wctx.solarium_glass {
-                    "Solarium Glass"
-                } else {
-                    "Pre-26"
-                }
-            } else if wctx.platform.is_linux() {
-                wctx.linux_desktop.label()
-            } else {
-                "Fluent 2 / WinUI 3"
-            },
+            platform_flavor,
             match theme.appearance {
                 Appearance::Light => "Light",
                 Appearance::Dark => "Dark",
@@ -500,23 +516,27 @@ impl Render for GalleryView {
             if dir.is_rtl() { "RTL" } else { "LTR" },
         );
 
+        let mode_labels = ["Studio", "Instant", "Screenshot"];
+        let quality_labels = ["720p", "1080p", "1440p", "4K"];
+
         let stage = div()
             .id("gallery-stage")
             .flex_1()
             .h_full()
             .overflow_y_scroll()
-            .px(px(24.))
+            .px(px(26.))
             .pt(px(36.))
-            .pb(px(28.))
+            .pb(px(32.))
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(16.))
             .child(
                 div()
                     .flex()
                     .flex_row_dir(dir)
                     .items_center()
                     .justify_between()
+                    .gap(px(12.))
                     .child(
                         div()
                             .flex()
@@ -524,10 +544,10 @@ impl Render for GalleryView {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .text_size(px(18.))
+                                    .text_size(px(19.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text())
-                                    .child("Widget Gallery"),
+                                    .child("CapUI Widget Gallery"),
                             )
                             .child(
                                 div()
@@ -538,9 +558,10 @@ impl Render for GalleryView {
                     )
                     .child(
                         div()
-                            .px(px(10.))
-                            .py(px(4.))
+                            .px(px(11.))
+                            .py(px(5.))
                             .rounded_full()
+                            .when(theme.platform.is_macos(), continuous)
                             .bg(theme.accent.soft_wash)
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
@@ -551,39 +572,34 @@ impl Render for GalleryView {
                             )),
                     ),
             )
-            .child(
+            .child(widgets::card(
+                &wctx,
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .child(Self::section_header("WINDOW CAPTION CHROME", theme))
+                    .gap(px(10.))
+                    .child(Self::section_header("1 · WINDOW CHROME & TOOLBAR", theme))
                     .child(widgets::window_caption_chrome(
                         "Cap — Recording Studio",
                         &wctx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(Self::section_header("ADAPTIVE TOOLBAR", theme))
+                    ))
                     .child(
                         div()
                             .rounded(px(10.))
+                            .when(theme.platform.is_macos(), continuous)
                             .overflow_hidden()
                             .border_1()
                             .border_color(theme.border())
                             .child(toolbar_el),
                     ),
-            )
+            ))
             .child(widgets::card(
                 &wctx,
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(Self::section_header("BUTTONS", theme))
+                    .child(Self::section_header("2 · BUTTONS", theme))
                     .child(
                         div()
                             .flex()
@@ -592,34 +608,34 @@ impl Render for GalleryView {
                             .items_center()
                             .gap(px(10.))
                             .child(widgets::button(
-                                "btn-primary",
-                                "Start Recording",
-                                ButtonVariant::Primary,
-                                &wctx,
-                                move |_, cx| {
-                                    view_btn1.update(cx, |this, cx| {
-                                        this.click_count += 1;
-                                        this.last_action = "Primary clicked".into();
-                                        cx.notify();
-                                    });
-                                },
-                            ))
-                            .child(widgets::button(
                                 "btn-secondary",
-                                "Open Library",
+                                "Standard",
                                 ButtonVariant::Secondary,
                                 &wctx,
                                 move |_, cx| {
                                     view_btn2.update(cx, |this, cx| {
                                         this.click_count += 1;
-                                        this.last_action = "Secondary clicked".into();
+                                        this.last_action = "Standard clicked".into();
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(widgets::button(
+                                "btn-primary",
+                                "Accent",
+                                ButtonVariant::Primary,
+                                &wctx,
+                                move |_, cx| {
+                                    view_btn1.update(cx, |this, cx| {
+                                        this.click_count += 1;
+                                        this.last_action = "Accent clicked".into();
                                         cx.notify();
                                     });
                                 },
                             ))
                             .child(widgets::button(
                                 "btn-subtle",
-                                "Preferences",
+                                "Subtle",
                                 ButtonVariant::Subtle,
                                 &wctx,
                                 move |_, cx| {
@@ -632,7 +648,7 @@ impl Render for GalleryView {
                             ))
                             .child(widgets::button(
                                 "btn-destructive",
-                                "Delete Clip",
+                                "Destructive",
                                 ButtonVariant::Destructive,
                                 &wctx,
                                 move |_, cx| {
@@ -643,92 +659,40 @@ impl Render for GalleryView {
                                     });
                                 },
                             )),
-                    ),
-            ))
-            .child(widgets::card(
-                &wctx,
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(Self::section_header("SWITCHES & SEGMENTED CONTROLS", theme))
+                    )
                     .child(
                         div()
+                            .pt(px(4.))
+                            .border_t_1()
+                            .border_color(theme.border())
                             .flex()
                             .flex_row_dir(dir)
+                            .flex_wrap()
                             .items_center()
-                            .justify_between()
+                            .gap(px(10.))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_row_dir(dir)
-                                    .items_center()
-                                    .gap(px(16.))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row_dir(dir)
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(widgets::switch(
-                                                "sw-a",
-                                                self.switch_a,
-                                                &wctx,
-                                                move |next, _, cx| {
-                                                    view_sw1.update(cx, |this, cx| {
-                                                        this.switch_a = next;
-                                                        this.last_action =
-                                                            format!("Switch A: {next}").into();
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            ))
-                                            .child(
-                                                div()
-                                                    .text_size(px(13.))
-                                                    .text_color(theme.text())
-                                                    .child("Camera Overlay"),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row_dir(dir)
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .child(widgets::switch(
-                                                "sw-b",
-                                                self.switch_b,
-                                                &wctx,
-                                                move |next, _, cx| {
-                                                    view_sw2.update(cx, |this, cx| {
-                                                        this.switch_b = next;
-                                                        this.last_action =
-                                                            format!("Switch B: {next}").into();
-                                                        cx.notify();
-                                                    });
-                                                },
-                                            ))
-                                            .child(
-                                                div()
-                                                    .text_size(px(13.))
-                                                    .text_color(theme.text())
-                                                    .child("System Audio"),
-                                            ),
-                                    ),
+                                    .text_size(px(11.))
+                                    .text_color(theme.text_muted())
+                                    .child("Disabled:"),
                             )
-                            .child(widgets::segmented_control(
-                                "seg-mode",
-                                &["Studio", "Instant", "Screenshot"],
-                                self.segmented_mode,
+                            .child(widgets::button_disabled(
+                                "btn-dis-sec",
+                                "Standard",
+                                ButtonVariant::Secondary,
                                 &wctx,
-                                move |idx, _, cx| {
-                                    view_seg.update(cx, |this, cx| {
-                                        this.segmented_mode = idx;
-                                        this.last_action = format!("Segment #{idx}").into();
-                                        cx.notify();
-                                    });
-                                },
+                            ))
+                            .child(widgets::button_disabled(
+                                "btn-dis-pri",
+                                "Accent",
+                                ButtonVariant::Primary,
+                                &wctx,
+                            ))
+                            .child(widgets::button_disabled(
+                                "btn-dis-des",
+                                "Destructive",
+                                ButtonVariant::Destructive,
+                                &wctx,
                             )),
                     ),
             ))
@@ -738,7 +702,134 @@ impl Render for GalleryView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(Self::section_header("SLIDERS (DRAG OR CLICK TRACK)", theme))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_dir(dir)
+                            .items_center()
+                            .justify_between()
+                            .child(Self::section_header("3 · SWITCHES (CLICK OR DRAG)", theme))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.accent.ink)
+                                    .child(format!(
+                                        "Camera: {} · Audio: {} · Cursor: {}",
+                                        if self.switch_camera { "On" } else { "Off" },
+                                        if self.switch_audio { "On" } else { "Off" },
+                                        if self.switch_cursor { "On" } else { "Off" },
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_dir(dir)
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(20.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row_dir(dir)
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(widgets::switch(
+                                        "sw-camera",
+                                        self.switch_camera,
+                                        &wctx,
+                                        move |next, _, cx| {
+                                            view_sw1.update(cx, |this, cx| {
+                                                this.switch_camera = next;
+                                                this.last_action =
+                                                    format!("Camera: {next}").into();
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(theme.text())
+                                            .child("On (Camera)"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row_dir(dir)
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(widgets::switch(
+                                        "sw-audio",
+                                        self.switch_audio,
+                                        &wctx,
+                                        move |next, _, cx| {
+                                            view_sw2.update(cx, |this, cx| {
+                                                this.switch_audio = next;
+                                                this.last_action =
+                                                    format!("Audio: {next}").into();
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(theme.text())
+                                            .child("Off (Audio)"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row_dir(dir)
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(widgets::switch(
+                                        "sw-cursor",
+                                        self.switch_cursor,
+                                        &wctx,
+                                        move |next, _, cx| {
+                                            view_sw3.update(cx, |this, cx| {
+                                                this.switch_cursor = next;
+                                                this.last_action =
+                                                    format!("Cursor: {next}").into();
+                                                cx.notify();
+                                            });
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(theme.text())
+                                            .child("Draggable"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row_dir(dir)
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(widgets::switch_disabled("sw-dis", true, &wctx))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(theme.text_muted())
+                                            .child("Disabled"),
+                                    ),
+                            ),
+                    ),
+            ))
+            .child(widgets::card(
+                &wctx,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(Self::section_header("4 · SLIDERS (DRAG OR CLICK TRACK)", theme))
                     .child(
                         div()
                             .flex()
@@ -750,7 +841,11 @@ impl Render for GalleryView {
                                     .flex_row_dir(dir)
                                     .justify_between()
                                     .text_size(px(12.))
-                                    .child(div().text_color(theme.text()).child("Microphone Gain"))
+                                    .child(
+                                        div()
+                                            .text_color(theme.text())
+                                            .child("Continuous · Microphone Gain"),
+                                    )
                                     .child(
                                         div()
                                             .text_color(theme.accent.ink)
@@ -787,7 +882,11 @@ impl Render for GalleryView {
                                     .flex_row_dir(dir)
                                     .justify_between()
                                     .text_size(px(12.))
-                                    .child(div().text_color(theme.text()).child("Background Blur"))
+                                    .child(
+                                        div()
+                                            .text_color(theme.text())
+                                            .child("Secondary · Background Blur"),
+                                    )
                                     .child(
                                         div()
                                             .text_color(theme.accent.ink)
@@ -812,6 +911,22 @@ impl Render for GalleryView {
                                     });
                                 },
                             )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row_dir(dir)
+                                    .justify_between()
+                                    .text_size(px(12.))
+                                    .child(div().text_color(theme.text_muted()).child("Disabled"))
+                                    .child(div().text_color(theme.text_muted()).child("50%")),
+                            )
+                            .child(widgets::slider_disabled("slider-dis", 0.5, &wctx)),
                     ),
             ))
             .child(widgets::card(
@@ -820,7 +935,72 @@ impl Render for GalleryView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(Self::section_header("FOCUS RINGS & ACCENT INK", theme))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_dir(dir)
+                            .items_center()
+                            .justify_between()
+                            .child(Self::section_header("5 · SEGMENTED CONTROLS", theme))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.accent.ink)
+                                    .child(format!(
+                                        "{} · {}",
+                                        mode_labels[self.segmented_mode],
+                                        quality_labels[self.segmented_quality],
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_dir(dir)
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(widgets::segmented_control(
+                                "seg-mode",
+                                &mode_labels,
+                                self.segmented_mode,
+                                &wctx,
+                                move |idx, _, cx| {
+                                    view_seg1.update(cx, |this, cx| {
+                                        this.segmented_mode = idx;
+                                        this.last_action =
+                                            format!("Mode: {}", mode_labels[idx]).into();
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(widgets::segmented_control(
+                                "seg-quality",
+                                &quality_labels,
+                                self.segmented_quality,
+                                &wctx,
+                                move |idx, _, cx| {
+                                    view_seg2.update(cx, |this, cx| {
+                                        this.segmented_quality = idx;
+                                        this.last_action =
+                                            format!("Quality: {}", quality_labels[idx]).into();
+                                        cx.notify();
+                                    });
+                                },
+                            )),
+                    ),
+            ))
+            .child(widgets::card(
+                &wctx,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(Self::section_header(
+                        "6 · CARDS, TYPOGRAPHY & ACCENT SWATCHES",
+                        theme,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -828,18 +1008,46 @@ impl Render for GalleryView {
                             .flex_wrap()
                             .items_center()
                             .gap(px(14.))
-                            .child(widgets::focus_ring_preview("Focused Control", &wctx))
+                            .child(widgets::focus_ring_preview("Focus Ring Demo", &wctx))
                             .child(
                                 div()
-                                    .px(px(12.))
-                                    .py(px(6.))
-                                    .rounded(px(8.))
-                                    .bg(theme.accent.soft_wash)
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.accent.ink)
-                                    .child("OKLab Contrast-Safe Accent Ink"),
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text())
+                                            .child("Display & Heading — 15px Semibold"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(theme.text_muted())
+                                            .child("Secondary caption copy — 12px Regular · OKLab contrast-safe accent ink"),
+                                    ),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row_dir(dir)
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(Self::accent_swatch_card("base", theme.accent.base, theme))
+                            .child(Self::accent_swatch_card("ink", theme.accent.ink, theme))
+                            .child(Self::accent_swatch_card("fill", theme.accent.fill, theme))
+                            .child(Self::accent_swatch_card(
+                                "soft_wash",
+                                theme.accent.soft_wash,
+                                theme,
+                            ))
+                            .child(Self::accent_swatch_card(
+                                "focus_ring",
+                                theme.accent.focus_ring,
+                                theme,
+                            )),
                     ),
             ));
 
@@ -882,7 +1090,7 @@ fn main() {
             .detach();
         }
 
-        let bounds = Bounds::centered(None, size(px(1080.), px(760.)), cx);
+        let bounds = Bounds::centered(None, size(px(1120.), px(780.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(gpui::TitlebarOptions {
@@ -890,7 +1098,7 @@ fn main() {
                 appears_transparent: true,
                 ..Default::default()
             }),
-            window_min_size: Some(size(px(760.), px(520.))),
+            window_min_size: Some(size(px(780.), px(540.))),
             ..Default::default()
         };
         let _ = cx.open_window_sync(options, |_, cx| cx.new(|_| GalleryView::default()));
