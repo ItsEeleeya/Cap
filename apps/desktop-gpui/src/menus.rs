@@ -158,6 +158,7 @@ actions!(
         ToggleFullscreen,
         #[cfg(debug_assertions)]
         ToggleLayoutDirection,
+        OpenCapUiTuning,
     ]
 );
 
@@ -217,6 +218,13 @@ pub fn init(cx: &mut App) {
         ToggleLayoutDirection,
         None,
     )]);
+    #[cfg(feature = "cap-ui-tuning")]
+    {
+        cx.bind_keys([KeyBinding::new("secondary-shift-f6", OpenCapUiTuning, None)]);
+        cx.on_action(|_: &OpenCapUiTuning, cx: &mut App| {
+            crate::dev::cap_ui_tuning::open(cx);
+        });
+    }
 
     cx.on_action(|_: &About, cx: &mut App| {
         cx.spawn(async move |_| platform::show_about_panel(APP_NAME, app_version()))
@@ -419,7 +427,7 @@ fn settings_shortcut_allowed(idle: bool, onboarding_open: bool, hotkeys_paused: 
 pub fn build_menus(update_status: &updates::UpdateStatus, settings_enabled: bool) -> Vec<Menu> {
     let update_row = UpdateRow::of(update_status);
 
-    vec![
+    let mut menus = vec![
         Menu {
             name: APP_NAME.into(),
             disabled: false,
@@ -537,7 +545,14 @@ pub fn build_menus(update_status: &updates::UpdateStatus, settings_enabled: bool
                 MenuItem::action(tr::menu::help::discord(), HelpDiscord),
             ],
         },
-    ]
+    ];
+    #[cfg(feature = "cap-ui-tuning")]
+    menus.push(Menu {
+        name: "Debug".into(),
+        disabled: false,
+        items: vec![MenuItem::action("Open CapUI Tuning", OpenCapUiTuning)],
+    });
+    menus
 }
 
 // -- Window commands ---------------------------------------------------------

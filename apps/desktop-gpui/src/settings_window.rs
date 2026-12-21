@@ -89,6 +89,7 @@ const SIDEBAR_SPACER: f32 = 44.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     General,
+    Appearance,
     Quality,
     Shortcuts,
     Cli,
@@ -110,6 +111,7 @@ pub enum Page {
 impl Page {
     pub const ALL: &'static [Page] = &[
         Page::General,
+        Page::Appearance,
         Page::Quality,
         Page::Shortcuts,
         Page::Cli,
@@ -144,6 +146,7 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Self::General => tr::settings::nav::general(),
+            Self::Appearance => "Appearance",
             Self::Quality => tr::settings::nav::quality(),
             Self::Shortcuts => tr::settings::nav::shortcuts(),
             Self::Cli => tr::settings::nav::cli(),
@@ -167,6 +170,7 @@ impl Page {
     pub fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
+            Self::Appearance => "appearance",
             Self::Quality => "quality",
             Self::Shortcuts => "hotkeys",
             Self::Cli => "cli",
@@ -193,6 +197,7 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Self::General => "icons/settings.svg",
+            Self::Appearance => "icons/settings-2.svg",
             Self::Experimental => "icons/settings-2.svg",
             #[cfg(feature = "experimental-redesign")]
             Self::NativeDemo => "icons/settings-2.svg",
@@ -2213,8 +2218,16 @@ impl Render for SettingsWindow {
 
         self.scroll_to_after_capture(window, cx);
 
+        let visual_platform = ui::visual_platform::visual_platform(cx);
+        let direction = ui::visual_platform::layout_direction(cx);
+        let ui_font = crate::theme::current_state(cx)
+            .font
+            .family_name(visual_platform);
+
         let shell = div()
+            .relative()
             .track_focus(&self.focus)
+            .child(ui::backdrop::backdrop_layer(&theme))
             .child(ui::keyboard_nav::pointer_watcher())
             // `(window-chrome).tsx` binds Cmd-W to `getCurrentWindow().close()`
             // for every chrome window. Escape is not bound there and is not
@@ -2252,64 +2265,93 @@ impl Render for SettingsWindow {
             ))
             .size_full()
             .flex()
-            .flex_row()
             .overflow_hidden()
             .rounded(px(theme
                 .settings_window_radius()
                 .min(SETTINGS_MATERIAL_RADIUS as f32)))
-            .font_family(crate::theme::UI_FONT)
+            .font_family(ui_font)
             .locale_font()
             .font_weight(FontWeight::NORMAL)
             .text_color(theme.settings_text());
 
-        #[cfg(target_os = "windows")]
-        let shell = shell
-            .flex_col()
-            .child(
-                div()
-                    .h(px(36.))
-                    .w_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .bg(theme.header_bg())
-                    .border_b_1()
-                    .border_color(theme.header_border())
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .child(ui::windows_caption_controls(
-                        theme,
-                        window.is_window_active(),
-                        window.is_maximized(),
-                        true,
-                        true,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(self.render_sidebar(cx))
-                    .child(self.render_content(window, cx)),
-            );
+        let body_row = {
+            let row = div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(self.render_sidebar(cx))
+                .child(self.render_content(window, cx));
+            if direction.is_rtl() {
+                row.flex_row_reverse()
+            } else {
+                row.flex_row()
+            }
+        };
 
-        #[cfg(not(target_os = "windows"))]
-        let shell = shell
-            .child(self.render_sidebar(cx))
-            .child(self.render_content(window, cx));
-
-        // GNOME and other compositors without server-side decorations leave
-        // the frame to the app; without this the window had no way to close.
-        #[cfg(target_os = "linux")]
-        let shell = shell.when(
-            matches!(
-                window.window_decorations(),
-                gpui::Decorations::Client { .. }
-            ),
-            |shell| shell.child(linux_close_button(theme)),
-        );
+        let shell = match visual_platform {
+            ui::visual_platform::VisualPlatform::Windows => shell
+                .flex_col()
+                .child(
+                    div()
+                        .relative()
+                        .h(px(36.))
+                        .w_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(12.))
+                        .bg(theme.header_bg())
+                        .border_b_1()
+                        .border_color(theme.header_border())
+                        .window_control_area(gpui::WindowControlArea::Drag)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.settings_muted())
+                                .child(format!("Cap Settings — {}", self.page.label())),
+                        )
+                        .child(ui::windows_caption_controls(
+                            theme,
+                            window.is_window_active(),
+                            window.is_maximized(),
+                            true,
+                            true,
+                        )),
+                )
+                .child(body_row),
+            ui::visual_platform::VisualPlatform::Linux => shell
+                .flex_col()
+                .child(
+                    div()
+                        .relative()
+                        .h(px(40.))
+                        .w_full()
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(14.))
+                        .bg(theme.header_bg())
+                        .border_b_1()
+                        .border_color(theme.header_border())
+                        .window_control_area(gpui::WindowControlArea::Drag)
+                        .child(div().w(px(28.)))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.settings_text())
+                                .child(self.page.label()),
+                        )
+                        .child(linux_header_close_button(theme)),
+                )
+                .child(body_row),
+            ui::visual_platform::VisualPlatform::MacOs => shell.flex_col().child(body_row),
+        };
 
         let root = shell
             // Painted last so it lands over the page: the select menus, and
@@ -2333,7 +2375,24 @@ impl Render for SettingsWindow {
     }
 }
 
+fn linux_header_close_button(theme: Theme) -> impl IntoElement {
+    div()
+        .id("settings-linux-close")
+        .size(px(26.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.settings_card_bg())
+        .text_xs()
+        .text_color(theme.settings_text())
+        .cursor_pointer()
+        .on_click(|_, _, cx| cx.defer(crate::app_windows::close_settings))
+        .child("×")
+}
+
 #[cfg(target_os = "linux")]
+#[allow(dead_code)]
 fn linux_close_button(theme: Theme) -> impl IntoElement {
     div()
         .id("settings-close")
@@ -2865,6 +2924,9 @@ impl SettingsWindow {
                     .gap(px(28.))
                     .children(match self.page {
                         Page::General => self.render_general(window, cx),
+                        Page::Appearance => {
+                            crate::settings_appearance::render_appearance_page(theme, cx)
+                        }
                         Page::Quality => self.render_recording_quality(cx),
                         Page::Recordings => self.render_recordings(cx),
                         Page::Screenshots => self.render_screenshots(cx),

@@ -30,7 +30,7 @@ mod corner_curve_test;
 mod crash_capture;
 mod deeplink;
 mod desktop_icons;
-#[cfg(feature = "solarium-controls-test")]
+#[cfg(any(feature = "cap-ui-tuning", feature = "solarium-controls-test"))]
 mod dev;
 mod dev_restore;
 mod devices;
@@ -172,6 +172,7 @@ mod scrolling_capture;
 #[cfg(target_os = "linux")]
 mod self_timer_keys;
 mod session;
+mod settings_appearance;
 mod settings_capture_output;
 mod settings_pages;
 mod settings_window;
