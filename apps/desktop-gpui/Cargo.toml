@@ -5,7 +5,7 @@
 # gpui's tree does not want.
 [workspace]
 resolver = "2"
-members = [".", "gpui-tokio", "kernels", "i18n-build", "glass", "native-host", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
+members = [".", "cap-ui", "gpui-tokio", "kernels", "i18n-build", "glass", "native-host", "notes", "notes-ui", "calendar", "meetings", "meeting-platform", "diarize", "nano-metal"]
 
 [package]
 name = "cap-desktop-gpui"
@@ -471,6 +471,10 @@ opt-level = 3
 # Incremental halves a one-line rebuild for about 2 GB of cache, and line tables
 # cut its codegen and link time; breakpoints and backtraces keep their lines.
 [profile.dev.package.cap-desktop-gpui]
+incremental = true
+debug = "line-tables-only"
+
+[profile.dev.package.cap-ui]
 incremental = true
 debug = "line-tables-only"
 

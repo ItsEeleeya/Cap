@@ -380,7 +380,7 @@ impl Render for CapUiTuningWindow {
                 false,
                 theme,
                 |cx| {
-                    crate::app_windows::open_settings(crate::settings_window::Page::Appearance, cx);
+                    crate::app_windows::open_settings(crate::settings_window::Page::General, cx);
                 },
             ))
             .child(Self::pill_button(

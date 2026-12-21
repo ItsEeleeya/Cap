@@ -89,7 +89,6 @@ const SIDEBAR_SPACER: f32 = 44.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     General,
-    Appearance,
     Quality,
     Shortcuts,
     Cli,
@@ -111,7 +110,6 @@ pub enum Page {
 impl Page {
     pub const ALL: &'static [Page] = &[
         Page::General,
-        Page::Appearance,
         Page::Quality,
         Page::Shortcuts,
         Page::Cli,
@@ -146,7 +144,6 @@ impl Page {
     fn label(self) -> &'static str {
         match self {
             Self::General => tr::settings::nav::general(),
-            Self::Appearance => "Appearance",
             Self::Quality => tr::settings::nav::quality(),
             Self::Shortcuts => tr::settings::nav::shortcuts(),
             Self::Cli => tr::settings::nav::cli(),
@@ -170,7 +167,6 @@ impl Page {
     pub fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
-            Self::Appearance => "appearance",
             Self::Quality => "quality",
             Self::Shortcuts => "hotkeys",
             Self::Cli => "cli",
@@ -197,7 +193,6 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Self::General => "icons/settings.svg",
-            Self::Appearance => "icons/settings-2.svg",
             Self::Experimental => "icons/settings-2.svg",
             #[cfg(feature = "experimental-redesign")]
             Self::NativeDemo => "icons/settings-2.svg",
@@ -2924,9 +2919,6 @@ impl SettingsWindow {
                     .gap(px(28.))
                     .children(match self.page {
                         Page::General => self.render_general(window, cx),
-                        Page::Appearance => {
-                            crate::settings_appearance::render_appearance_page(theme, cx)
-                        }
                         Page::Quality => self.render_recording_quality(cx),
                         Page::Recordings => self.render_recordings(cx),
                         Page::Screenshots => self.render_screenshots(cx),

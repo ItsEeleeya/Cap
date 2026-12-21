@@ -1,0 +1,50 @@
+[package]
+name = "cap-ui"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0"
+publish = false
+
+[[bin]]
+name = "cap-ui-gallery"
+path = "src/bin/gallery.rs"
+
+[features]
+default = []
+cap-ui-tuning = []
+hot-reload = ["gpui/hot-reload"]
+
+[dependencies]
+cap-gpui-kernels = { path = "../kernels" }
+flume = "0.11.0"
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = [
+    "wayland",
+    "x11",
+    "font-kit",
+    "runtime_shaders",
+] }
+image = { version = "0.25.1", default-features = false, features = [
+    "jpeg",
+    "png",
+    "webp",
+] }
+smallvec = "1"
+tracing = "0.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = { version = "0.6.5", features = ["exception"] }
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSAppearance",
+    "NSColor",
+    "NSColorSpace",
+    "NSWindow",
+    "block2",
+] }
+objc2-foundation = { version = "0.3.2", features = [
+    "NSNotification",
+    "NSObject",
+    "NSOperation",
+    "block2",
+] }

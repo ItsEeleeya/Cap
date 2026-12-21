@@ -172,7 +172,6 @@ mod scrolling_capture;
 #[cfg(target_os = "linux")]
 mod self_timer_keys;
 mod session;
-mod settings_appearance;
 mod settings_capture_output;
 mod settings_pages;
 mod settings_window;
@@ -574,7 +573,6 @@ fn main() {
     #[cfg(target_os = "linux")]
     runtime.spawn(linux_hand_off::probe());
 
-    platform::use_antialiased_text();
     let app = gpui_platform::application().with_assets(Assets);
     // `RunEvent::Reopen`: the dock icon clicked while the app runs. Must be
     // registered on the builder -- gpui exposes it nowhere else -- with the
