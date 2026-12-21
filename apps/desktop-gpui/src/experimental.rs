@@ -38,7 +38,9 @@ pub fn is_desktop_redesign_unlocked() -> bool {
 fn cached_redesign_setting() -> &'static AtomicBool {
     static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
     ENABLED.get_or_init(|| {
-        AtomicBool::new(crate::store::GeneralSettings::load().experimental_desktop_redesign)
+        let enabled = crate::store::GeneralSettings::load().experimental_desktop_redesign;
+        cap_ui::solarium_controls::set_solarium_default(is_desktop_redesign_unlocked() && enabled);
+        AtomicBool::new(enabled)
     })
 }
 
@@ -54,14 +56,13 @@ pub fn is_desktop_redesign_enabled_cached() -> bool {
 }
 
 pub fn sync_redesign_defaults(enabled: bool) {
+    cap_ui::solarium_controls::set_solarium_default(enabled);
     #[cfg(all(target_os = "macos", feature = "gpui-continuous-corners"))]
     gpui::set_default_corner_curve(if enabled {
         gpui::CornerCurve::Continuous
     } else {
         gpui::CornerCurve::Circular
     });
-    #[cfg(not(all(target_os = "macos", feature = "gpui-continuous-corners")))]
-    let _ = enabled;
 }
 
 pub fn set_desktop_redesign_enabled_cached(enabled: bool) {

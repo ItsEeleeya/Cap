@@ -228,12 +228,18 @@ pub fn set_layout_direction(direction: Option<LayoutDirection>, cx: &mut App) {
 #[cfg(feature = "cap-ui-tuning")]
 pub fn set_solarium_glass(enabled: Option<bool>, cx: &mut App) {
     cx.default_global::<VisualOverrides>().solarium_glass = enabled;
+    let active = solarium_glass(cx);
+    cx.default_global::<crate::platform::glass_lens::GlassControlsTuning>()
+        .simulate_no_glass_lens = !active;
     cx.refresh_windows();
 }
 
 #[cfg(feature = "cap-ui-tuning")]
 pub fn clear_overrides(cx: &mut App) {
     cx.set_global(VisualOverrides::default());
+    let active = solarium_glass(cx);
+    cx.default_global::<crate::platform::glass_lens::GlassControlsTuning>()
+        .simulate_no_glass_lens = !active;
     cx.set_layout_direction(gpui::LayoutDirection::Ltr);
     cx.refresh_windows();
 }

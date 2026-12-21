@@ -1,6 +1,11 @@
 pub mod backdrop;
+pub mod keyboard_nav;
 pub mod platform;
+pub mod slider;
+pub mod solarium_controls;
+pub mod solarium_segmented;
 pub mod theme;
+pub mod toggle;
 pub mod toolbar;
 pub mod visual_platform;
 pub mod widgets;

@@ -573,6 +573,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     runtime.spawn(linux_hand_off::probe());
 
+    cap_ui::platform::glass_lens::register_icon_loader(|path| {
+        gpui::AssetSource::load(&Assets, path).ok().flatten()
+    });
     let app = gpui_platform::application().with_assets(Assets);
     // `RunEvent::Reopen`: the dock icon clicked while the app runs. Must be
     // registered on the builder -- gpui exposes it nowhere else -- with the

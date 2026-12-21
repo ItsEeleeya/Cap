@@ -13,6 +13,8 @@ path = "src/bin/gallery.rs"
 default = []
 cap-ui-tuning = []
 hot-reload = ["gpui/hot-reload"]
+gpui-continuous-corners = ["gpui/continuous-corners"]
+gpui-native-host = ["dep:cap-native-host"]
 
 [dependencies]
 cap-gpui-kernels = { path = "../kernels" }
@@ -34,17 +36,49 @@ tracing = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
+cap-native-host = { path = "../native-host", optional = true }
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", features = [
     "NSAppearance",
     "NSColor",
     "NSColorSpace",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphicsContext",
+    "NSHapticFeedback",
+    "NSStringDrawing",
+    "NSView",
     "NSWindow",
+    "NSWorkspace",
     "block2",
 ] }
+objc2-core-graphics = { version = "0.3.2", features = [
+    "CGBitmapContext",
+    "CGColor",
+    "CGColorSpace",
+    "CGContext",
+    "CGImage",
+    "CGPath",
+] }
 objc2-foundation = { version = "0.3.2", features = [
+    "NSArray",
+    "NSDictionary",
+    "NSKeyValueCoding",
     "NSNotification",
     "NSObject",
     "NSOperation",
+    "NSString",
+    "NSValue",
     "block2",
 ] }
+objc2-quartz-core = { version = "0.3.2", features = [
+    "CAGradientLayer",
+    "CALayer",
+    "CAShapeLayer",
+    "CATransaction",
+    "CATransform3D",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+raw-window-handle = "0.6"
+resvg = "0.45"

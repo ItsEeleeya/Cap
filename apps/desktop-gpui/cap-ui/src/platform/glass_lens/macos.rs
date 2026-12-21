@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::ptr;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -546,8 +546,7 @@ impl LensStack {
             1.1201999, -0.1894, -0.019, 0.0, 0.1471, -0.0563, 0.98709995, -0.0191, 0.0, 0.1471,
             -0.0563, -0.1893, 1.1574, 0.0, 0.1471, 0.0, 0.0, 0.0, 1.0, 0.0,
         ];
-        let encoding =
-            CStr::from_bytes_with_nul(b"{CAColorMatrix=ffffffffffffffffffff}\0").unwrap();
+        let encoding = c"{CAColorMatrix=ffffffffffffffffffff}";
         let matrix_val = unsafe {
             NSValue::valueWithBytes_objCType(
                 ptr::NonNull::new(matrix.as_ptr() as *mut _).unwrap(),
@@ -1042,8 +1041,7 @@ impl LensStack {
                     b, 0.0, 0.0, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, 0.0, 0.0, b, 0.0, 0.0, 0.0, 0.0,
                     0.0, 1.0, 0.0,
                 ];
-                let encoding =
-                    CStr::from_bytes_with_nul(b"{CAColorMatrix=ffffffffffffffffffff}\0").unwrap();
+                let encoding = c"{CAColorMatrix=ffffffffffffffffffff}";
                 let matrix_val = unsafe {
                     NSValue::valueWithBytes_objCType(
                         ptr::NonNull::new(matrix.as_ptr() as *mut _).unwrap(),
@@ -1276,6 +1274,7 @@ fn gpui_view(window: &Window) -> Option<Retained<NSView>> {
 const IDLE_LENS_TTL: Duration = Duration::from_secs(30);
 const IDLE_PRUNE_INTERVAL: Duration = Duration::from_secs(10);
 
+#[derive(Default)]
 struct WindowLenses {
     lenses: HashMap<u64, LensStack>,
     floating_segmented: HashMap<u64, Rc<RefCell<FloatingSegmentedHost>>>,
@@ -1284,20 +1283,6 @@ struct WindowLenses {
     #[cfg(not(feature = "gpui-native-host"))]
     ca_sync_active: bool,
     last_prune: Option<Instant>,
-}
-
-impl Default for WindowLenses {
-    fn default() -> Self {
-        Self {
-            lenses: HashMap::new(),
-            floating_segmented: HashMap::new(),
-            frame_generation: 0,
-            draw_sweep_scheduled: false,
-            #[cfg(not(feature = "gpui-native-host"))]
-            ca_sync_active: false,
-            last_prune: None,
-        }
-    }
 }
 
 impl WindowLenses {
@@ -1427,7 +1412,6 @@ pub fn is_glass_lens_available() -> bool {
     !LENS_RUNTIME_FAILED.load(Ordering::Relaxed) && GlassEffectRuntime::shared().is_some()
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn is_floating_glass_available() -> bool {
     is_solarium_os()
         && !GLASS_VIEW_FAILED.load(Ordering::Relaxed)
@@ -1478,17 +1462,17 @@ pub fn paint_glass_lens(window: &mut Window, params: GlassLensParams, cx: &mut A
         return false;
     };
     with_window_lenses(window, cx, |mtm, host_view, backing_scale, win_lenses| {
-        if !win_lenses.lenses.contains_key(&params.lens_id) {
-            let Some(stack) = LensStack::new(mtm, runtime) else {
-                mark_lens_runtime_failed("LensStack::new returned None");
-                return false;
-            };
-            host_view.addSubview(&stack.view);
-            win_lenses.lenses.insert(params.lens_id, stack);
-        }
         let frame_gen = win_lenses.frame_generation;
-        let Some(stack) = win_lenses.lenses.get_mut(&params.lens_id) else {
-            return false;
+        let stack = match win_lenses.lenses.entry(params.lens_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let Some(stack) = LensStack::new(mtm, runtime) else {
+                    mark_lens_runtime_failed("LensStack::new returned None");
+                    return false;
+                };
+                host_view.addSubview(&stack.view);
+                entry.insert(stack)
+            }
         };
         if unsafe { stack.view.superview() }.is_none() {
             host_view.addSubview(&stack.view);
@@ -1519,7 +1503,6 @@ pub fn hide_glass_lens(window: &Window, lens_id: u64, cx: &mut App) {
     }
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn paint_floating_segmented(
     window: &mut Window,
     params: FloatingSegmentedParams,
@@ -1552,7 +1535,6 @@ pub fn paint_floating_segmented(
     })
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn sync_native_floating_segmented(
     window: &mut Window,
     config: NativeFloatingSegmentedConfig,
@@ -1561,21 +1543,21 @@ pub fn sync_native_floating_segmented(
     let runtime = GlassEffectRuntime::shared();
     let host_id = config.host_id;
     with_window_lenses(window, cx, |mtm, host_view, backing_scale, win_lenses| {
-        if !win_lenses.floating_segmented.contains_key(&host_id) {
-            let host = Rc::new(RefCell::new(FloatingSegmentedHost::new(
-                mtm, host_id, runtime,
-            )));
-            if !host.borrow().has_native_glass() {
-                mark_glass_view_failed("native glass or lens stack failed to initialize");
-                return false;
-            }
-            register_native_host(host_id, &host);
-            host_view.addSubview(&host.borrow().view);
-            win_lenses.floating_segmented.insert(host_id, host);
-        }
         let frame_gen = win_lenses.frame_generation;
-        let Some(host_rc) = win_lenses.floating_segmented.get(&host_id).cloned() else {
-            return false;
+        let host_rc = match win_lenses.floating_segmented.entry(host_id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let host = Rc::new(RefCell::new(FloatingSegmentedHost::new(
+                    mtm, host_id, runtime,
+                )));
+                if !host.borrow().has_native_glass() {
+                    mark_glass_view_failed("native glass or lens stack failed to initialize");
+                    return false;
+                }
+                register_native_host(host_id, &host);
+                host_view.addSubview(&host.borrow().view);
+                entry.insert(host).clone()
+            }
         };
         let mut host = host_rc.borrow_mut();
         if unsafe { host.view.superview() }.is_none() {
@@ -1587,7 +1569,6 @@ pub fn sync_native_floating_segmented(
     })
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn hide_floating_segmented(window: &Window, host_id: u64, cx: &mut App) {
     if !cx.has_global::<GlassLenses>() {
         return;
@@ -1608,7 +1589,6 @@ pub fn hide_floating_segmented(window: &Window, host_id: u64, cx: &mut App) {
     }
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn hide_all_lenses(window: &Window, cx: &mut App) {
     if !cx.has_global::<GlassLenses>() {
         return;
@@ -1649,7 +1629,7 @@ pub fn ensure_accessibility_observer(cx: &App) {
     }
     let async_app = cx.to_async();
     let block = RcBlock::new(move |_notification: ptr::NonNull<NSNotification>| {
-        let _ = async_app.update(|cx| cx.refresh_windows());
+        async_app.update(|cx| cx.refresh_windows());
     });
     let center = NSWorkspace::sharedWorkspace().notificationCenter();
     let queue = NSOperationQueue::mainQueue();

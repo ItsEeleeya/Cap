@@ -24,14 +24,13 @@ use gpui::{
     prelude::FluentBuilder, px, rgb, size,
 };
 
-use super::glass_lens::sync_glass_lens;
-use super::keyboard_nav;
-use super::solarium_controls::{
+use crate::keyboard_nav;
+use crate::platform::glass_lens::{self, GlassLensParams, sync_glass_lens};
+use crate::solarium_controls::{
     SliderMotionState, lens_id_for, slider_body_transform, slider_body_transform_vertical,
-    slider_lens_bounds,
+    slider_lens_bounds, solarium_default,
 };
-use crate::platform::glass_lens::{self, GlassLensParams};
-use crate::theme::Theme;
+use crate::theme::{ControlTheme, thumb_shadow};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SliderOrientation {
@@ -263,16 +262,15 @@ impl Slider {
         self
     }
 
-    pub fn editor(self, theme: &crate::theme::Theme, knob: Pixels, disabled: bool) -> Self {
-        let editor = theme.editor;
+    pub fn editor(self, theme: &impl ControlTheme, knob: Pixels, disabled: bool) -> Self {
         let fill = if disabled {
-            editor.text_3
+            theme.slider_disabled_fill()
         } else {
-            editor.accent
+            theme.slider_accent_fill()
         };
         let mut slider = self
-            .track(px(4.), Hsla::from(editor.track))
-            .fill(Hsla::from(fill))
+            .track(px(4.), theme.slider_track_fill())
+            .fill(fill)
             .thumb(knob, gpui::white(), None);
         if let Some(thumb) = slider.thumb.as_mut() {
             thumb.shadow = vec![
@@ -391,7 +389,7 @@ impl Slider {
     /// gets from `0 1px 3px rgba(0,0,0,.25)`.
     pub fn thumb_shadow(mut self) -> Self {
         if let Some(thumb) = self.thumb.as_mut() {
-            thumb.shadow = crate::theme::thumb_shadow();
+            thumb.shadow = thumb_shadow();
         }
         self
     }
@@ -481,11 +479,7 @@ impl RenderOnce for Slider {
         } = self;
 
         let vertical = orientation == SliderOrientation::Vertical;
-        let use_solarium = force_solarium
-            || crate::if_solarium!(
-                { crate::experimental::is_desktop_redesign_enabled_cached() },
-                { false }
-            );
+        let use_solarium = force_solarium || solarium_default();
 
         if use_solarium
             && let Some(t) = thumb.as_mut()
@@ -950,7 +944,7 @@ struct SliderPaintParams<'a> {
     ticks: Option<usize>,
     tick_color: Hsla,
     thumb_focused: bool,
-    frame: super::solarium_controls::SliderFrame,
+    frame: crate::solarium_controls::SliderFrame,
     eff_scale: f32,
     white_opacity: f32,
 }
@@ -1166,7 +1160,7 @@ fn paint_slider_thumb(
             * 0.5));
         let mut ring = quad_fill(ring_rect, gpui::transparent_black()).corner_radii(ring_r);
         ring.border_widths = Edges::all(px(2.0));
-        ring.border_color = rgb(Theme::SETTINGS_ACCENT).into();
+        ring.border_color = rgb(keyboard_nav::FOCUS_RING_ACCENT).into();
         window.paint_quad(ring);
     }
 }

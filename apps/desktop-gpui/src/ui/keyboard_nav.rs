@@ -11,11 +11,9 @@
 //! Enter/Space key-up, so adding them unconditionally would change what mouse
 //! users get.
 
-use std::collections::HashSet;
-
 use gpui::{
-    App, BoxShadow, Context, DispatchPhase, Global, InteractiveElement, IntoElement, Keystroke,
-    MouseDownEvent, Styled, Subscription, Window, WindowId, canvas, point, px, rgb,
+    App, BoxShadow, Context, InteractiveElement, IntoElement, Keystroke, Styled, Subscription,
+    Window, point, px,
 };
 
 use crate::{
@@ -69,40 +67,7 @@ fn takes_tab(blocked: bool, prompt_active: bool, composing: bool) -> bool {
     !(blocked || prompt_active || composing)
 }
 
-#[derive(Default)]
-struct KeyboardWindows(HashSet<WindowId>);
-
-impl Global for KeyboardWindows {}
-
-pub fn active(window: &Window, cx: &App) -> bool {
-    cx.try_global::<KeyboardWindows>()
-        .is_some_and(|windows| windows.0.contains(&window.window_handle().window_id()))
-}
-
-pub fn leave(window: &mut Window, cx: &mut App) {
-    let id = window.window_handle().window_id();
-    if cx.has_global::<KeyboardWindows>() && cx.global_mut::<KeyboardWindows>().0.remove(&id) {
-        window.refresh();
-    }
-}
-
-/// Leaves keyboard mode on any mouse press in the window. A window-level
-/// listener, because `.occlude()` hitboxes (menus, modals, the Windows header)
-/// hide the root from element mouse listeners.
-pub fn pointer_watcher() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        |_, (), window, _| {
-            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    leave(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
-}
+pub use cap_ui::keyboard_nav::{active, leave, pointer_watcher, ring};
 
 /// Route Tab in `window` to focus navigation. `blocked` lets the owner keep
 /// Tab for itself, e.g. while a shortcut recorder or a modal is up.
@@ -162,10 +127,7 @@ pub fn install_keeping<V: 'static>(
 }
 
 fn navigate(direction: Direction, window: &mut Window, cx: &mut App) {
-    let entered = cx
-        .default_global::<KeyboardWindows>()
-        .0
-        .insert(window.window_handle().window_id());
+    let entered = cap_ui::keyboard_nav::enter(window, cx);
     if !entered {
         move_focus(direction, window, cx);
         return;
@@ -188,18 +150,6 @@ fn move_focus(direction: Direction, window: &mut Window, cx: &mut App) {
         Direction::Next => window.focus_next(cx),
         Direction::Previous => window.focus_prev(cx),
     }
-}
-
-pub fn ring<E: InteractiveElement>(element: E) -> E {
-    element.focus_visible(|style| {
-        style.shadow(vec![BoxShadow {
-            color: rgb(Theme::SETTINGS_ACCENT).into(),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            inset: true,
-        }])
-    })
 }
 
 pub fn ring_for<E: InteractiveElement>(element: E, theme: &Theme, platform: VisualPlatform) -> E {

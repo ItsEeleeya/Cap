@@ -1,5 +1,3 @@
-#![cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
-
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -10,12 +8,12 @@ use gpui::{
     Window, WindowAppearance, canvas, div, hsla, point, prelude::FluentBuilder, px, size, svg,
 };
 
-use super::solarium_controls::{
-    IndicatorJelly, IndicatorJellyPhysics, IndicatorJellyState, Spring1D, flex_stretch_amount,
-    lens_id_for, rubber_band_offset,
-};
 use crate::platform::glass_lens::{
     self, FloatingSegmentedItem, FloatingSegmentedParams, GlassControlsTuning, GlassReflection,
+};
+use crate::solarium_controls::{
+    IndicatorJelly, IndicatorJellyPhysics, IndicatorJellyState, Spring1D, flex_stretch_amount,
+    lens_id_for, rubber_band_offset,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,7 +90,7 @@ fn estimate_label_width(label: &str, font_size: f32) -> f32 {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct SegmentLayout {
+pub struct SegmentLayout {
     pub(crate) inset: f32,
     pub(crate) seg_cross: f32,
     pub(crate) total_w: f32,
@@ -101,17 +99,29 @@ pub(crate) struct SegmentLayout {
     sizes: Vec<f32>,
 }
 
+struct SegmentLayoutSpec {
+    sizing: SegmentSizing,
+    orientation: SegmentedOrientation,
+    length: f32,
+    thickness: f32,
+    icon_size: f32,
+    font_size: f32,
+}
+
 impl SegmentLayout {
     fn compute(
         items: &[SolariumSegmentItem],
-        sizing: SegmentSizing,
-        orientation: SegmentedOrientation,
-        length: f32,
-        thickness: f32,
-        icon_size: f32,
-        font_size: f32,
+        spec: SegmentLayoutSpec,
         tuning: &GlassControlsTuning,
     ) -> Self {
+        let SegmentLayoutSpec {
+            sizing,
+            orientation,
+            length,
+            thickness,
+            icon_size,
+            font_size,
+        } = spec;
         let count = items.len().max(1);
         let inset = tuning.segmented_inset.max(0.0);
         let spacing = tuning.segmented_spacing.max(0.0);
@@ -309,13 +319,6 @@ impl SegmentedInteraction {
 
     fn is_dragging(self) -> bool {
         matches!(self, Self::Dragging { .. })
-    }
-
-    fn is_catching_up(self) -> bool {
-        matches!(
-            self,
-            Self::Pressing { catching_up: true } | Self::Dragging { catching_up: true }
-        )
     }
 }
 
@@ -631,8 +634,7 @@ impl SegmentedMotionState {
         self.last_visual_main = visual_main;
         self.last_sample_time = Some(now);
 
-        let hovered =
-            (self.position.value.round() as isize).clamp(0, (self.count - 1) as isize) as usize;
+        let hovered = (target_pos.round() as isize).clamp(0, (self.count - 1) as isize) as usize;
         if hovered != self.drag_segment_index && !self.is_disabled(hovered) {
             self.drag_segment_index = hovered;
             return true;
@@ -690,7 +692,7 @@ impl SegmentedMotionState {
 
         let avg_main = self.layout.avg_seg_main();
         let vel_segments = self.velocity_main / avg_main;
-        let projected = self.position.value + vel_segments * 0.12;
+        let projected = self.position_target + vel_segments * 0.12;
         let raw_target = (projected.round() as isize).clamp(0, (self.count - 1) as isize) as usize;
         let target_idx = self
             .nearest_enabled(raw_target)
@@ -1307,12 +1309,14 @@ impl RenderOnce for SolariumSegmentedControl {
 
         let layout = SegmentLayout::compute(
             &self.items,
-            self.sizing,
-            self.orientation,
-            f32::from(self.length),
-            f32::from(self.thickness),
-            f32::from(self.icon_size),
-            f32::from(self.font_size),
+            SegmentLayoutSpec {
+                sizing: self.sizing,
+                orientation: self.orientation,
+                length: f32::from(self.length),
+                thickness: f32::from(self.thickness),
+                icon_size: f32::from(self.icon_size),
+                font_size: f32::from(self.font_size),
+            },
             &tuning,
         );
         let total_w = layout.total_w;
@@ -1328,7 +1332,8 @@ impl RenderOnce for SolariumSegmentedControl {
 
         let use_native_floating = self.composition_mode == CompositionMode::Floating
             && lens_enabled
-            && crate::if_solarium!({ glass_lens::is_floating_glass_available() }, { false });
+            && glass_lens::is_solarium_os()
+            && glass_lens::is_floating_glass_available();
 
         if use_native_floating {
             let host_id = lens_id_for(&self.id);

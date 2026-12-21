@@ -8,7 +8,7 @@ use std::ptr;
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
-use gpui::{AssetSource, point, px};
+use gpui::{point, px};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{DeclaredClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -35,7 +35,7 @@ use super::{
     CapGlassLensView, GlassEffectRuntime, LensStack, extended_srgb, is_solarium_os,
     mark_glass_view_failed, perform_alignment_haptic, set_bool, set_f64_path,
 };
-use crate::ui::solarium_segmented::{CompositionMode, SegmentedMotionState};
+use crate::solarium_segmented::{CompositionMode, SegmentedMotionState};
 
 unsafe extern "C" {
     static NSRunLoopCommonModes: &'static NSString;
@@ -66,12 +66,15 @@ enum PressPhase {
     Ended,
 }
 
+type SelectCallback = Rc<dyn Fn(usize) + 'static>;
+type PendingSelect = (SelectCallback, usize);
+
 impl PressPhase {
     fn from_ns_state(state: isize) -> Option<Self> {
         match state {
             1 => Some(Self::Began),
             2 => Some(Self::Changed),
-            3 | 4 | 5 => Some(Self::Ended),
+            3..=5 => Some(Self::Ended),
             _ => None,
         }
     }
@@ -81,7 +84,7 @@ fn handle_native_press(host_id: u64, state: isize, loc: NSPoint) {
     let Some(phase) = PressPhase::from_ns_state(state) else {
         return;
     };
-    let pending_select: Option<(Rc<dyn Fn(usize) + 'static>, usize)> =
+    let pending_select: Option<PendingSelect> =
         with_native_host(host_id, |host| host.handle_press_event(phase, loc)).flatten();
     if let Some((cb, idx)) = pending_select {
         cb(idx);
@@ -614,11 +617,7 @@ impl FloatingSegmentedHost {
         self.tick_native_and_apply(now);
     }
 
-    fn handle_press_event(
-        &mut self,
-        phase: PressPhase,
-        loc: NSPoint,
-    ) -> Option<(Rc<dyn Fn(usize) + 'static>, usize)> {
+    fn handle_press_event(&mut self, phase: PressPhase, loc: NSPoint) -> Option<PendingSelect> {
         let now = Instant::now();
         let local = point(px(loc.x as f32), px(loc.y as f32));
         let mut pending_select = None;
@@ -631,12 +630,8 @@ impl FloatingSegmentedHost {
             match phase {
                 PressPhase::Began => {
                     let main = match orientation {
-                        crate::ui::solarium_segmented::SegmentedOrientation::Horizontal => {
-                            loc.x as f32
-                        }
-                        crate::ui::solarium_segmented::SegmentedOrientation::Vertical => {
-                            loc.y as f32
-                        }
+                        crate::solarium_segmented::SegmentedOrientation::Horizontal => loc.x as f32,
+                        crate::solarium_segmented::SegmentedOrientation::Vertical => loc.y as f32,
                     };
                     let hit_idx = driver.motion.index_for_main_coord(main);
                     if !driver.motion.is_disabled(hit_idx) {
@@ -993,7 +988,7 @@ impl FloatingSegmentedHost {
                         )
                     });
                     let tint_ptr: *const NSColor =
-                        tint.as_deref().map_or(ptr::null(), |c| ptr::from_ref(c));
+                        tint.as_deref().map_or(ptr::null(), ptr::from_ref);
                     let _: () = unsafe { msg_send![&**glass, setTintColor: tint_ptr] };
                 }
             } else {
@@ -1558,7 +1553,7 @@ fn rasterize_svg_icon(
     scale: f64,
     rgba: [u8; 4],
 ) -> Option<Retained<AnyObject>> {
-    let bytes = crate::assets::Assets.load(path).ok().flatten()?;
+    let bytes = super::super::load_icon_bytes(path)?;
     let options = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_data(&bytes, &options).ok()?;
     let px_size = ((f64::from(icon_size) * scale).ceil() as u32).max(1);
@@ -1577,7 +1572,7 @@ fn rasterize_svg_icon(
     let tg = f32::from(rgba[1]) / 255.0;
     let tb = f32::from(rgba[2]) / 255.0;
     let ta = f32::from(rgba[3]) / 255.0;
-    for chunk in data.chunks_exact_mut(4) {
+    for chunk in data.as_chunks_mut::<4>().0 {
         let a = (f32::from(chunk[3]) / 255.0) * ta;
         chunk[0] = (tr * a * 255.0).round() as u8;
         chunk[1] = (tg * a * 255.0).round() as u8;

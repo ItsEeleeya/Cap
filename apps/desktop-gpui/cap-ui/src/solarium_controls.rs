@@ -1,9 +1,20 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use gpui::{Bounds, ElementId, Pixels, point, px, size};
 
 use crate::platform::glass_lens::{self, GlassControlsTuning};
+
+static SOLARIUM_DEFAULT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_solarium_default(enabled: bool) {
+    SOLARIUM_DEFAULT.store(enabled, Ordering::Relaxed);
+}
+
+pub fn solarium_default() -> bool {
+    glass_lens::is_solarium_os() && SOLARIUM_DEFAULT.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Curve {
@@ -1139,8 +1150,6 @@ impl SwitchMotionState {
         checked: bool,
         hold_lifted: bool,
         hold_rubber_band: bool,
-        _travel_px: f32,
-        _thumb_w: f32,
         zoom: f32,
         tuning: &GlassControlsTuning,
         now: Instant,
@@ -2056,7 +2065,7 @@ mod tests {
         let tuning = GlassControlsTuning::default();
         let mut state = SwitchMotionState::default();
         let t0 = Instant::now();
-        let _ = state.tick(false, false, false, 22.0, 37.0, 1.0, &tuning, t0);
+        let _ = state.tick(false, false, false, 1.0, &tuning, t0);
 
         state.press(10.0, 10.0, 37.0, t0);
         state.drag_move(
@@ -2073,14 +2082,18 @@ mod tests {
 
     #[test]
     fn switch_drag_resistance_slows_thumb_travel() {
-        let mut free_tuning = GlassControlsTuning::default();
-        free_tuning.switch_drag_resistance = 0.0;
-        let mut heavy_tuning = GlassControlsTuning::default();
-        heavy_tuning.switch_drag_resistance = 0.9;
+        let free_tuning = GlassControlsTuning {
+            switch_drag_resistance: 0.0,
+            ..Default::default()
+        };
+        let heavy_tuning = GlassControlsTuning {
+            switch_drag_resistance: 0.9,
+            ..Default::default()
+        };
 
         let t0 = Instant::now();
         let mut free_state = SwitchMotionState::default();
-        let _ = free_state.tick(false, false, false, 22.0, 36.0, 1.0, &free_tuning, t0);
+        let _ = free_state.tick(false, false, false, 1.0, &free_tuning, t0);
         free_state.press(10.0, 10.0, 36.0, t0);
         free_state.drag_move(
             32.0,
@@ -2094,15 +2107,13 @@ mod tests {
             false,
             false,
             false,
-            22.0,
-            36.0,
             1.0,
             &free_tuning,
             t0 + Duration::from_millis(216),
         );
 
         let mut heavy_state = SwitchMotionState::default();
-        let _ = heavy_state.tick(false, false, false, 22.0, 36.0, 1.0, &heavy_tuning, t0);
+        let _ = heavy_state.tick(false, false, false, 1.0, &heavy_tuning, t0);
         heavy_state.press(10.0, 10.0, 36.0, t0);
         heavy_state.drag_move(
             32.0,
@@ -2116,8 +2127,6 @@ mod tests {
             false,
             false,
             false,
-            22.0,
-            36.0,
             1.0,
             &heavy_tuning,
             t0 + Duration::from_millis(216),

@@ -1,4 +1,4 @@
-use gpui::{App, Global, Hsla, Rgba, Window, WindowAppearance, rgb, rgba};
+use gpui::{App, BoxShadow, Global, Hsla, Rgba, Window, WindowAppearance, point, px, rgb, rgba};
 
 use crate::platform;
 use crate::visual_platform::{self, VisualPlatform};
@@ -695,6 +695,95 @@ impl Theme {
             Appearance::Dark => rgb(0xEF4444).into(),
         }
     }
+}
+
+pub trait ControlTheme {
+    fn is_dark(&self) -> bool;
+    fn toggle_off_fill(&self) -> Hsla;
+    fn toggle_on_fill(&self) -> Hsla;
+
+    fn toggle_settings_off_fill(&self) -> Hsla {
+        if self.is_dark() {
+            gpui::hsla(0., 0., 1., 0.16)
+        } else {
+            gpui::hsla(0., 0., 0., 0.13)
+        }
+    }
+
+    fn toggle_settings_on_fill(&self) -> Hsla {
+        self.toggle_on_fill()
+    }
+
+    fn toggle_glass_off_fill(&self) -> Hsla {
+        self.toggle_off_fill()
+    }
+
+    fn toggle_disabled_off_fill(&self) -> Hsla {
+        self.toggle_off_fill()
+    }
+
+    fn slider_track_fill(&self) -> Hsla;
+    fn slider_accent_fill(&self) -> Hsla;
+    fn slider_disabled_fill(&self) -> Hsla;
+}
+
+impl ControlTheme for Theme {
+    fn is_dark(&self) -> bool {
+        self.appearance.is_dark()
+    }
+
+    fn toggle_off_fill(&self) -> Hsla {
+        self.track_bg()
+    }
+
+    fn toggle_on_fill(&self) -> Hsla {
+        self.accent.fill
+    }
+
+    fn slider_track_fill(&self) -> Hsla {
+        self.track_bg()
+    }
+
+    fn slider_accent_fill(&self) -> Hsla {
+        self.accent.fill
+    }
+
+    fn slider_disabled_fill(&self) -> Hsla {
+        self.text_muted()
+    }
+}
+
+pub fn thumb_shadow() -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: gpui::hsla(0., 0., 0., 0.22),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(2.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: gpui::hsla(0., 0., 0., 0.14),
+            offset: point(px(0.), px(3.)),
+            blur_radius: px(8.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+    ]
+}
+
+pub fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+pub fn blend_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    mix_rgba(Rgba::from(a), Rgba::from(b), t).into()
 }
 
 #[cfg(test)]

@@ -8,13 +8,12 @@ use gpui::{
     canvas, div, fill, point, prelude::FluentBuilder, px,
 };
 
-use super::glass_lens::sync_glass_lens;
-use super::keyboard_nav;
-use super::solarium_controls::{
-    SwitchMotionState, SwitchReleaseOutcome, lens_id_for, switch_lens_bounds,
+use crate::keyboard_nav;
+use crate::platform::glass_lens::{self, GlassLensParams, sync_glass_lens};
+use crate::solarium_controls::{
+    SwitchMotionState, SwitchReleaseOutcome, lens_id_for, solarium_default, switch_lens_bounds,
 };
-use crate::platform::glass_lens::{self, GlassLensParams};
-use crate::theme::Theme;
+use crate::theme::{ControlTheme, blend_hsla};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToggleSize {
@@ -81,6 +80,7 @@ impl ToggleState {
 }
 
 type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 #[derive(IntoElement)]
 pub struct Toggle {
@@ -98,12 +98,12 @@ pub struct Toggle {
     thumb: Hsla,
     disabled: bool,
     label: Option<SharedString>,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_click: Option<ClickHandler>,
     on_change: Option<ChangeHandler>,
 }
 
 impl Toggle {
-    pub fn plain(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
+    pub fn plain(theme: &impl ControlTheme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             id: id.into(),
             checked,
@@ -114,8 +114,8 @@ impl Toggle {
             hold_rubber_band: false,
             force_solarium: false,
             dark: theme.is_dark(),
-            off_fill: Hsla::from(theme.editor.ctl_active),
-            on_fill: Hsla::from(theme.editor.accent),
+            off_fill: theme.toggle_off_fill(),
+            on_fill: theme.toggle_on_fill(),
             thumb: gpui::white(),
             disabled: false,
             label: None,
@@ -124,24 +124,20 @@ impl Toggle {
         }
     }
 
-    pub fn settings(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
+    pub fn settings(theme: &impl ControlTheme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             size: ToggleSize::Mini,
-            off_fill: if theme.is_dark() {
-                gpui::hsla(0., 0., 1., 0.16)
-            } else {
-                gpui::hsla(0., 0., 0., 0.13)
-            },
-            on_fill: gpui::rgb(Theme::SETTINGS_ACCENT).into(),
+            off_fill: theme.toggle_settings_off_fill(),
+            on_fill: theme.toggle_settings_on_fill(),
             ..Self::plain(theme, id, checked)
         }
     }
 
-    pub fn glass(theme: &Theme, id: impl Into<ElementId>, checked: bool) -> Self {
+    pub fn glass(theme: &impl ControlTheme, id: impl Into<ElementId>, checked: bool) -> Self {
         Self {
             size: ToggleSize::Sm,
-            off_fill: Theme::with_alpha(theme.gray_12, 0.10),
-            on_fill: gpui::rgb(Theme::SETTINGS_ACCENT).into(),
+            off_fill: theme.toggle_glass_off_fill(),
+            on_fill: theme.toggle_settings_on_fill(),
             ..Self::plain(theme, id, checked)
         }
     }
@@ -201,10 +197,10 @@ impl Toggle {
         self
     }
 
-    pub fn disabled(mut self, theme: &Theme, disabled: bool) -> Self {
+    pub fn disabled(mut self, theme: &impl ControlTheme, disabled: bool) -> Self {
         self.disabled = disabled;
         if disabled && !self.checked {
-            self.off_fill = Hsla::from(theme.editor.ctl);
+            self.off_fill = theme.toggle_disabled_off_fill();
         }
         self
     }
@@ -250,11 +246,7 @@ impl RenderOnce for Toggle {
             on_change,
         } = self;
 
-        let use_solarium = force_solarium
-            || crate::if_solarium!(
-                { crate::experimental::is_desktop_redesign_enabled_cached() },
-                { false }
-            );
+        let use_solarium = force_solarium || solarium_default();
 
         let (base_w, base_h, base_pad, base_tw, base_th) =
             if let Some((tw, th, kw, kh)) = custom_dims {
@@ -287,8 +279,6 @@ impl RenderOnce for Toggle {
                 checked,
                 use_solarium && keep_active,
                 use_solarium && hold_rubber_band,
-                travel,
-                thumb_w,
                 eff_scale,
                 &tuning,
                 now,
@@ -315,7 +305,7 @@ impl RenderOnce for Toggle {
         let mut active_on_fill = on_fill;
         active_on_fill.l = (active_on_fill.l + 0.08 * interact_t).clamp(0.0, 0.92);
         active_on_fill.s = (active_on_fill.s + 0.06 * interact_t).clamp(0.0, 1.0);
-        let track_bg = super::hover_fade::blend(off_fill, active_on_fill, frame.track_color_t);
+        let track_bg = blend_hsla(off_fill, active_on_fill, frame.track_color_t);
 
         let bloom = if use_solarium && glass_enabled {
             frame.bloom
@@ -522,12 +512,14 @@ impl RenderOnce for Toggle {
                                         cx.notify(owner_view);
                                     } else {
                                         finish_switch_release(
-                                            &move_state,
-                                            owner_view,
-                                            checked,
-                                            eff_scale,
-                                            move_on_change.as_ref(),
-                                            move_on_click.as_ref(),
+                                            SwitchReleaseContext {
+                                                state: &move_state,
+                                                owner_view,
+                                                checked,
+                                                eff_scale,
+                                                on_change: move_on_change.as_ref(),
+                                                on_click: move_on_click.as_ref(),
+                                            },
                                             window,
                                             cx,
                                         );
@@ -549,12 +541,14 @@ impl RenderOnce for Toggle {
                                         return;
                                     }
                                     finish_switch_release(
-                                        &up_state,
-                                        owner_view,
-                                        checked,
-                                        eff_scale,
-                                        up_on_change.as_ref(),
-                                        up_on_click.as_ref(),
+                                        SwitchReleaseContext {
+                                            state: &up_state,
+                                            owner_view,
+                                            checked,
+                                            eff_scale,
+                                            on_change: up_on_change.as_ref(),
+                                            on_click: up_on_click.as_ref(),
+                                        },
                                         window,
                                         cx,
                                     );
@@ -584,12 +578,14 @@ impl RenderOnce for Toggle {
                 .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                     if up_root_state.read(cx).motion.pressed {
                         finish_switch_release(
-                            &up_root_state,
-                            owner_view,
-                            checked,
-                            eff_scale,
-                            up_root_on_change.as_ref(),
-                            up_root_on_click.as_ref(),
+                            SwitchReleaseContext {
+                                state: &up_root_state,
+                                owner_view,
+                                checked,
+                                eff_scale,
+                                on_change: up_root_on_change.as_ref(),
+                                on_click: up_root_on_click.as_ref(),
+                            },
                             window,
                             cx,
                         );
@@ -598,12 +594,14 @@ impl RenderOnce for Toggle {
                 .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
                     if up_out_state.read(cx).motion.pressed {
                         finish_switch_release(
-                            &up_out_state,
-                            owner_view,
-                            checked,
-                            eff_scale,
-                            up_out_on_change.as_ref(),
-                            up_out_on_click.as_ref(),
+                            SwitchReleaseContext {
+                                state: &up_out_state,
+                                owner_view,
+                                checked,
+                                eff_scale,
+                                on_change: up_out_on_change.as_ref(),
+                                on_click: up_out_on_click.as_ref(),
+                            },
                             window,
                             cx,
                         );
@@ -659,16 +657,24 @@ impl RenderOnce for Toggle {
     }
 }
 
-fn finish_switch_release(
-    state: &gpui::Entity<ToggleState>,
+struct SwitchReleaseContext<'a> {
+    state: &'a gpui::Entity<ToggleState>,
     owner_view: gpui::EntityId,
     checked: bool,
     eff_scale: f32,
-    on_change: Option<&ChangeHandler>,
-    on_click: Option<&Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
-    window: &mut Window,
-    cx: &mut App,
-) {
+    on_change: Option<&'a ChangeHandler>,
+    on_click: Option<&'a ClickHandler>,
+}
+
+fn finish_switch_release(ctx: SwitchReleaseContext<'_>, window: &mut Window, cx: &mut App) {
+    let SwitchReleaseContext {
+        state,
+        owner_view,
+        checked,
+        eff_scale,
+        on_change,
+        on_click,
+    } = ctx;
     let tuning = glass_lens::tuning(cx);
     let outcome = state.update(cx, |state, cx| {
         let was_dragging = state.motion.dragging;

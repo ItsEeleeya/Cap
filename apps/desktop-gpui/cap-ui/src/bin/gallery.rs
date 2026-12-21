@@ -470,6 +470,7 @@ impl Render for GalleryView {
 
         let view_btn1 = cx.entity().clone();
         let view_btn2 = cx.entity().clone();
+        let view_btn_subtle = cx.entity().clone();
         let view_btn3 = cx.entity().clone();
         let view_sw1 = cx.entity().clone();
         let view_sw2 = cx.entity().clone();
@@ -617,6 +618,19 @@ impl Render for GalleryView {
                                 },
                             ))
                             .child(widgets::button(
+                                "btn-subtle",
+                                "Preferences",
+                                ButtonVariant::Subtle,
+                                &wctx,
+                                move |_, cx| {
+                                    view_btn_subtle.update(cx, |this, cx| {
+                                        this.click_count += 1;
+                                        this.last_action = "Subtle clicked".into();
+                                        cx.notify();
+                                    });
+                                },
+                            ))
+                            .child(widgets::button(
                                 "btn-destructive",
                                 "Delete Clip",
                                 ButtonVariant::Destructive,
@@ -724,10 +738,7 @@ impl Render for GalleryView {
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(Self::section_header(
-                        "SLIDERS (CLICK TRACK TO ADJUST)",
-                        theme,
-                    ))
+                    .child(Self::section_header("SLIDERS (DRAG OR CLICK TRACK)", theme))
                     .child(
                         div()
                             .flex()

@@ -2,12 +2,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, ElementId, FontWeight, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
-    Styled, Window, canvas, div, point, prelude::FluentBuilder, px, rgb, rgba,
+    AnyElement, App, Bounds, BoxShadow, DispatchPhase, ElementId, FontWeight, Hsla,
+    InteractiveElement, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div,
+    point, prelude::FluentBuilder, px, rgb, rgba,
 };
 
+use crate::slider::Slider;
+use crate::solarium_segmented::{SegmentSizing, SolariumSegmentItem, SolariumSegmentedControl};
 use crate::theme::{Appearance, Theme};
+use crate::toggle::{Toggle, ToggleSize};
 use crate::visual_platform::{
     CaptionSide, LayoutDirection, LinuxDesktop, RtlStyled, VisualPlatform,
 };
@@ -16,6 +20,7 @@ use crate::visual_platform::{
 pub enum ButtonVariant {
     Primary,
     Secondary,
+    Subtle,
     Destructive,
 }
 
@@ -40,6 +45,70 @@ impl WidgetContext {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Fluent2Tokens {
+    pub control_fill_default: Hsla,
+    pub control_fill_secondary: Hsla,
+    pub control_fill_tertiary: Hsla,
+    pub control_stroke_default: Hsla,
+    pub control_elevation_lip: Hsla,
+    pub control_strong_stroke_default: Hsla,
+    pub card_bg_default: Hsla,
+    pub text_primary: Hsla,
+    pub text_secondary: Hsla,
+    pub subtle_fill_secondary: Hsla,
+    pub subtle_fill_tertiary: Hsla,
+    pub slider_thumb_bg: Hsla,
+    pub dark: bool,
+}
+
+impl Fluent2Tokens {
+    pub fn for_appearance(appearance: Appearance) -> Self {
+        match appearance {
+            Appearance::Light => Self {
+                control_fill_default: rgba(0xFFFFFFB3).into(),
+                control_fill_secondary: rgba(0xF9F9F980).into(),
+                control_fill_tertiary: rgba(0xF9F9F94D).into(),
+                control_stroke_default: rgba(0x0000000F).into(),
+                control_elevation_lip: rgba(0x00000029).into(),
+                control_strong_stroke_default: rgba(0x00000072).into(),
+                card_bg_default: rgba(0xFFFFFFB3).into(),
+                text_primary: rgba(0x000000E4).into(),
+                text_secondary: rgba(0x0000009B).into(),
+                subtle_fill_secondary: rgba(0x00000009).into(),
+                subtle_fill_tertiary: rgba(0x00000006).into(),
+                slider_thumb_bg: gpui::white(),
+                dark: false,
+            },
+            Appearance::Dark => Self {
+                control_fill_default: rgba(0xFFFFFF0F).into(),
+                control_fill_secondary: rgba(0xFFFFFF15).into(),
+                control_fill_tertiary: rgba(0xFFFFFF08).into(),
+                control_stroke_default: rgba(0xFFFFFF12).into(),
+                control_elevation_lip: rgba(0xFFFFFF18).into(),
+                control_strong_stroke_default: rgba(0xFFFFFF8B).into(),
+                card_bg_default: rgba(0xFFFFFF0D).into(),
+                text_primary: rgba(0xFFFFFFFF).into(),
+                text_secondary: rgba(0xFFFFFFC8).into(),
+                subtle_fill_secondary: rgba(0xFFFFFF0F).into(),
+                subtle_fill_tertiary: rgba(0xFFFFFF0A).into(),
+                slider_thumb_bg: rgb(0x454545).into(),
+                dark: true,
+            },
+        }
+    }
+
+    fn elevation_shadow(self) -> BoxShadow {
+        BoxShadow {
+            color: self.control_elevation_lip,
+            offset: point(px(0.), px(if self.dark { 1. } else { -1. })),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: true,
+        }
+    }
+}
+
 fn drop_shadow(color: Hsla, offset_y: f32, blur: f32) -> BoxShadow {
     BoxShadow {
         color,
@@ -47,6 +116,20 @@ fn drop_shadow(color: Hsla, offset_y: f32, blur: f32) -> BoxShadow {
         blur_radius: px(blur),
         spread_radius: px(0.),
         inset: false,
+    }
+}
+
+fn darken(color: Hsla, amount: f32) -> Hsla {
+    Hsla {
+        l: (color.l - amount).clamp(0.0, 1.0),
+        ..color
+    }
+}
+
+fn lighten(color: Hsla, amount: f32) -> Hsla {
+    Hsla {
+        l: (color.l + amount).clamp(0.0, 1.0),
+        ..color
     }
 }
 
@@ -60,6 +143,66 @@ pub fn button(
     let theme = ctx.theme;
     let label = label.into();
 
+    if ctx.platform.is_windows() {
+        let fluent = Fluent2Tokens::for_appearance(theme.appearance);
+        let (bg, hover_bg, active_bg, fg, border, shadows) = match variant {
+            ButtonVariant::Primary => (
+                theme.accent.fill,
+                theme.accent.fill_lit,
+                darken(theme.accent.fill, 0.05),
+                gpui::white(),
+                rgba(0xFFFFFF14).into(),
+                vec![fluent.elevation_shadow()],
+            ),
+            ButtonVariant::Secondary => (
+                fluent.control_fill_default,
+                fluent.control_fill_secondary,
+                fluent.control_fill_tertiary,
+                fluent.text_primary,
+                fluent.control_stroke_default,
+                vec![fluent.elevation_shadow()],
+            ),
+            ButtonVariant::Subtle => (
+                gpui::transparent_black(),
+                fluent.subtle_fill_secondary,
+                fluent.subtle_fill_tertiary,
+                fluent.text_primary,
+                gpui::transparent_black(),
+                Vec::new(),
+            ),
+            ButtonVariant::Destructive => (
+                theme.destructive(),
+                lighten(theme.destructive(), 0.05),
+                darken(theme.destructive(), 0.06),
+                gpui::white(),
+                rgba(0xFFFFFF14).into(),
+                vec![fluent.elevation_shadow()],
+            ),
+        };
+
+        return div()
+            .id(id)
+            .h(px(32.))
+            .px(px(14.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .when(!shadows.is_empty(), |el| el.shadow(shadows))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .active(move |s| s.bg(active_bg))
+            .on_click(move |_, window, cx| on_click(window, cx))
+            .child(label)
+            .into_any_element();
+    }
+
     let (radius, height, pad_x) = match ctx.platform {
         VisualPlatform::MacOs => {
             if ctx.solarium_glass {
@@ -68,17 +211,15 @@ pub fn button(
                 (px(7.), px(28.), px(12.))
             }
         }
-        VisualPlatform::Windows => (px(4.), px(32.), px(14.)),
-        VisualPlatform::Linux => match ctx.linux_desktop {
-            LinuxDesktop::Cosmic => (px(999.), px(34.), px(16.)),
-            _ => (px(8.), px(34.), px(14.)),
-        },
+        VisualPlatform::Windows => unreachable!(),
+        VisualPlatform::Linux => (px(8.), px(34.), px(14.)),
     };
 
-    let (bg, hover_bg, fg, border) = match variant {
+    let (bg, hover_bg, active_bg, fg, border) = match variant {
         ButtonVariant::Primary => (
             theme.accent.fill,
             theme.accent.fill_lit,
+            darken(theme.accent.fill, 0.05),
             gpui::white(),
             theme.accent.fill,
         ),
@@ -88,46 +229,46 @@ pub fn button(
                     Appearance::Light => rgba(0xFFFFFFCC).into(),
                     Appearance::Dark => rgba(0xFFFFFF30).into(),
                 },
-                VisualPlatform::Windows => theme.border_strong(),
+                VisualPlatform::Linux => theme.border_strong(),
                 _ => theme.border(),
             };
             (
                 theme.control_bg(),
                 theme.control_hover_bg(),
+                darken(theme.control_bg(), 0.04),
                 theme.text(),
                 border,
             )
         }
+        ButtonVariant::Subtle => (
+            gpui::transparent_black(),
+            theme.control_hover_bg(),
+            theme.track_bg(),
+            theme.text(),
+            gpui::transparent_black(),
+        ),
         ButtonVariant::Destructive => (
             theme.destructive(),
-            Hsla {
-                l: (theme.destructive().l + 0.05).min(0.95),
-                ..theme.destructive()
-            },
+            lighten(theme.destructive(), 0.05),
+            darken(theme.destructive(), 0.06),
             gpui::white(),
             theme.destructive(),
         ),
     };
 
-    let shadow = match (ctx.platform, variant) {
-        (VisualPlatform::MacOs, _) if ctx.solarium_glass => vec![drop_shadow(
-            match theme.appearance {
-                Appearance::Light => rgba(0x00000014).into(),
-                Appearance::Dark => rgba(0x00000048).into(),
-            },
-            1.,
-            4.,
-        )],
-        (VisualPlatform::Windows, ButtonVariant::Secondary) => vec![drop_shadow(
-            match theme.appearance {
-                Appearance::Light => rgba(0x00000018).into(),
-                Appearance::Dark => rgba(0x00000038).into(),
-            },
-            1.,
-            0.,
-        )],
-        _ => Vec::new(),
-    };
+    let shadow =
+        if ctx.platform.is_macos() && ctx.solarium_glass && variant != ButtonVariant::Subtle {
+            vec![drop_shadow(
+                match theme.appearance {
+                    Appearance::Light => rgba(0x00000014).into(),
+                    Appearance::Dark => rgba(0x00000048).into(),
+                },
+                1.,
+                4.,
+            )]
+        } else {
+            Vec::new()
+        };
 
     div()
         .id(id)
@@ -146,9 +287,131 @@ pub fn button(
         .text_color(fg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
+        .active(move |s| s.bg(active_bg))
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(label)
         .into_any_element()
+}
+
+#[derive(Default)]
+struct WinUiToggleState {
+    hovered: bool,
+    pressed: bool,
+}
+
+type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App) + 'static>;
+type SliderChangeHandler = Rc<dyn Fn(f32, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+struct WinUiToggle {
+    id: ElementId,
+    checked: bool,
+    theme: Theme,
+    direction: LayoutDirection,
+    on_toggle: ToggleHandler,
+}
+
+impl RenderOnce for WinUiToggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fluent = Fluent2Tokens::for_appearance(self.theme.appearance);
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| WinUiToggleState::default());
+        let (hovered, pressed) = {
+            let s = state.read(cx);
+            (s.hovered, s.pressed)
+        };
+        let owner_view = window.current_view();
+        let thumb_end = if self.direction.is_rtl() {
+            !self.checked
+        } else {
+            self.checked
+        };
+
+        let (track_bg, track_border) = if self.checked {
+            let bg = if pressed {
+                darken(self.theme.accent.fill, 0.05)
+            } else if hovered {
+                self.theme.accent.fill_lit
+            } else {
+                self.theme.accent.fill
+            };
+            (bg, bg)
+        } else {
+            let bg = if pressed {
+                fluent.control_fill_tertiary
+            } else if hovered {
+                fluent.control_fill_secondary
+            } else {
+                gpui::transparent_black()
+            };
+            (bg, fluent.control_strong_stroke_default)
+        };
+
+        let (knob_w, knob_h) = if pressed {
+            (px(17.), px(14.))
+        } else if hovered {
+            (px(14.), px(14.))
+        } else {
+            (px(12.), px(12.))
+        };
+
+        let knob_bg = if self.checked {
+            gpui::white()
+        } else {
+            fluent.text_secondary
+        };
+
+        let hover_state = state.clone();
+        let down_state = state.clone();
+        let up_state = state.clone();
+        let up_out_state = state;
+        let checked = self.checked;
+        let on_toggle = self.on_toggle;
+
+        div()
+            .id(self.id)
+            .w(px(40.))
+            .h(px(20.))
+            .px(px(3.))
+            .rounded_full()
+            .bg(track_bg)
+            .border_1()
+            .border_color(track_border)
+            .flex()
+            .items_center()
+            .when(thumb_end, |el| el.justify_end())
+            .when(!thumb_end, |el| el.justify_start())
+            .cursor_pointer()
+            .on_hover(move |is_hovered, _, cx| {
+                hover_state.update(cx, |s, cx| {
+                    s.hovered = *is_hovered;
+                    cx.notify();
+                });
+                cx.notify(owner_view);
+            })
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                down_state.update(cx, |s, cx| {
+                    s.pressed = true;
+                    cx.notify();
+                });
+                cx.notify(owner_view);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                up_state.update(cx, |s, cx| {
+                    s.pressed = false;
+                    cx.notify();
+                });
+                cx.notify(owner_view);
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                up_out_state.update(cx, |s, cx| {
+                    s.pressed = false;
+                    cx.notify();
+                });
+                cx.notify(owner_view);
+            })
+            .on_click(move |_, window, cx| on_toggle(!checked, window, cx))
+            .child(div().w(knob_w).h(knob_h).rounded_full().bg(knob_bg))
+    }
 }
 
 pub fn switch(
@@ -158,112 +421,45 @@ pub fn switch(
     on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let theme = ctx.theme;
-    let dir = ctx.direction;
-    let is_rtl = dir.is_rtl();
+    let is_rtl = ctx.direction.is_rtl();
     let thumb_end = if is_rtl { !checked } else { checked };
 
     match ctx.platform {
-        VisualPlatform::MacOs => {
-            let track_w = if ctx.solarium_glass { px(44.) } else { px(38.) };
-            let track_h = if ctx.solarium_glass { px(24.) } else { px(22.) };
-            let track_bg = if checked {
-                theme.accent.fill
+        VisualPlatform::MacOs => Toggle::plain(&theme, id, checked)
+            .solarium(ctx.solarium_glass)
+            .size(if ctx.solarium_glass {
+                ToggleSize::Solarium
             } else {
-                theme.track_bg()
-            };
-
-            let thumb = if ctx.solarium_glass {
-                div()
-                    .w(px(24.))
-                    .h(px(18.))
-                    .rounded_full()
-                    .bg(match theme.appearance {
-                        Appearance::Light => rgba(0xFFFFFFEB),
-                        Appearance::Dark => rgba(0xFFFFFFD8),
-                    })
-                    .border_1()
-                    .border_color(rgba(0xFFFFFFEE))
-                    .shadow(vec![drop_shadow(rgba(0x0000002A).into(), 1., 4.)])
-                    .into_any_element()
-            } else {
-                div()
-                    .size(px(18.))
-                    .rounded_full()
-                    .bg(gpui::white())
-                    .shadow(vec![drop_shadow(rgba(0x0000002E).into(), 1., 2.)])
-                    .into_any_element()
-            };
-
-            div()
-                .id(id)
-                .w(track_w)
-                .h(track_h)
-                .px(px(2.))
-                .rounded_full()
-                .bg(track_bg)
-                .border_1()
-                .border_color(if checked {
-                    theme.accent.fill
-                } else {
-                    theme.border()
-                })
-                .flex()
-                .items_center()
-                .when(thumb_end, |el| el.justify_end())
-                .when(!thumb_end, |el| el.justify_start())
-                .cursor_pointer()
-                .on_click(move |_, window, cx| on_toggle(!checked, window, cx))
-                .child(thumb)
-                .into_any_element()
+                ToggleSize::Md
+            })
+            .dark(theme.appearance.is_dark())
+            .on_fill(theme.accent.fill)
+            .off_fill(theme.track_bg())
+            .on_change(move |next, window, cx| on_toggle(*next, window, cx))
+            .into_any_element(),
+        VisualPlatform::Windows => WinUiToggle {
+            id: id.into(),
+            checked,
+            theme,
+            direction: ctx.direction,
+            on_toggle: Rc::new(on_toggle),
         }
-        VisualPlatform::Windows => {
-            let group_name = SharedString::from("winui-switch");
-            let track_bg = if checked {
-                theme.accent.fill
-            } else {
-                gpui::transparent_black()
-            };
-            let track_border = if checked {
-                theme.accent.fill
-            } else {
-                theme.border_strong()
-            };
-            let thumb_bg = if checked {
-                gpui::white()
-            } else {
-                theme.text_muted()
-            };
-
-            div()
-                .id(id)
-                .group(group_name.clone())
-                .w(px(40.))
-                .h(px(20.))
-                .px(px(3.))
-                .rounded_full()
-                .bg(track_bg)
-                .border_1()
-                .border_color(track_border)
-                .flex()
-                .items_center()
-                .when(thumb_end, |el| el.justify_end())
-                .when(!thumb_end, |el| el.justify_start())
-                .cursor_pointer()
-                .on_click(move |_, window, cx| on_toggle(!checked, window, cx))
-                .child(
-                    div()
-                        .size(px(12.))
-                        .rounded_full()
-                        .bg(thumb_bg)
-                        .group_hover(group_name, |s| s.size(px(14.))),
-                )
-                .into_any_element()
-        }
+        .into_any_element(),
         VisualPlatform::Linux => {
             let track_bg = if checked {
                 theme.accent.fill
             } else {
                 theme.track_bg()
+            };
+            let hover_bg = if checked {
+                theme.accent.fill_lit
+            } else {
+                theme.control_hover_bg()
+            };
+            let active_bg = if checked {
+                darken(theme.accent.fill, 0.05)
+            } else {
+                darken(theme.track_bg(), 0.04)
             };
             div()
                 .id(id)
@@ -283,6 +479,8 @@ pub fn switch(
                 .when(thumb_end, |el| el.justify_end())
                 .when(!thumb_end, |el| el.justify_start())
                 .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(active_bg))
                 .on_click(move |_, window, cx| on_toggle(!checked, window, cx))
                 .child(
                     div()
@@ -290,10 +488,236 @@ pub fn switch(
                         .rounded_full()
                         .bg(gpui::white())
                         .border_1()
-                        .border_color(rgba(0x0000001C)),
+                        .border_color(rgba(0x0000001C))
+                        .shadow(vec![drop_shadow(rgba(0x0000002E).into(), 1., 2.)]),
                 )
                 .into_any_element()
         }
+    }
+}
+
+#[derive(Default)]
+struct DraggableSliderState {
+    dragging: bool,
+    hovered: bool,
+    track_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DraggableSliderKind {
+    Windows,
+    Linux,
+}
+
+#[derive(IntoElement)]
+struct DraggableSlider {
+    id: ElementId,
+    value: f32,
+    theme: Theme,
+    direction: LayoutDirection,
+    kind: DraggableSliderKind,
+    on_change: SliderChangeHandler,
+}
+
+fn slider_value_from_x(x: Pixels, bounds: Bounds<Pixels>, is_rtl: bool) -> f32 {
+    let width = f32::from(bounds.size.width).max(1.0);
+    let rel_x = (f32::from(x - bounds.origin.x) / width).clamp(0.0, 1.0);
+    if is_rtl { 1.0 - rel_x } else { rel_x }
+}
+
+impl RenderOnce for DraggableSlider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = self.theme;
+        let clamped = self.value.clamp(0.0, 1.0);
+        let is_rtl = self.direction.is_rtl();
+        let visual_ratio = if is_rtl { 1.0 - clamped } else { clamped };
+        let state =
+            window.use_keyed_state(self.id.clone(), cx, |_, _| DraggableSliderState::default());
+        let (dragging, hovered, track_bounds) = {
+            let s = state.read(cx);
+            (s.dragging, s.hovered, s.track_bounds.clone())
+        };
+        let owner_view = window.current_view();
+
+        let (track_h, track_bg, thumb): (Pixels, Hsla, AnyElement) = match self.kind {
+            DraggableSliderKind::Windows => {
+                let fluent = Fluent2Tokens::for_appearance(theme.appearance);
+                let inner_size = if dragging {
+                    px(8.)
+                } else if hovered {
+                    px(14.)
+                } else {
+                    px(10.)
+                };
+                let thumb = div()
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(fluent.slider_thumb_bg)
+                    .border_1()
+                    .border_color(fluent.control_stroke_default)
+                    .shadow(vec![
+                        fluent.elevation_shadow(),
+                        drop_shadow(rgba(0x00000028).into(), 1., 3.),
+                    ])
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(inner_size).rounded_full().bg(theme.accent.fill))
+                    .into_any_element();
+                (px(4.), fluent.control_strong_stroke_default, thumb)
+            }
+            DraggableSliderKind::Linux => {
+                let border = if dragging || hovered {
+                    theme.accent.fill
+                } else {
+                    theme.border_strong()
+                };
+                let thumb = div()
+                    .size(px(20.))
+                    .rounded_full()
+                    .bg(gpui::white())
+                    .border_1()
+                    .border_color(border)
+                    .shadow(vec![drop_shadow(rgba(0x00000026).into(), 1., 3.)])
+                    .into_any_element();
+                (px(6.), theme.track_bg(), thumb)
+            }
+        };
+
+        let capture_bounds = track_bounds.clone();
+        let down_bounds = track_bounds;
+        let down_state = state.clone();
+        let hover_state = state.clone();
+        let up_state = state.clone();
+        let up_out_state = state.clone();
+        let paint_state = state;
+
+        let down_on_change = self.on_change.clone();
+        let paint_on_change = self.on_change;
+
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .on_hover(move |is_hovered, _, cx| {
+                hover_state.update(cx, |s, cx| {
+                    s.hovered = *is_hovered;
+                    cx.notify();
+                });
+                cx.notify(owner_view);
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                down_state.update(cx, |s, cx| {
+                    s.dragging = true;
+                    cx.notify();
+                });
+                if let Some(bounds) = down_bounds.get() {
+                    let next = slider_value_from_x(event.position.x, bounds, is_rtl);
+                    down_on_change(next, window, cx);
+                }
+                cx.notify(owner_view);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                if up_state.read(cx).dragging {
+                    up_state.update(cx, |s, cx| {
+                        s.dragging = false;
+                        cx.notify();
+                    });
+                    cx.notify(owner_view);
+                }
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                if up_out_state.read(cx).dragging {
+                    up_out_state.update(cx, |s, cx| {
+                        s.dragging = false;
+                        cx.notify();
+                    });
+                    cx.notify(owner_view);
+                }
+            })
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        capture_bounds.set(Some(bounds));
+                        bounds
+                    },
+                    move |bounds, _, window, _cx| {
+                        if dragging {
+                            let move_state = paint_state.clone();
+                            let move_on_change = paint_on_change.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, window, cx| {
+                                    if phase != DispatchPhase::Capture
+                                        || !move_state.read(cx).dragging
+                                    {
+                                        return;
+                                    }
+                                    if event.pressed_button == Some(MouseButton::Left) {
+                                        let next =
+                                            slider_value_from_x(event.position.x, bounds, is_rtl);
+                                        move_on_change(next, window, cx);
+                                    } else {
+                                        move_state.update(cx, |s, cx| {
+                                            s.dragging = false;
+                                            cx.notify();
+                                        });
+                                    }
+                                    cx.notify(owner_view);
+                                },
+                            );
+
+                            let release_state = paint_state.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseUpEvent, phase, _window, cx| {
+                                    if phase == DispatchPhase::Capture
+                                        && event.button == MouseButton::Left
+                                        && release_state.read(cx).dragging
+                                    {
+                                        release_state.update(cx, |s, cx| {
+                                            s.dragging = false;
+                                            cx.notify();
+                                        });
+                                        cx.notify(owner_view);
+                                    }
+                                },
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(track_h)
+                    .rounded_full()
+                    .bg(track_bg)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .when(!is_rtl, |el| el.left_0())
+                            .when(is_rtl, |el| el.right_0())
+                            .w(gpui::relative(clamped))
+                            .rounded_full()
+                            .bg(theme.accent.fill),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui::relative(visual_ratio))
+                    .ml(px(-10.))
+                    .child(thumb),
+            )
     }
 }
 
@@ -304,122 +728,45 @@ pub fn slider(
     on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let theme = ctx.theme;
-    let clamped = value.clamp(0.0, 1.0);
-    let is_rtl = ctx.direction.is_rtl();
-    let visual_ratio = if is_rtl { 1.0 - clamped } else { clamped };
-    let track_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
-    let capture_bounds = track_bounds.clone();
 
-    let (thumb_w, thumb_h) = match ctx.platform {
-        VisualPlatform::MacOs if ctx.solarium_glass => (26.0_f32, 16.0_f32),
-        VisualPlatform::MacOs => (18.0_f32, 18.0_f32),
-        VisualPlatform::Windows => (20.0_f32, 20.0_f32),
-        VisualPlatform::Linux => (20.0_f32, 20.0_f32),
-    };
-
-    let thumb: AnyElement = match ctx.platform {
-        VisualPlatform::MacOs if ctx.solarium_glass => div()
-            .w(px(thumb_w))
-            .h(px(thumb_h))
-            .rounded_full()
-            .bg(match theme.appearance {
-                Appearance::Light => rgba(0xFFFFFFEB),
-                Appearance::Dark => rgba(0xFFFFFFD6),
-            })
-            .border_1()
-            .border_color(rgba(0xFFFFFFF2))
-            .shadow(vec![drop_shadow(rgba(0x0000002A).into(), 1., 4.)])
-            .into_any_element(),
-        VisualPlatform::MacOs => div()
-            .size(px(thumb_w))
-            .rounded_full()
-            .bg(gpui::white())
-            .border_1()
-            .border_color(rgba(0x00000022))
-            .shadow(vec![drop_shadow(rgba(0x00000028).into(), 1., 3.)])
-            .into_any_element(),
-        VisualPlatform::Windows => div()
-            .size(px(thumb_w))
-            .rounded_full()
-            .bg(match theme.appearance {
-                Appearance::Light => gpui::white(),
-                Appearance::Dark => rgb(0x454545).into(),
-            })
-            .border_1()
-            .border_color(theme.border_strong())
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(div().size(px(12.)).rounded_full().bg(theme.accent.fill))
-            .into_any_element(),
-        VisualPlatform::Linux => div()
-            .size(px(thumb_w))
-            .rounded_full()
-            .bg(gpui::white())
-            .border_1()
-            .border_color(theme.accent.fill)
-            .shadow(vec![drop_shadow(rgba(0x0000001E).into(), 1., 2.)])
-            .into_any_element(),
-    };
-
-    let fill_pct = gpui::relative(clamped);
-    let thumb_left = gpui::relative(visual_ratio);
-
-    div()
-        .id(id)
-        .relative()
-        .w_full()
-        .h(px(26.))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            let Some(bounds) = track_bounds.get() else {
-                return;
+    match ctx.platform {
+        VisualPlatform::MacOs => {
+            let mut s = Slider::simple(id, value)
+                .flex()
+                .row_height(px(26.))
+                .track(px(5.), theme.track_bg())
+                .fill(theme.accent.fill)
+                .dark(theme.appearance.is_dark())
+                .solarium(ctx.solarium_glass)
+                .on_change(move |next, window, cx| on_change(*next, window, cx));
+            s = if ctx.solarium_glass {
+                s.pill_thumb(px(24.), px(19.), gpui::white(), None)
+                    .thumb_shadow()
+            } else {
+                s.thumb(px(18.), gpui::white(), Some(rgba(0x00000022).into()))
+                    .thumb_shadow()
             };
-            let width = f32::from(bounds.size.width).max(1.0);
-            let rel_x = (f32::from(event.position.x - bounds.origin.x) / width).clamp(0.0, 1.0);
-            let next = if is_rtl { 1.0 - rel_x } else { rel_x };
-            on_change(next, window, cx);
-        })
-        .child(
-            canvas(
-                move |bounds, _, _| {
-                    capture_bounds.set(Some(bounds));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .h(px(4.))
-                .rounded_full()
-                .bg(theme.track_bg())
-                .overflow_hidden()
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .when(!is_rtl, |el| el.left_0())
-                        .when(is_rtl, |el| el.right_0())
-                        .w(fill_pct)
-                        .rounded_full()
-                        .bg(theme.accent.fill),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(thumb_left)
-                .ml(px(-thumb_w * 0.5))
-                .child(thumb),
-        )
-        .into_any_element()
+            s.into_any_element()
+        }
+        VisualPlatform::Windows => DraggableSlider {
+            id: id.into(),
+            value,
+            theme,
+            direction: ctx.direction,
+            kind: DraggableSliderKind::Windows,
+            on_change: Rc::new(on_change),
+        }
+        .into_any_element(),
+        VisualPlatform::Linux => DraggableSlider {
+            id: id.into(),
+            value,
+            theme,
+            direction: ctx.direction,
+            kind: DraggableSliderKind::Linux,
+            on_change: Rc::new(on_change),
+        }
+        .into_any_element(),
+    }
 }
 
 pub fn segmented_control(
@@ -434,113 +781,76 @@ pub fn segmented_control(
 
     match ctx.platform {
         VisualPlatform::MacOs => {
-            let outer_radius = if ctx.solarium_glass { px(999.) } else { px(8.) };
-            let inner_radius = if ctx.solarium_glass { px(999.) } else { px(6.) };
+            let items: Vec<SolariumSegmentItem> = options
+                .iter()
+                .map(|label| SolariumSegmentItem::label(*label))
+                .collect();
+            SolariumSegmentedControl::new(id_prefix, items, selected)
+                .sizing(SegmentSizing::FitContent)
+                .dark(theme.appearance.is_dark())
+                .active_color(theme.accent.fill)
+                .on_select(move |idx, window, cx| on_select(idx, window, cx))
+                .into_any_element()
+        }
+        VisualPlatform::Windows => {
+            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
             div()
                 .flex()
                 .flex_row_dir(dir)
-                .gap(px(2.))
+                .gap(px(4.))
                 .p(px(3.))
-                .rounded(outer_radius)
-                .bg(theme.track_bg())
+                .rounded(px(8.))
+                .bg(fluent.control_fill_default)
                 .border_1()
-                .border_color(theme.border())
+                .border_color(fluent.control_stroke_default)
                 .children(options.iter().enumerate().map(|(idx, label)| {
                     let is_selected = idx == selected;
                     let on_select = on_select.clone();
+                    let hover_bg = fluent.subtle_fill_secondary;
                     div()
                         .id((id_prefix, idx))
+                        .relative()
                         .px(px(12.))
-                        .h(px(26.))
-                        .rounded(inner_radius)
+                        .h(px(28.))
+                        .rounded(px(6.))
                         .flex()
+                        .flex_col()
                         .items_center()
+                        .justify_center()
                         .text_size(px(12.))
                         .font_weight(if is_selected {
                             FontWeight::SEMIBOLD
                         } else {
-                            FontWeight::MEDIUM
+                            FontWeight::NORMAL
                         })
                         .cursor_pointer()
-                        .when(is_selected, |el| {
-                            let bg = if ctx.solarium_glass {
-                                match theme.appearance {
-                                    Appearance::Light => rgba(0xFFFFFFEB).into(),
-                                    Appearance::Dark => rgba(0xFFFFFF2E).into(),
-                                }
-                            } else {
-                                theme.control_bg()
-                            };
-                            el.bg(bg)
-                                .border_1()
-                                .border_color(if ctx.solarium_glass {
-                                    rgba(0xFFFFFF88).into()
-                                } else {
-                                    theme.border()
-                                })
-                                .shadow(vec![drop_shadow(rgba(0x00000018).into(), 1., 3.)])
-                                .text_color(theme.text())
+                        .bg(if is_selected {
+                            fluent.control_fill_secondary
+                        } else {
+                            gpui::transparent_black()
                         })
-                        .when(!is_selected, |el| el.text_color(theme.text_muted()))
+                        .text_color(if is_selected {
+                            fluent.text_primary
+                        } else {
+                            fluent.text_secondary
+                        })
+                        .when(!is_selected, |el| el.hover(move |s| s.bg(hover_bg)))
                         .on_click(move |_, window, cx| on_select(idx, window, cx))
                         .child(*label)
+                        .when(is_selected, |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .h(px(3.))
+                                    .w(px(18.))
+                                    .rounded_full()
+                                    .bg(theme.accent.fill),
+                            )
+                        })
                 }))
                 .into_any_element()
         }
-        VisualPlatform::Windows => div()
-            .flex()
-            .flex_row_dir(dir)
-            .gap(px(4.))
-            .p(px(2.))
-            .rounded(px(4.))
-            .bg(theme.control_bg())
-            .border_1()
-            .border_color(theme.border())
-            .children(options.iter().enumerate().map(|(idx, label)| {
-                let is_selected = idx == selected;
-                let on_select = on_select.clone();
-                div()
-                    .id((id_prefix, idx))
-                    .relative()
-                    .px(px(12.))
-                    .h(px(28.))
-                    .rounded(px(3.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .font_weight(if is_selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .cursor_pointer()
-                    .bg(if is_selected {
-                        theme.control_hover_bg()
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .text_color(if is_selected {
-                        theme.text()
-                    } else {
-                        theme.text_muted()
-                    })
-                    .on_click(move |_, window, cx| on_select(idx, window, cx))
-                    .child(*label)
-                    .when(is_selected, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .h(px(3.))
-                                .w(px(18.))
-                                .rounded_full()
-                                .bg(theme.accent.fill),
-                        )
-                    })
-            }))
-            .into_any_element(),
         VisualPlatform::Linux => {
             let outer_radius = match ctx.linux_desktop {
                 LinuxDesktop::Cosmic => px(999.),
@@ -562,6 +872,7 @@ pub fn segmented_control(
                 .children(options.iter().enumerate().map(|(idx, label)| {
                     let is_selected = idx == selected;
                     let on_select = on_select.clone();
+                    let hover_bg = theme.control_hover_bg();
                     div()
                         .id((id_prefix, idx))
                         .px(px(12.))
@@ -592,6 +903,7 @@ pub fn segmented_control(
                         } else {
                             theme.text_muted()
                         })
+                        .when(!is_selected, |el| el.hover(move |s| s.bg(hover_bg)))
                         .on_click(move |_, window, cx| on_select(idx, window, cx))
                         .child(*label)
                 }))
@@ -602,26 +914,32 @@ pub fn segmented_control(
 
 pub fn card(ctx: &WidgetContext, content: impl IntoElement) -> AnyElement {
     let theme = ctx.theme;
-    let radius = match ctx.platform {
-        VisualPlatform::MacOs if ctx.solarium_glass => px(14.),
-        VisualPlatform::MacOs => px(10.),
-        VisualPlatform::Windows => px(8.),
-        VisualPlatform::Linux => px(12.),
-    };
-    let border = match ctx.platform {
-        VisualPlatform::MacOs if ctx.solarium_glass => match theme.appearance {
-            Appearance::Light => rgba(0xFFFFFFB8).into(),
-            Appearance::Dark => rgba(0xFFFFFF26).into(),
-        },
-        VisualPlatform::Linux => theme.border_strong(),
-        _ => theme.border(),
+    let (radius, bg, border) = match ctx.platform {
+        VisualPlatform::MacOs if ctx.solarium_glass => (
+            px(14.),
+            theme.card_bg(),
+            match theme.appearance {
+                Appearance::Light => rgba(0xFFFFFFB8).into(),
+                Appearance::Dark => rgba(0xFFFFFF26).into(),
+            },
+        ),
+        VisualPlatform::MacOs => (px(10.), theme.card_bg(), theme.border()),
+        VisualPlatform::Windows => {
+            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
+            (
+                px(12.),
+                fluent.card_bg_default,
+                fluent.control_stroke_default,
+            )
+        }
+        VisualPlatform::Linux => (px(12.), theme.card_bg(), theme.border_strong()),
     };
 
     div()
         .w_full()
         .p(px(14.))
         .rounded(radius)
-        .bg(theme.card_bg())
+        .bg(bg)
         .border_1()
         .border_color(border)
         .when(ctx.platform.is_macos() && ctx.solarium_glass, |el| {
@@ -675,7 +993,8 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
             )
             .into_any_element(),
         VisualPlatform::Windows => {
-            let hover_neutral = theme.control_hover_bg();
+            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
+            let hover_neutral = fluent.subtle_fill_secondary;
             div()
                 .flex()
                 .flex_row_dir(ctx.direction)
@@ -688,7 +1007,7 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
                         .items_center()
                         .justify_center()
                         .text_size(px(11.))
-                        .text_color(theme.text())
+                        .text_color(fluent.text_primary)
                         .hover(move |s| s.bg(hover_neutral))
                         .child("─"),
                 )
@@ -700,7 +1019,7 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
                         .items_center()
                         .justify_center()
                         .text_size(px(11.))
-                        .text_color(theme.text())
+                        .text_color(fluent.text_primary)
                         .hover(move |s| s.bg(hover_neutral))
                         .child("□"),
                 )
@@ -712,7 +1031,7 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
                         .items_center()
                         .justify_center()
                         .text_size(px(11.))
-                        .text_color(theme.text())
+                        .text_color(fluent.text_primary)
                         .hover(|s| s.bg(rgb(0xC42B1C)).text_color(gpui::white()))
                         .child("✕"),
                 )
@@ -799,6 +1118,7 @@ pub fn focus_ring_preview(label: &'static str, ctx: &WidgetContext) -> AnyElemen
             )
             .into_any_element(),
         VisualPlatform::Windows => {
+            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
             let outer_ring = match theme.appearance {
                 Appearance::Light => rgb(0x18181B),
                 Appearance::Dark => rgb(0xFFFFFF),
@@ -809,20 +1129,20 @@ pub fn focus_ring_preview(label: &'static str, ctx: &WidgetContext) -> AnyElemen
             };
             div()
                 .p(px(2.))
-                .rounded(px(6.))
+                .rounded(px(10.))
                 .bg(outer_ring)
                 .child(
-                    div().p(px(1.)).rounded(px(5.)).bg(inner_ring).child(
+                    div().p(px(1.)).rounded(px(9.)).bg(inner_ring).child(
                         div()
                             .px(px(14.))
-                            .h(px(28.))
-                            .rounded(px(4.))
-                            .bg(theme.control_bg())
+                            .h(px(30.))
+                            .rounded(px(8.))
+                            .bg(fluent.control_fill_default)
                             .flex()
                             .items_center()
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text())
+                            .text_color(fluent.text_primary)
                             .child(label),
                     ),
                 )
@@ -837,7 +1157,7 @@ pub fn focus_ring_preview(label: &'static str, ctx: &WidgetContext) -> AnyElemen
                 div()
                     .px(px(14.))
                     .h(px(28.))
-                    .rounded(px(7.))
+                    .rounded(px(8.))
                     .bg(theme.control_bg())
                     .flex()
                     .items_center()
@@ -847,5 +1167,32 @@ pub fn focus_ring_preview(label: &'static str, ctx: &WidgetContext) -> AnyElemen
                     .child(label),
             )
             .into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::size;
+
+    #[test]
+    fn slider_value_respects_ltr_and_rtl() {
+        let bounds = Bounds::new(point(px(100.), px(0.)), size(px(200.), px(26.)));
+        assert!((slider_value_from_x(px(150.), bounds, false) - 0.25).abs() < 1e-5);
+        assert!((slider_value_from_x(px(150.), bounds, true) - 0.75).abs() < 1e-5);
+        assert_eq!(slider_value_from_x(px(0.), bounds, false), 0.0);
+        assert_eq!(slider_value_from_x(px(500.), bounds, false), 1.0);
+    }
+
+    #[test]
+    fn fluent2_tokens_match_light_and_dark_specs() {
+        let light = Fluent2Tokens::for_appearance(Appearance::Light);
+        let dark = Fluent2Tokens::for_appearance(Appearance::Dark);
+        assert!(!light.dark);
+        assert!(dark.dark);
+        assert_eq!(light.control_fill_default, rgba(0xFFFFFFB3).into());
+        assert_eq!(dark.control_fill_default, rgba(0xFFFFFF0F).into());
+        assert_eq!(light.card_bg_default, rgba(0xFFFFFFB3).into());
+        assert_eq!(dark.card_bg_default, rgba(0xFFFFFF0D).into());
     }
 }

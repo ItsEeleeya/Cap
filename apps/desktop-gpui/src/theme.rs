@@ -1337,22 +1337,45 @@ pub fn raised_pill_shadow() -> Vec<BoxShadow> {
 
 /// The drop shadow under a slider knob.
 pub fn thumb_shadow() -> Vec<BoxShadow> {
-    vec![
-        BoxShadow {
-            color: gpui::hsla(0., 0., 0., 0.22),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(2.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-        BoxShadow {
-            color: gpui::hsla(0., 0., 0., 0.14),
-            offset: point(px(0.), px(3.)),
-            blur_radius: px(8.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-    ]
+    cap_ui::theme::thumb_shadow()
+}
+
+impl cap_ui::theme::ControlTheme for Theme {
+    fn is_dark(&self) -> bool {
+        Theme::is_dark(self)
+    }
+
+    fn toggle_off_fill(&self) -> Hsla {
+        Hsla::from(self.editor.ctl_active)
+    }
+
+    fn toggle_on_fill(&self) -> Hsla {
+        Hsla::from(self.editor.accent)
+    }
+
+    fn toggle_settings_on_fill(&self) -> Hsla {
+        rgb(Theme::SETTINGS_ACCENT).into()
+    }
+
+    fn toggle_glass_off_fill(&self) -> Hsla {
+        Theme::with_alpha(self.gray_12, 0.10)
+    }
+
+    fn toggle_disabled_off_fill(&self) -> Hsla {
+        Hsla::from(self.editor.ctl)
+    }
+
+    fn slider_track_fill(&self) -> Hsla {
+        Hsla::from(self.editor.track)
+    }
+
+    fn slider_accent_fill(&self) -> Hsla {
+        Hsla::from(self.editor.accent)
+    }
+
+    fn slider_disabled_fill(&self) -> Hsla {
+        Hsla::from(self.editor.text_3)
+    }
 }
 
 /// `color-mix(in srgb, b <t>, a)`: straight sRGB interpolation, which is what

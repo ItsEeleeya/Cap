@@ -1,4 +1,33 @@
+use std::borrow::Cow;
+use std::sync::OnceLock;
+
 use gpui::{App, Bounds, Global, Pixels, Point, Window};
+
+type IconLoader = fn(&str) -> Option<Cow<'static, [u8]>>;
+
+static ICON_LOADER: OnceLock<IconLoader> = OnceLock::new();
+
+pub fn register_icon_loader(loader: IconLoader) {
+    let _ = ICON_LOADER.set(loader);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn load_icon_bytes(path: &str) -> Option<Cow<'static, [u8]>> {
+    ICON_LOADER.get().and_then(|loader| loader(path))
+}
+
+pub(crate) fn sync_glass_lens(
+    window: &mut Window,
+    cx: &mut App,
+    enabled: bool,
+    params: GlassLensParams,
+) {
+    if enabled && params.progress > 0.02 {
+        let _ = paint_glass_lens(window, params, cx);
+    } else {
+        hide_glass_lens(window, params.lens_id, cx);
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -11,7 +40,6 @@ use macos as imp;
 use stub as imp;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub struct SpringPreset {
     pub id: &'static str,
     pub label: &'static str,
@@ -19,7 +47,6 @@ pub struct SpringPreset {
     pub bounce: f32,
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub const SPRING_PRESETS: &[SpringPreset] = &[
     SpringPreset {
         id: "stiff",
@@ -66,7 +93,6 @@ pub enum GlassEffectPreset {
 }
 
 impl GlassEffectPreset {
-    #[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
     pub const fn label(self) -> &'static str {
         match self {
             Self::MacOS => "macOS",
@@ -442,7 +468,6 @@ impl Default for GlassControlsTuning {
 }
 
 impl GlassControlsTuning {
-    #[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
     pub fn format_summary(&self) -> String {
         format!("{self:#?}")
     }
@@ -468,7 +493,6 @@ pub struct GlassLensParams {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub struct FloatingSegmentedItem {
     pub label: Option<gpui::SharedString>,
     pub icon_path: Option<gpui::SharedString>,
@@ -477,7 +501,6 @@ pub struct FloatingSegmentedItem {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub struct FloatingSegmentedParams {
     pub host_id: u64,
     pub show_native_body: bool,
@@ -511,12 +534,11 @@ pub struct FloatingSegmentedParams {
     pub glass_reflection: GlassReflection,
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub struct NativeFloatingSegmentedConfig {
     pub host_id: u64,
     pub bounds: Bounds<Pixels>,
-    pub layout: crate::ui::solarium_segmented::SegmentLayout,
-    pub orientation: crate::ui::solarium_segmented::SegmentedOrientation,
+    pub layout: crate::solarium_segmented::SegmentLayout,
+    pub orientation: crate::solarium_segmented::SegmentedOrientation,
     pub items: Vec<FloatingSegmentedItem>,
     pub disabled_mask: Vec<bool>,
     pub selected_index: usize,
@@ -533,7 +555,6 @@ pub struct NativeFloatingSegmentedConfig {
     pub on_select: Option<std::rc::Rc<dyn Fn(usize) + 'static>>,
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn paint_floating_segmented(
     window: &mut Window,
     params: FloatingSegmentedParams,
@@ -542,7 +563,6 @@ pub fn paint_floating_segmented(
     imp::paint_floating_segmented(window, params, cx)
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn sync_native_floating_segmented(
     window: &mut Window,
     config: NativeFloatingSegmentedConfig,
@@ -551,7 +571,6 @@ pub fn sync_native_floating_segmented(
     imp::sync_native_floating_segmented(window, config, cx)
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn hide_floating_segmented(window: &Window, host_id: u64, cx: &mut App) {
     imp::hide_floating_segmented(window, host_id, cx);
 }
@@ -560,12 +579,10 @@ pub fn is_solarium_os() -> bool {
     imp::is_solarium_os()
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn is_glass_lens_available() -> bool {
     imp::is_glass_lens_available()
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn is_floating_glass_available() -> bool {
     imp::is_floating_glass_available()
 }
@@ -582,7 +599,6 @@ pub fn hide_glass_lens(window: &Window, lens_id: u64, cx: &mut App) {
     imp::hide_glass_lens(window, lens_id, cx);
 }
 
-#[cfg_attr(not(feature = "solarium-controls-test"), allow(dead_code))]
 pub fn hide_all_lenses(window: &Window, cx: &mut App) {
     imp::hide_all_lenses(window, cx);
 }
