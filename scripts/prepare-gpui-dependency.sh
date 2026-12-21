@@ -8,6 +8,7 @@ patch_paths=(
 	"apps/desktop-gpui/patches/gpui-streaming-image.patch"
 	"apps/desktop-gpui/patches/gpui-continuous-corners.patch"
 	"apps/desktop-gpui/patches/gpui-filters.patch"
+	"apps/desktop-gpui/patches/gpui-rtl.patch"
 	"apps/desktop-gpui/patches/gpui-presents-with-transaction.patch"
 )
 patch_files=("${patch_paths[@]/#/$repo_root/}")

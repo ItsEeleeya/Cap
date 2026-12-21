@@ -1,9 +1,9 @@
 use std::sync::{
     OnceLock,
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
-use gpui::App;
+use gpui::{App, LayoutDirection};
 
 include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
@@ -11,9 +11,12 @@ pub const SETTING_KEY: &str = "uiLanguage";
 /// Wins over the setting and the system language, for example
 /// `CAP_GPUI_LOCALE=ja` (or `pseudo` in a debug build).
 pub const LOCALE_ENV: &str = "CAP_GPUI_LOCALE";
+pub const RTL_ENV: &str = "CAP_GPUI_RTL";
 const SYSTEM_SETTING: &str = "system";
 
 static CURRENT: AtomicU8 = AtomicU8::new(Locale::En as u8);
+static PREFERENCE_IS_SYSTEM: AtomicBool = AtomicBool::new(true);
+static DIRECTION_OVERRIDE: AtomicU8 = AtomicU8::new(0);
 
 fn index() -> usize {
     CURRENT.load(Ordering::Relaxed) as usize
@@ -66,7 +69,166 @@ impl Preference {
 /// Before the first lookup: `main` calls this ahead of the theme, menus and
 /// tray.
 pub fn init(setting: Option<&str>) {
-    set(resolve(Preference::from_setting(setting)));
+    let preference = Preference::from_setting(setting);
+    PREFERENCE_IS_SYSTEM.store(matches!(preference, Preference::System), Ordering::Relaxed);
+    set(resolve(preference));
+}
+
+pub fn parse_rtl_override(value: &str) -> Option<LayoutDirection> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" | "rtl" => Some(LayoutDirection::Rtl),
+        "0" | "false" | "no" | "off" | "ltr" => Some(LayoutDirection::Ltr),
+        _ => None,
+    }
+}
+
+pub fn is_rtl_tag(tag: &str) -> bool {
+    let tag = tag.split(['.', '@']).next().unwrap_or_default();
+    let mut subtags = tag.split(['-', '_']).filter(|subtag| !subtag.is_empty());
+    let Some(language) = subtags.next() else {
+        return false;
+    };
+
+    for subtag in subtags {
+        if subtag.len() == 4 && subtag.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            return matches!(
+                subtag.to_ascii_lowercase().as_str(),
+                "arab"
+                    | "hebr"
+                    | "syrc"
+                    | "thaa"
+                    | "nkoo"
+                    | "adlm"
+                    | "mend"
+                    | "rohg"
+                    | "samr"
+                    | "mand"
+            );
+        }
+    }
+
+    matches!(
+        language.to_ascii_lowercase().as_str(),
+        "ar" | "arc"
+            | "ckb"
+            | "dv"
+            | "fa"
+            | "he"
+            | "iw"
+            | "ji"
+            | "khw"
+            | "ks"
+            | "ps"
+            | "sd"
+            | "syr"
+            | "ug"
+            | "ur"
+            | "yi"
+    )
+}
+
+fn current_preference() -> Preference {
+    if PREFERENCE_IS_SYSTEM.load(Ordering::Relaxed) {
+        Preference::System
+    } else {
+        Preference::Fixed(current())
+    }
+}
+
+fn load_direction_override() -> Option<LayoutDirection> {
+    match DIRECTION_OVERRIDE.load(Ordering::Relaxed) {
+        1 => Some(LayoutDirection::Ltr),
+        2 => Some(LayoutDirection::Rtl),
+        _ => None,
+    }
+}
+
+fn store_direction_override(direction: Option<LayoutDirection>) {
+    let encoded = match direction {
+        None => 0,
+        Some(LayoutDirection::Ltr) => 1,
+        Some(LayoutDirection::Rtl) => 2,
+    };
+    DIRECTION_OVERRIDE.store(encoded, Ordering::Relaxed);
+}
+
+fn system_locales() -> &'static [String] {
+    static LOCALES: OnceLock<Vec<String>> = OnceLock::new();
+    LOCALES.get_or_init(|| sys_locale::get_locales().collect())
+}
+
+fn resolve_layout_direction(
+    env_rtl: Option<&str>,
+    runtime_override: Option<LayoutDirection>,
+    env_locale: Option<&str>,
+    preference: Preference,
+    system_locales: &[String],
+    platform_direction: LayoutDirection,
+) -> LayoutDirection {
+    if let Some(direction) = env_rtl.and_then(parse_rtl_override) {
+        return direction;
+    }
+    if let Some(direction) = runtime_override {
+        return direction;
+    }
+    if let Some(tag) = env_locale.filter(|tag| !tag.trim().is_empty()) {
+        return if is_rtl_tag(tag) {
+            LayoutDirection::Rtl
+        } else {
+            LayoutDirection::Ltr
+        };
+    }
+    match preference {
+        Preference::Fixed(locale) => {
+            if is_rtl_tag(locale.code()) {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            }
+        }
+        Preference::System => {
+            if platform_direction.is_rtl()
+                || system_locales.first().is_some_and(|tag| is_rtl_tag(tag))
+            {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            }
+        }
+    }
+}
+
+pub fn layout_direction(cx: &App) -> LayoutDirection {
+    let env_rtl = std::env::var(RTL_ENV).ok();
+    let env_locale = std::env::var(LOCALE_ENV).ok();
+    resolve_layout_direction(
+        env_rtl.as_deref(),
+        load_direction_override(),
+        env_locale.as_deref(),
+        current_preference(),
+        system_locales(),
+        cx.system_layout_direction(),
+    )
+}
+
+pub fn sync_layout_direction(cx: &mut App) {
+    let direction = layout_direction(cx);
+    if cx.layout_direction() != direction {
+        tracing::info!(?direction, "ui layout direction changed");
+        cx.set_layout_direction(direction);
+    }
+}
+
+pub fn toggle_layout_direction(cx: &mut App) -> LayoutDirection {
+    let next = if cx.layout_direction().is_rtl() {
+        LayoutDirection::Ltr
+    } else {
+        LayoutDirection::Rtl
+    };
+    store_direction_override(Some(next));
+    tracing::info!(?next, "toggled ui layout direction");
+    cx.set_layout_direction(next);
+    next
 }
 
 pub fn resolve(preference: Preference) -> Locale {
@@ -138,15 +300,19 @@ fn set(locale: Locale) {
 /// the next frame; the menu bar and the tray hold their strings natively, so
 /// they are rebuilt, and every window is redrawn past its view caches.
 pub fn apply(preference: Preference, cx: &mut App) {
+    PREFERENCE_IS_SYSTEM.store(matches!(preference, Preference::System), Ordering::Relaxed);
     let locale = resolve(preference);
-    if locale == current() {
-        return;
+    let locale_changed = locale != current();
+    if locale_changed {
+        set(locale);
+        tracing::info!(locale = locale.code(), "ui language changed");
+        crate::menus::refresh(cx);
+        crate::tray::refresh_menu(cx);
     }
-    set(locale);
-    tracing::info!(locale = locale.code(), "ui language changed");
-    crate::menus::refresh(cx);
-    crate::tray::refresh_menu(cx);
-    cx.refresh_windows();
+    sync_layout_direction(cx);
+    if locale_changed {
+        cx.refresh_windows();
+    }
 }
 
 pub mod messages;

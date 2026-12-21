@@ -1,0 +1,2092 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 9f6078e..6593e41 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -106,7 +106,7 @@ log = { version = "0.4", default-features = false, features = ["std"] }
+ mach2 = "0.8"
+ notify-rust = "4"
+ objc2 = "0.6"
+-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
++objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSUserInterfaceLayout", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+ objc2-core-foundation = { version = "=0.3.2", default-features = false }
+ objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["CGDirectDisplay"] }
+ objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont", "CTFontDescriptor"] }
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index 7e0b521..1ec3572 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -1072,6 +1072,7 @@ pub struct App {
+     pub(crate) mode: GpuiMode,
+     pub(crate) cursor_hide_mode: CursorHideMode,
+     reduce_motion: bool,
++    layout_direction: crate::LayoutDirection,
+     /// Origin of the shared clock that phase-locks synced repeating animations.
+     pub(crate) synced_animation_epoch: Instant,
+     power_mode: PowerMode,
+@@ -1194,6 +1195,7 @@ impl App {
+                 quitting: false,
+                 cursor_hide_mode: CursorHideMode::default(),
+                 reduce_motion: false,
++                layout_direction: crate::LayoutDirection::default(),
+                 synced_animation_epoch,
+                 power_mode,
+                 accessibility_force_disabled: false,
+@@ -1545,6 +1547,28 @@ impl App {
+         }
+     }
+ 
++    pub fn system_layout_direction(&self) -> crate::LayoutDirection {
++        self.platform.layout_direction()
++    }
++
++    pub fn layout_direction(&self) -> crate::LayoutDirection {
++        self.layout_direction
++    }
++
++    pub fn set_layout_direction(&mut self, direction: crate::LayoutDirection) {
++        if self.layout_direction == direction {
++            return;
++        }
++        self.layout_direction = direction;
++        self.defer(|cx| {
++            let direction = cx.layout_direction;
++            for window in cx.windows.values_mut().flatten() {
++                window.sync_inherited_layout_direction(direction);
++            }
++            cx.refresh_windows();
++        });
++    }
++
+     /// Schedules all windows in the application to be redrawn. This can be called
+     /// multiple times in an update cycle and still result in a single redraw.
+     pub fn refresh_windows(&mut self) {
+diff --git a/crates/gpui/src/elements/div.rs b/crates/gpui/src/elements/div.rs
+index 008bbe5..5816218 100644
+--- a/crates/gpui/src/elements/div.rs
++++ b/crates/gpui/src/elements/div.rs
+@@ -221,13 +221,15 @@ impl Element for Div {
+                 window,
+                 cx,
+                 |style, window, cx| {
+-                    window.with_text_style(style.text_style().cloned(), |window| {
+-                        child_layout_ids = self
+-                            .children
+-                            .iter_mut()
+-                            .map(|child| child.request_layout(window, cx))
+-                            .collect::<SmallVec<_>>();
+-                        window.request_layout(style, child_layout_ids.iter().copied(), cx)
++                    window.with_layout_direction(style.direction, |window| {
++                        window.with_text_style(style.text_style().cloned(), |window| {
++                            child_layout_ids = self
++                                .children
++                                .iter_mut()
++                                .map(|child| child.request_layout(window, cx))
++                                .collect::<SmallVec<_>>();
++                            window.request_layout(style, child_layout_ids.iter().copied(), cx)
++                        })
+                     })
+                 },
+             )
+diff --git a/crates/gpui/src/elements/interactivity.rs b/crates/gpui/src/elements/interactivity.rs
+index 37fdc95..a8144c6 100644
+--- a/crates/gpui/src/elements/interactivity.rs
++++ b/crates/gpui/src/elements/interactivity.rs
+@@ -2126,37 +2126,43 @@ impl Interactivity {
+                     }
+                 }
+ 
+-                window.with_text_style(style.text_style().cloned(), |window| {
+-                    window.with_content_mask(
+-                        style.overflow_mask(bounds, window.rem_size()),
+-                        |window| {
+-                            let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+-                            } else {
+-                                None
+-                            };
++                window.with_layout_direction(style.direction, |window| {
++                    window.with_text_style(style.text_style().cloned(), |window| {
++                        window.with_content_mask(
++                            style.overflow_mask(bounds, window.rem_size()),
++                            |window| {
++                                let hitbox = if self.should_insert_hitbox(&style, window, cx) {
++                                    Some(window.insert_hitbox(bounds, self.hitbox_behavior))
++                                } else {
++                                    None
++                                };
+ 
+-                            // Window prepaint checks whether the active tooltip is still hovered
+-                            // after this, so it needs the bounds from this frame rather than the
+-                            // ones from when the tooltip was scheduled.
+-                            if self.tooltip_builder.is_some()
+-                                && let Some(hitbox) = hitbox.as_ref()
+-                                && let Some(element_state) = element_state.as_mut()
+-                            {
+-                                element_state
+-                                    .tooltip_source_bounds
+-                                    .get_or_insert_with(Default::default)
+-                                    .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
+-                            }
++                                // Window prepaint checks whether the active tooltip is still hovered
++                                // after this, so it needs the bounds from this frame rather than the
++                                // ones from when the tooltip was scheduled.
++                                if self.tooltip_builder.is_some()
++                                    && let Some(hitbox) = hitbox.as_ref()
++                                    && let Some(element_state) = element_state.as_mut()
++                                {
++                                    element_state
++                                        .tooltip_source_bounds
++                                        .get_or_insert_with(Default::default)
++                                        .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
++                                }
+ 
+-                            let scroll_offset =
+-                                self.clamp_scroll_position(bounds, content_size, &style, window);
+-                            let result = window.with_element_opacity(style.opacity, |window| {
+-                                f(&style, scroll_offset, hitbox, window, cx)
+-                            });
+-                            (result, element_state)
+-                        },
+-                    )
++                                let scroll_offset = self.clamp_scroll_position(
++                                    bounds,
++                                    content_size,
++                                    &style,
++                                    window,
++                                );
++                                let result = window.with_element_opacity(style.opacity, |window| {
++                                    f(&style, scroll_offset, hitbox, window, cx)
++                                });
++                                (result, element_state)
++                            },
++                        )
++                    })
+                 })
+             },
+         )
+@@ -2326,83 +2332,97 @@ impl Interactivity {
+ 
+                 window.with_element_opacity(style.opacity, |window| {
+                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
+-                        window.with_text_style(style.text_style().cloned(), |window| {
+-                            window.with_content_mask(
+-                                style.overflow_mask(bounds, window.rem_size()),
+-                                |window| {
+-                                    let focus_handle = self.tracked_focus_handle.clone();
+-                                    let paint = |window: &mut Window| {
+-                                        if let Some(hitbox) = hitbox {
+-                                            #[cfg(debug_assertions)]
+-                                            self.paint_debug_info(
+-                                                global_id, hitbox, &style, window, cx,
+-                                            );
+-
+-                                            if cx.has_active_drag() {
+-                                                if let Some(mouse_cursor) =
+-                                                    cx.active_drag_cursor_style()
+-                                                {
+-                                                    window.set_window_cursor_style(mouse_cursor);
++                        window.with_layout_direction(style.direction, |window| {
++                            window.with_text_style(style.text_style().cloned(), |window| {
++                                window.with_content_mask(
++                                    style.overflow_mask(bounds, window.rem_size()),
++                                    |window| {
++                                        let focus_handle = self.tracked_focus_handle.clone();
++                                        let paint = |window: &mut Window| {
++                                            if let Some(hitbox) = hitbox {
++                                                #[cfg(debug_assertions)]
++                                                self.paint_debug_info(
++                                                    global_id, hitbox, &style, window, cx,
++                                                );
++
++                                                if cx.has_active_drag() {
++                                                    if let Some(mouse_cursor) =
++                                                        cx.active_drag_cursor_style()
++                                                    {
++                                                        window
++                                                            .set_window_cursor_style(mouse_cursor);
++                                                    }
++                                                } else {
++                                                    if let Some(mouse_cursor) = style.mouse_cursor {
++                                                        window
++                                                            .set_cursor_style(mouse_cursor, hitbox);
++                                                    }
+                                                 }
+-                                            } else {
+-                                                if let Some(mouse_cursor) = style.mouse_cursor {
+-                                                    window.set_cursor_style(mouse_cursor, hitbox);
++
++                                                if let Some(group) = self.group.clone() {
++                                                    GroupHitboxes::push(group, hitbox.id, cx);
+                                                 }
+-                                            }
+ 
+-                                            if let Some(group) = self.group.clone() {
+-                                                GroupHitboxes::push(group, hitbox.id, cx);
+-                                            }
++                                                if let Some(area) = self.window_control {
++                                                    window.insert_window_control_hitbox(
++                                                        area, hitbox.id,
++                                                    );
++                                                }
+ 
+-                                            if let Some(area) = self.window_control {
+-                                                window
+-                                                    .insert_window_control_hitbox(area, hitbox.id);
++                                                self.paint_mouse_listeners(
++                                                    hitbox,
++                                                    element_state.as_mut(),
++                                                    window,
++                                                    cx,
++                                                );
++                                                self.paint_scroll_listener(
++                                                    hitbox, &style, window, cx,
++                                                );
+                                             }
+ 
+-                                            self.paint_mouse_listeners(
+-                                                hitbox,
+-                                                element_state.as_mut(),
+-                                                window,
+-                                                cx,
+-                                            );
+-                                            self.paint_scroll_listener(hitbox, &style, window, cx);
+-                                        }
+-
+-                                        self.paint_keyboard_listeners(window, cx);
+-
+-                                        if window.a11y.is_active() {
+-                                            if let Some(global_id) = global_id {
+-                                                if !self.a11y_action_listeners.is_empty() {
+-                                                    let node_id = global_id.accesskit_node_id();
+-                                                    for (action, listener) in
+-                                                        self.a11y_action_listeners.drain(..)
+-                                                    {
+-                                                        window.on_a11y_action(
+-                                                            node_id, action, listener,
+-                                                        );
++                                            self.paint_keyboard_listeners(window, cx);
++
++                                            if window.a11y.is_active() {
++                                                if let Some(global_id) = global_id {
++                                                    if !self.a11y_action_listeners.is_empty() {
++                                                        let node_id = global_id.accesskit_node_id();
++                                                        for (action, listener) in
++                                                            self.a11y_action_listeners.drain(..)
++                                                        {
++                                                            window.on_a11y_action(
++                                                                node_id, action, listener,
++                                                            );
++                                                        }
+                                                     }
+                                                 }
+                                             }
+-                                        }
+ 
+-                                        f(&style, window, cx);
+-
+-                                        if let Some(_hitbox) = hitbox {
+-                                            #[cfg(any(feature = "inspector", debug_assertions))]
+-                                            window.insert_inspector_hitbox(
+-                                                _hitbox.id,
+-                                                _inspector_id,
+-                                                cx,
+-                                            );
+-
+-                                            if let Some(group) = self.group.as_ref() {
+-                                                GroupHitboxes::pop(group, cx);
++                                            f(&style, window, cx);
++
++                                            if let Some(_hitbox) = hitbox {
++                                                #[cfg(any(
++                                                    feature = "inspector",
++                                                    debug_assertions
++                                                ))]
++                                                window.insert_inspector_hitbox(
++                                                    _hitbox.id,
++                                                    _inspector_id,
++                                                    cx,
++                                                );
++
++                                                if let Some(group) = self.group.as_ref() {
++                                                    GroupHitboxes::pop(group, cx);
++                                                }
+                                             }
+-                                        }
+-                                    };
+-                                    window.with_element_tab_group(tab_group, focus_handle, paint)
+-                                },
+-                            );
++                                        };
++                                        window.with_element_tab_group(
++                                            tab_group,
++                                            focus_handle,
++                                            paint,
++                                        )
++                                    },
++                                );
++                            });
+                         });
+                     });
+                 });
+diff --git a/crates/gpui/src/elements/list.rs b/crates/gpui/src/elements/list.rs
+index 99cac55..2b3464a 100644
+--- a/crates/gpui/src/elements/list.rs
++++ b/crates/gpui/src/elements/list.rs
+@@ -1514,63 +1514,66 @@ impl Element for List {
+                 let mut style = Style::default();
+                 style.overflow.y = Overflow::Scroll;
+                 style.refine(&self.style);
+-                window.with_text_style(style.text_style().cloned(), |window| {
+-                    let state = self.state.0.borrow();
++                window.with_layout_direction(style.direction, |window| {
++                    window.with_text_style(style.text_style().cloned(), |window| {
++                        let state = self.state.0.borrow();
+ 
+-                    let available_height = if let Some(last_bounds) = state.last_layout_bounds {
+-                        last_bounds.size.height
+-                    } else {
+-                        // If we don't have the last layout bounds (first render),
+-                        // we might just use the overdraw value as the available height to layout enough items.
+-                        state.overdraw
+-                    };
+-                    let padding = content_insets(
+-                        &style,
+-                        state.last_layout_bounds.unwrap_or_default().size,
+-                        window.rem_size(),
+-                    );
+-
+-                    let layout_response = state.layout_items(
+-                        None,
+-                        available_height,
+-                        &padding,
+-                        &mut self.render_item,
+-                        window,
+-                        cx,
+-                    );
+-                    let max_element_width = layout_response.max_item_width;
+-
+-                    let total_height = layout_response.items.summary().height;
+-
+-                    window.request_keyed_measured_layout(
+-                        style,
+-                        (max_element_width, total_height),
+-                        move |known_dimensions, available_space, _window, _cx| {
+-                            let width =
+-                                known_dimensions
++                        let available_height = if let Some(last_bounds) = state.last_layout_bounds {
++                            last_bounds.size.height
++                        } else {
++                            // If we don't have the last layout bounds (first render),
++                            // we might just use the overdraw value as the available height to layout enough items.
++                            state.overdraw
++                        };
++                        let padding = content_insets(
++                            &style,
++                            state.last_layout_bounds.unwrap_or_default().size,
++                            window.rem_size(),
++                        );
++
++                        let layout_response = state.layout_items(
++                            None,
++                            available_height,
++                            &padding,
++                            &mut self.render_item,
++                            window,
++                            cx,
++                        );
++                        let max_element_width = layout_response.max_item_width;
++
++                        let total_height = layout_response.items.summary().height;
++
++                        window.request_keyed_measured_layout(
++                            style,
++                            (max_element_width, total_height),
++                            move |known_dimensions, available_space, _window, _cx| {
++                                let width = known_dimensions.width.unwrap_or(match available_space
+                                     .width
+-                                    .unwrap_or(match available_space.width {
+-                                        AvailableSpace::Definite(x) => x,
+-                                        AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+-                                            max_element_width
+-                                        }
+-                                    });
+-                            let height = match available_space.height {
+-                                AvailableSpace::Definite(height) => total_height.min(height),
+-                                AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+-                                    total_height
+-                                }
+-                            };
+-                            size(width, height)
+-                        },
+-                    )
++                                {
++                                    AvailableSpace::Definite(x) => x,
++                                    AvailableSpace::MinContent | AvailableSpace::MaxContent => {
++                                        max_element_width
++                                    }
++                                });
++                                let height = match available_space.height {
++                                    AvailableSpace::Definite(height) => total_height.min(height),
++                                    AvailableSpace::MinContent | AvailableSpace::MaxContent => {
++                                        total_height
++                                    }
++                                };
++                                size(width, height)
++                            },
++                        )
++                    })
+                 })
+             }
+             ListSizingBehavior::Auto => {
+                 let mut style = Style::default();
+                 style.refine(&self.style);
+-                window.with_text_style(style.text_style().cloned(), |window| {
+-                    window.request_layout(style, None, cx)
++                window.with_layout_direction(style.direction, |window| {
++                    window.with_text_style(style.text_style().cloned(), |window| {
++                        window.request_layout(style, None, cx)
++                    })
+                 })
+             }
+         };
+diff --git a/crates/gpui/src/elements/uniform_list.rs b/crates/gpui/src/elements/uniform_list.rs
+index 48bc351..cd314a5 100644
+--- a/crates/gpui/src/elements/uniform_list.rs
++++ b/crates/gpui/src/elements/uniform_list.rs
+@@ -282,36 +282,43 @@ impl Element for UniformList {
+             cx,
+             |style, window, cx| match self.sizing_behavior {
+                 ListSizingBehavior::Infer => {
+-                    window.with_text_style(style.text_style().cloned(), |window| {
+-                        window.request_keyed_measured_layout(
+-                            style,
+-                            (item_size, max_items),
+-                            move |known_dimensions, available_space, _window, _cx| {
+-                                let desired_height =
+-                                    Pixels::from(PrecisePixels::from(item_size.height) * max_items);
+-                                let width = known_dimensions.width.unwrap_or(match available_space
+-                                    .width
+-                                {
+-                                    AvailableSpace::Definite(x) => x,
+-                                    AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+-                                        item_size.width
+-                                    }
+-                                });
+-                                let height = match available_space.height {
+-                                    AvailableSpace::Definite(height) => desired_height.min(height),
+-                                    AvailableSpace::MinContent | AvailableSpace::MaxContent => {
+-                                        desired_height
+-                                    }
+-                                };
+-                                size(width, height)
+-                            },
+-                        )
++                    window.with_layout_direction(style.direction, |window| {
++                        window.with_text_style(style.text_style().cloned(), |window| {
++                            window.request_keyed_measured_layout(
++                                style,
++                                (item_size, max_items),
++                                move |known_dimensions, available_space, _window, _cx| {
++                                    let desired_height = Pixels::from(
++                                        PrecisePixels::from(item_size.height) * max_items,
++                                    );
++                                    let width = known_dimensions.width.unwrap_or(
++                                        match available_space.width {
++                                            AvailableSpace::Definite(x) => x,
++                                            AvailableSpace::MinContent
++                                            | AvailableSpace::MaxContent => item_size.width,
++                                        },
++                                    );
++                                    let height = match available_space.height {
++                                        AvailableSpace::Definite(height) => {
++                                            desired_height.min(height)
++                                        }
++                                        AvailableSpace::MinContent | AvailableSpace::MaxContent => {
++                                            desired_height
++                                        }
++                                    };
++                                    size(width, height)
++                                },
++                            )
++                        })
++                    })
++                }
++                ListSizingBehavior::Auto => {
++                    window.with_layout_direction(style.direction, |window| {
++                        window.with_text_style(style.text_style().cloned(), |window| {
++                            window.request_layout(style, None, cx)
++                        })
+                     })
+                 }
+-                ListSizingBehavior::Auto => window
+-                    .with_text_style(style.text_style().cloned(), |window| {
+-                        window.request_layout(style, None, cx)
+-                    }),
+             },
+         );
+ 
+diff --git a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+index e6f638d..7196beb 100644
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -286,8 +286,8 @@ pub use scene::{
+     FILTER_MODE_VARIABLE_SEPARABLE, FilterColorMatrix, FilterDownsample, FilterEdge,
+     FilterGradientStop, FilterKind, HitboxId, LayerFilter, LayerFilterSpec,
+     MAX_FILTER_GRADIENT_STOPS, MonochromeSprite, NativeViewId, PaddedBool32, PaintNativeView,
+-    PaintSurface, PaintedPath, PathPaint, PolychromeSprite, Primitive, PrimitiveBatch, Quad,
+-    Scene, Shadow, SpriteAnimationId, SubpixelSprite, Underline, VariableBlurMode, quad_depth,
++    PaintSurface, PaintedPath, PathPaint, PolychromeSprite, Primitive, PrimitiveBatch, Quad, Scene,
++    Shadow, SpriteAnimationId, SubpixelSprite, Underline, VariableBlurMode, quad_depth,
+     quad_depth_scale, resolve_filter_downsample,
+ };
+ pub use shared_uri::SharedUri;
+@@ -295,11 +295,18 @@ pub use spring::{
+     AnimationPhase, Interpolate, SpringAnimation, SpringConfig, SpringPlayback, SpringState,
+     SpringTarget, sampled_easing,
+ };
++pub use streaming_image::{StreamFrame, StreamingImage, StreamingImageFormat, StreamingImageId};
+ pub use style::{
+     AlignContent, AlignItems, AlignSelf, BoxShadow, Display, Fill, FlexDirection, FlexWrap,
+     GridTemplate, GridTemplateMinSize, GridTemplateRefinement, HighlightStyle, JustifyContent,
+-    JustifyItems, JustifySelf, ObjectFit, Overflow, Position, Style, StyleRefinement, TextOverflow,
+-    TextStyle, TextStyleRefinement, Visibility, WhiteSpace, combine_highlights,
++    JustifyItems, JustifySelf, LayoutDirection, ObjectFit, Overflow, Position, Style,
++    StyleRefinement, TextOverflow, TextStyle, TextStyleRefinement, Visibility, WhiteSpace,
++    combine_highlights,
++};
++#[cfg(feature = "continuous-corners")]
++pub use style::{
++    CornerCurve, default_corner_curve, default_corner_smoothing, set_default_corner_curve,
++    set_default_corner_smoothing,
+ };
+ #[cfg(all(any(feature = "inspector", debug_assertions), not(rust_analyzer)))]
+ pub use styled::styled_reflection;
+@@ -333,15 +340,7 @@ pub use view::ViewElement;
+ pub use view::{AnyView, AnyWeakView, EmptyView, View};
+ #[cfg(debug_assertions)]
+ pub use window::DebugBelow;
+-#[cfg(feature = "continuous-corners")]
+-pub use style::{
+-    CornerCurve, default_corner_curve, default_corner_smoothing, set_default_corner_curve,
+-    set_default_corner_smoothing,
+-};
+ pub use window::MirroredText;
+-pub use streaming_image::{
+-    StreamFrame, StreamingImage, StreamingImageFormat, StreamingImageId,
+-};
+ pub use window::{
+     A11ySubtreeBuilder, AnyWindowHandle, ArenaClearNeeded, DEFAULT_ADDITIONAL_WINDOW_SIZE,
+     DEFAULT_WINDOW_SIZE, DismissEvent, DispatchEventResult, DispatchPhase, ElementId,
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index f611548..cf351d1 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -23,10 +23,10 @@ use crate::{
+     Action, AnyWindowHandle, App, AsyncWindowContext, AtlasTextureId, AtlasTextureKind, AtlasTile,
+     BackgroundExecutor, Bounds, Corners, DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult,
+     Edges, ExternalDragPayload, Font, FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId,
+-    GpuSpecs, Hsla, Image, Keymap, LineLayout, MissingGlyphSink, Pixels, PlatformGestures,
+-    PlatformInput, Point, Priority, RenderGlyphParams, RenderImageParams, RenderSvgParams, Scene,
+-    ShapedGlyph, ShapedRun, SharedString, Size, SystemWindowTab, Task, TileId, Window,
+-    WindowControlArea, point, px, size,
++    GpuSpecs, Hsla, Image, Keymap, LayoutDirection, LineLayout, MissingGlyphSink, Pixels,
++    PlatformGestures, PlatformInput, Point, Priority, RenderGlyphParams, RenderImageParams,
++    RenderSvgParams, Scene, ShapedGlyph, ShapedRun, SharedString, Size, SystemWindowTab, Task,
++    TileId, Window, WindowControlArea, point, px, size,
+ };
+ #[cfg(test)]
+ use anyhow::Context as _;
+@@ -407,6 +407,10 @@ pub trait Platform: 'static {
+     /// Returns the appearance of the application's windows.
+     fn window_appearance(&self) -> WindowAppearance;
+ 
++    fn layout_direction(&self) -> LayoutDirection {
++        LayoutDirection::Ltr
++    }
++
+     /// Overrides the appearance (light/dark) applied to the app's windows, independent
+     /// of the OS-wide setting. Pass `None` to clear the override and follow the system
+     /// again. The override is reflected by [`Platform::window_appearance`].
+@@ -1381,6 +1385,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn is_hovered(&self) -> bool;
+     fn background_appearance(&self) -> WindowBackgroundAppearance;
+     fn set_title(&mut self, title: &str);
++    fn set_layout_direction(&self, _direction: LayoutDirection) {}
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+     fn minimize(&self);
+     fn zoom(&self);
+@@ -2252,7 +2257,9 @@ impl AtlasBackend for HeadlessAtlasBackend {
+         let tile_id = self.next_id;
+         let bytes_per_pixel = match kind {
+             AtlasTextureKind::Monochrome => 1,
+-            AtlasTextureKind::Polychrome | AtlasTextureKind::Subpixel | AtlasTextureKind::Stream => 4,
++            AtlasTextureKind::Polychrome
++            | AtlasTextureKind::Subpixel
++            | AtlasTextureKind::Stream => 4,
+         };
+         let bytes = (size.width.0.max(0) as usize)
+             .saturating_mul(size.height.0.max(0) as usize)
+@@ -3037,6 +3044,8 @@ pub struct WindowOptions {
+ 
+     /// Whether to render the window using the Display P3 color space on macOS.
+     pub use_display_p3: bool,
++
++    pub layout_direction: Option<LayoutDirection>,
+ }
+ 
+ /// The variables that can be configured when creating a new window
+@@ -3113,6 +3122,9 @@ pub struct WindowParams {
+ 
+     #[cfg(target_os = "macos")]
+     pub use_display_p3: bool,
++
++    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
++    pub layout_direction: LayoutDirection,
+ }
+ 
+ /// Represents the status of how a window should be opened.
+@@ -3182,6 +3194,7 @@ impl Default for WindowOptions {
+             window_decorations: None,
+             tabbing_identifier: None,
+             use_display_p3: false,
++            layout_direction: None,
+         }
+     }
+ }
+diff --git a/crates/gpui/src/platform/test/window.rs b/crates/gpui/src/platform/test/window.rs
+index cb9bc07..dc3163c 100644
+--- a/crates/gpui/src/platform/test/window.rs
++++ b/crates/gpui/src/platform/test/window.rs
+@@ -1,10 +1,10 @@
+ use crate::{
+     AnyWindowHandle, Bounds, Decorations, DevicePixels, DispatchEventResult, DisplayId,
+-    DrawOutcome, GpuSpecs, HeadlessAtlas, KeyDownEvent, NativeViewId, Pixels, Platform,
+-    PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler,
+-    PlatformWindow, Point, PromptButton, RequestFrameOptions, Scene, Size, TextInputConfiguration,
+-    TextInputStateChange, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+-    WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
++    DrawOutcome, GpuSpecs, HeadlessAtlas, KeyDownEvent, LayoutDirection, NativeViewId, Pixels,
++    Platform, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput,
++    PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions, Scene, Size,
++    TextInputConfiguration, TextInputStateChange, WindowAppearance, WindowBackgroundAppearance,
++    WindowBounds, WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+     platform::test::{TestDisplay, TestPlatform},
+ };
+ use gpui_util::ResultExt as _;
+@@ -22,6 +22,7 @@ pub(crate) struct TestWindowState {
+     pub(crate) handle: AnyWindowHandle,
+     display: Rc<dyn PlatformDisplay>,
+     pub(crate) title: Option<String>,
++    pub(crate) layout_direction: LayoutDirection,
+     pub(crate) edited: bool,
+     pub(crate) document_path: Option<std::path::PathBuf>,
+     pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
+@@ -127,6 +128,7 @@ impl TestWindow {
+             sprite_atlas,
+             renderer,
+             title: Default::default(),
++            layout_direction: params.layout_direction,
+             edited: false,
+             document_path: None,
+             previewed_file: None,
+@@ -637,6 +639,10 @@ impl PlatformWindow for TestWindow {
+         self.0.lock().title = Some(title.to_owned());
+     }
+ 
++    fn set_layout_direction(&self, direction: LayoutDirection) {
++        self.0.lock().layout_direction = direction;
++    }
++
+     fn set_app_id(&mut self, _app_id: &str) {}
+ 
+     fn set_background_appearance(&self, _background: WindowBackgroundAppearance) {}
+diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
+index 0fa6fbb..a121ae8 100644
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -228,6 +228,8 @@ pub struct Style {
+     /// What layout strategy should be used?
+     pub display: Display,
+ 
++    pub direction: Option<LayoutDirection>,
++
+     /// Should the element be painted on screen?
+     pub visibility: Visibility,
+ 
+@@ -741,6 +743,7 @@ impl Default for Style {
+     fn default() -> Self {
+         Style {
+             display: Display::Block,
++            direction: None,
+             visibility: Visibility::Visible,
+             overflow: Point {
+                 x: Overflow::Visible,
+@@ -1101,6 +1104,32 @@ pub enum FlexWrap {
+     WrapReverse,
+ }
+ 
++#[derive(Copy, Clone, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize, JsonSchema)]
++pub enum LayoutDirection {
++    #[default]
++    Ltr,
++    Rtl,
++}
++
++impl LayoutDirection {
++    pub const fn is_rtl(self) -> bool {
++        matches!(self, Self::Rtl)
++    }
++
++    pub const fn is_ltr(self) -> bool {
++        matches!(self, Self::Ltr)
++    }
++}
++
++impl From<LayoutDirection> for taffy::style::Direction {
++    fn from(value: LayoutDirection) -> Self {
++        match value {
++            LayoutDirection::Ltr => Self::Ltr,
++            LayoutDirection::Rtl => Self::Rtl,
++        }
++    }
++}
++
+ /// The direction of the flexbox layout main axis.
+ ///
+ /// There are always two perpendicular layout axes: main (or primary) and cross (or secondary).
+diff --git a/crates/gpui/src/styled.rs b/crates/gpui/src/styled.rs
+index ba6fbd4..e171a68 100644
+--- a/crates/gpui/src/styled.rs
++++ b/crates/gpui/src/styled.rs
+@@ -1,9 +1,9 @@
+ use crate::{
+     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
+     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
+-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, SharedString,
+-    StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow, TextStyleRefinement,
+-    UnderlineStyle, WhiteSpace, px, relative, rems,
++    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, LayoutDirection,
++    Length, SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
++    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -92,6 +92,19 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    fn dir(mut self, direction: LayoutDirection) -> Self {
++        self.style().direction = Some(direction);
++        self
++    }
++
++    fn ltr(self) -> Self {
++        self.dir(LayoutDirection::Ltr)
++    }
++
++    fn rtl(self) -> Self {
++        self.dir(LayoutDirection::Rtl)
++    }
++
+     /// Set the space to be reserved for rendering the scrollbar.
+     ///
+     /// This will only affect the layout of the element when overflow for this element is set to
+diff --git a/crates/gpui/src/taffy.rs b/crates/gpui/src/taffy.rs
+index ffc19e7..6a56afa 100644
+--- a/crates/gpui/src/taffy.rs
++++ b/crates/gpui/src/taffy.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+-    AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, Pixels, Point, Size,
+-    Style, Window,
++    AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, LayoutDirection, Length,
++    Pixels, Point, Size, Style, Window,
+     element::PathHash,
+     size,
+     util::{round_half_toward_zero, round_stroke_to_device_pixel, round_to_device_pixel},
+@@ -258,9 +258,17 @@ impl TaffyLayoutEngine {
+         style: &Style,
+         rem_size: Pixels,
+         scale_factor: f32,
++        layout_direction: LayoutDirection,
+         children: &[LayoutId],
+     ) -> LayoutId {
+-        let id = self.acquire_node(scope, style, rem_size, scale_factor, children);
++        let id = self.acquire_node(
++            scope,
++            style,
++            rem_size,
++            scale_factor,
++            layout_direction,
++            children,
++        );
+         if self.contexts.remove(node_key(id)).is_some() {
+             self.taffy.mark_dirty(id).expect(EXPECT_MESSAGE);
+         }
+@@ -274,6 +282,7 @@ impl TaffyLayoutEngine {
+         style: &Style,
+         rem_size: Pixels,
+         scale_factor: f32,
++        layout_direction: LayoutDirection,
+         key: K,
+         reuse: fn(&mut K, &mut K) -> bool,
+         measure: F,
+@@ -290,7 +299,7 @@ impl TaffyLayoutEngine {
+             ) -> LeafMeasurement
+             + 'static,
+     {
+-        let id = self.acquire_node(scope, style, rem_size, scale_factor, &[]);
++        let id = self.acquire_node(scope, style, rem_size, scale_factor, layout_direction, &[]);
+         let key_id = node_key(id);
+         // A measure that measures the same as the node's previous one keeps the sizes
+         // Taffy cached from it; any other must invalidate them. Updating a same-type
+@@ -319,6 +328,7 @@ impl TaffyLayoutEngine {
+         style: &Style,
+         rem_size: Pixels,
+         scale_factor: f32,
++        layout_direction: LayoutDirection,
+         children: &[LayoutId],
+     ) -> NodeId {
+         // This is safe because LayoutId is repr(transparent) to taffy::tree::NodeId.
+@@ -336,8 +346,12 @@ impl TaffyLayoutEngine {
+                 node.frame, frame,
+                 "layout node requested twice in one frame"
+             );
+-            if node.stretched || !node.style.matches(style, rem_size, scale_factor) {
+-                node.style = LayoutStyle::new(style, rem_size, scale_factor);
++            if node.stretched
++                || !node
++                    .style
++                    .matches(style, rem_size, scale_factor, layout_direction)
++            {
++                node.style = LayoutStyle::new(style, rem_size, scale_factor, layout_direction);
+                 node.stretched = false;
+                 let taffy_style = node.style.to_taffy();
+                 if taffy.style(id).expect(EXPECT_MESSAGE) != &taffy_style {
+@@ -349,7 +363,7 @@ impl TaffyLayoutEngine {
+             }
+             id
+         } else {
+-            let style = LayoutStyle::new(style, rem_size, scale_factor);
++            let style = LayoutStyle::new(style, rem_size, scale_factor, layout_direction);
+             let taffy_style = style.to_taffy();
+             let id = if let Some(id) = cache.free_nodes.pop() {
+                 taffy.set_style(id, taffy_style).expect(EXPECT_MESSAGE);
+@@ -820,21 +834,35 @@ macro_rules! layout_style {
+         struct LayoutStyle {
+             rem_size: Pixels,
+             scale_factor: f32,
++            direction: LayoutDirection,
+             $($field: $field_type,)*
+         }
+ 
+         impl LayoutStyle {
+-            fn new(style: &Style, rem_size: Pixels, scale_factor: f32) -> Self {
++            fn new(
++                style: &Style,
++                rem_size: Pixels,
++                scale_factor: f32,
++                layout_direction: LayoutDirection,
++            ) -> Self {
+                 Self {
+                     rem_size,
+                     scale_factor,
++                    direction: style.direction.unwrap_or(layout_direction),
+                     $($field: Clone::clone(&style.$field),)*
+                 }
+             }
+ 
+-            fn matches(&self, style: &Style, rem_size: Pixels, scale_factor: f32) -> bool {
++            fn matches(
++                &self,
++                style: &Style,
++                rem_size: Pixels,
++                scale_factor: f32,
++                layout_direction: LayoutDirection,
++            ) -> bool {
+                 self.rem_size == rem_size
+                     && self.scale_factor == scale_factor
++                    && self.direction == style.direction.unwrap_or(layout_direction)
+                     $(&& self.$field == style.$field)*
+             }
+         }
+@@ -918,6 +946,7 @@ impl LayoutStyle {
+ 
+         taffy::style::Style {
+             display: self.display.into(),
++            direction: self.direction.into(),
+             overflow: self.overflow.into(),
+             scrollbar_width: self.scrollbar_width.to_taffy(rem_size, scale_factor),
+             position: self.position.into(),
+@@ -1946,4 +1975,128 @@ mod tests {
+             taffy::style::LengthPercentage::length(2.0)
+         );
+     }
++
++    #[crate::test]
++    fn rtl_flex_row_reverses_visual_order_and_respects_subtree_override(cx: &mut TestAppContext) {
++        struct RtlView;
++
++        impl crate::Render for RtlView {
++            fn render(
++                &mut self,
++                _window: &mut Window,
++                _cx: &mut crate::Context<Self>,
++            ) -> impl crate::IntoElement {
++                div()
++                    .w(px(400.))
++                    .flex()
++                    .flex_col()
++                    .child(
++                        div()
++                            .w(px(400.))
++                            .flex()
++                            .flex_row()
++                            .child(
++                                div()
++                                    .w(px(100.))
++                                    .h(px(20.))
++                                    .debug_selector(|| "first".into()),
++                            )
++                            .child(
++                                div()
++                                    .w(px(60.))
++                                    .h(px(20.))
++                                    .debug_selector(|| "second".into()),
++                            ),
++                    )
++                    .child(
++                        div()
++                            .w(px(200.))
++                            .ltr()
++                            .flex()
++                            .flex_row()
++                            .child(
++                                div()
++                                    .w(px(40.))
++                                    .h(px(20.))
++                                    .debug_selector(|| "ltr-first".into()),
++                            )
++                            .child(
++                                div()
++                                    .w(px(40.))
++                                    .h(px(20.))
++                                    .debug_selector(|| "ltr-second".into()),
++                            ),
++                    )
++            }
++        }
++
++        let window = cx.open_window(size(px(400.), px(200.)), |_, _| RtlView);
++        let read_bounds = |cx: &mut TestAppContext| {
++            cx.update_window(window.into(), |_, window, cx| {
++                window.draw(cx).clear(cx);
++                let bounds = &window.rendered_frame.debug_bounds;
++                (
++                    window.layout_direction(),
++                    bounds["first"],
++                    bounds["second"],
++                    bounds["ltr-first"],
++                    bounds["ltr-second"],
++                )
++            })
++            .unwrap()
++        };
++
++        let (dir, first, second, ltr_first, ltr_second) = read_bounds(cx);
++        assert_eq!(dir, LayoutDirection::Ltr);
++        assert_eq!(first.left(), px(0.));
++        assert_eq!(second.left(), px(100.));
++        assert!(ltr_first.left() < ltr_second.left());
++
++        cx.update(|cx| cx.set_layout_direction(LayoutDirection::Rtl));
++        let (dir, first, second, ltr_first, ltr_second) = read_bounds(cx);
++        assert_eq!(dir, LayoutDirection::Rtl);
++        assert_eq!(
++            cx.test_window(window.into()).0.lock().layout_direction,
++            LayoutDirection::Rtl
++        );
++        assert_eq!(first.left(), px(300.));
++        assert_eq!(second.left(), px(240.));
++        assert!(ltr_first.left() < ltr_second.left());
++
++        cx.update(|cx| cx.set_layout_direction(LayoutDirection::Ltr));
++        let (dir, first, second, _, _) = read_bounds(cx);
++        assert_eq!(dir, LayoutDirection::Ltr);
++        assert_eq!(
++            cx.test_window(window.into()).0.lock().layout_direction,
++            LayoutDirection::Ltr
++        );
++        assert_eq!(first.left(), px(0.));
++        assert_eq!(second.left(), px(100.));
++    }
++
++    #[crate::test]
++    fn rtl_defaults_text_align_to_right_unless_overridden(cx: &mut TestAppContext) {
++        let window = cx.open_window(size(px(300.), px(100.)), |_, _| crate::EmptyView);
++
++        cx.update_window(window.into(), |_, window, _| {
++            assert_eq!(window.text_style().text_align, TextAlign::Left);
++            window.set_layout_direction(LayoutDirection::Rtl);
++            assert_eq!(window.text_style().text_align, TextAlign::Right);
++        })
++        .unwrap();
++
++        cx.update_window(window.into(), |_, window, cx| {
++            window.draw(cx).clear(cx);
++            window.with_text_style(
++                Some(crate::TextStyleRefinement {
++                    text_align: Some(TextAlign::Left),
++                    ..Default::default()
++                }),
++                |window| {
++                    assert_eq!(window.text_style().text_align, TextAlign::Left);
++                },
++            );
++        })
++        .unwrap();
++    }
+ }
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index ee9a555..183e746 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -12,18 +12,19 @@ use crate::{
+     BoxShadow, Capslock, ContentMask, Context, Corners, CursorHideMode, CursorStyle, Decorations,
+     DevicePixels, DisplayId, Edges, Entity, EntityId, EventEmitter, FileDropEvent, FocusHandle,
+     FocusId, FontId, Global, GlobalElementId, GlyphId, GpuSpecs, HitboxId, Hsla, InputHandler,
+-    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke, LayoutId,
+-    Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+-    MouseUpEvent, NativeViewId, PaintedPath, Path, Pixels, PlatformAtlas, PlatformDisplay,
+-    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority,
+-    PromptButton, PromptLevel, Quad, Rems, Render, RenderGlyphParams, RenderImage, RenderSvgParams,
+-    ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels,
+-    Scene, Shadow, SharedString, Size, SpriteAnimationId, StrikethroughStyle, Style,
+-    SubpixelSprite, Subscription, SystemWindowTab, SystemWindowTabController, Task,
+-    TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+-    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+-    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility,
++    InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent, Keystroke,
++    LayoutDirection, LayoutId, Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton,
++    MouseEvent, MouseMoveEvent, MouseUpEvent, NativeViewId, PaintedPath, Path, Pixels,
++    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
++    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Rems, Render, RenderGlyphParams,
++    RenderImage, RenderSvgParams, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X,
++    SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size, SpriteAnimationId,
++    StrikethroughStyle, Style, SubpixelSprite, Subscription, SystemWindowTab,
++    SystemWindowTabController, Task, TextAlign, TextInputConfiguration, TextInputStateChange,
++    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
++    Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
++    WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
++    WindowVisibility,
+     app::Effect,
+     arena::Arena,
+     element::PathHash,
+@@ -787,6 +788,7 @@ pub(crate) struct DeferredDraw {
+     text_style_stack: Vec<TextStyleRefinement>,
+     content_mask: Option<ContentMask<Pixels>>,
+     rem_size: Pixels,
++    layout_direction: LayoutDirection,
+     element: Option<AnyElement>,
+     absolute_offset: Point<Pixels>,
+     prepaint_range: Range<PrepaintStateIndex>,
+@@ -1297,6 +1299,9 @@ pub struct Window {
+     /// This is used by `with_rem_size` to allow rendering an element tree with
+     /// a given rem size.
+     rem_size_override_stack: SmallVec<[Pixels; 8]>,
++    layout_direction: LayoutDirection,
++    has_explicit_layout_direction: bool,
++    layout_direction_override_stack: SmallVec<[LayoutDirection; 8]>,
+     viewport_size: Size<Pixels>,
+     layout_engine: Option<TaffyLayoutEngine>,
+     pub(crate) root: Option<AnyView>,
+@@ -1732,8 +1737,12 @@ impl Window {
+             tabbing_identifier,
+             #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+             use_display_p3,
++            layout_direction,
+         } = options;
+ 
++        let has_explicit_layout_direction = layout_direction.is_some();
++        let layout_direction = layout_direction.unwrap_or_else(|| cx.layout_direction());
++
+         let initial_window_title = titlebar
+             .as_ref()
+             .and_then(|titlebar| titlebar.title.clone());
+@@ -1778,6 +1787,7 @@ impl Window {
+                 tabbing_identifier,
+                 #[cfg(target_os = "macos")]
+                 use_display_p3,
++                layout_direction,
+             },
+         )?;
+ 
+@@ -2528,6 +2538,9 @@ impl Window {
+             can_use_subpixel_rendering,
+             rem_size: px(16.),
+             rem_size_override_stack: SmallVec::new(),
++            layout_direction,
++            has_explicit_layout_direction,
++            layout_direction_override_stack: SmallVec::new(),
+             viewport_size: content_size,
+             layout_engine: Some(TaffyLayoutEngine::new()),
+             root: None,
+@@ -2823,6 +2836,9 @@ impl Window {
+     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
+     pub fn text_style(&self) -> TextStyle {
+         let mut style = TextStyle::default();
++        if self.layout_direction().is_rtl() {
++            style.text_align = TextAlign::Right;
++        }
+         for refinement in &self.text_style_stack {
+             style.refine(refinement);
+         }
+@@ -3567,6 +3583,48 @@ impl Window {
+         self.rem_size = rem_size.into();
+     }
+ 
++    pub fn layout_direction(&self) -> LayoutDirection {
++        self.layout_direction_override_stack
++            .last()
++            .copied()
++            .unwrap_or(self.layout_direction)
++    }
++
++    pub fn set_layout_direction(&mut self, direction: LayoutDirection) {
++        self.has_explicit_layout_direction = true;
++        if self.layout_direction != direction {
++            self.layout_direction = direction;
++            self.platform_window.set_layout_direction(direction);
++            self.refresh();
++        }
++    }
++
++    pub(crate) fn sync_inherited_layout_direction(&mut self, direction: LayoutDirection) {
++        if self.has_explicit_layout_direction || self.layout_direction == direction {
++            return;
++        }
++        self.layout_direction = direction;
++        self.platform_window.set_layout_direction(direction);
++        self.invalidate_for_refresh();
++    }
++
++    #[inline]
++    pub fn with_layout_direction<F, R>(&mut self, direction: Option<LayoutDirection>, f: F) -> R
++    where
++        F: FnOnce(&mut Self) -> R,
++    {
++        self.invalidator.debug_assert_paint_or_prepaint();
++
++        if let Some(direction) = direction {
++            self.layout_direction_override_stack.push(direction);
++            let result = f(self);
++            self.layout_direction_override_stack.pop();
++            result
++        } else {
++            f(self)
++        }
++    }
++
+     /// Acquire a globally unique identifier for the given ElementId.
+     /// Only valid for the duration of the provided closure.
+     pub fn with_global_id<R>(
+@@ -4444,7 +4502,15 @@ impl Window {
+             traversal_order.sort_by_key(|ix| self.next_frame.deferred_draws[*ix].priority);
+ 
+             for deferred_draw_ix in traversal_order {
+-                let (element, parent_node, current_view, rem_size, absolute_offset, prepaint_range) = {
++                let (
++                    element,
++                    parent_node,
++                    current_view,
++                    rem_size,
++                    layout_direction,
++                    absolute_offset,
++                    prepaint_range,
++                ) = {
+                     let deferred_draw = &mut self.next_frame.deferred_draws[deferred_draw_ix];
+                     self.element_id_stack
+                         .clone_from(&deferred_draw.element_id_stack);
+@@ -4455,6 +4521,7 @@ impl Window {
+                         deferred_draw.parent_node,
+                         deferred_draw.current_view,
+                         deferred_draw.rem_size,
++                        deferred_draw.layout_direction,
+                         deferred_draw.absolute_offset,
+                         deferred_draw.prepaint_range.clone(),
+                     )
+@@ -4468,12 +4535,20 @@ impl Window {
+                         let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                             window.with_rendered_view(current_view, |window| {
+                                 window.with_rem_size(Some(rem_size), |window| {
+-                                    window.with_absolute_element_offset(
+-                                        absolute_offset,
++                                    window.with_layout_direction(
++                                        Some(layout_direction),
+                                         |window| {
+-                                            window.with_content_mask(content_mask, |window| {
+-                                                element.prepaint(window, cx);
+-                                            });
++                                            window.with_absolute_element_offset(
++                                                absolute_offset,
++                                                |window| {
++                                                    window.with_content_mask(
++                                                        content_mask,
++                                                        |window| {
++                                                            element.prepaint(window, cx);
++                                                        },
++                                                    );
++                                                },
++                                            );
+                                         },
+                                     );
+                                 });
+@@ -4530,7 +4605,12 @@ impl Window {
+                         window.with_rendered_view(deferred_draw.current_view, |window| {
+                             window.with_content_mask(content_mask, |window| {
+                                 window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+-                                    element.paint(window, cx);
++                                    window.with_layout_direction(
++                                        Some(deferred_draw.layout_direction),
++                                        |window| {
++                                            element.paint(window, cx);
++                                        },
++                                    );
+                                 });
+                             })
+                         })
+@@ -4614,6 +4694,7 @@ impl Window {
+                     text_style_stack: deferred_draw.text_style_stack.clone(),
+                     content_mask: deferred_draw.content_mask,
+                     rem_size: deferred_draw.rem_size,
++                    layout_direction: deferred_draw.layout_direction,
+                     priority: deferred_draw.priority,
+                     element: None,
+                     absolute_offset: deferred_draw.absolute_offset,
+@@ -5108,6 +5189,7 @@ impl Window {
+             text_style_stack: self.text_style_stack.clone(),
+             content_mask,
+             rem_size: self.rem_size(),
++            layout_direction: self.layout_direction(),
+             priority,
+             element: Some(element),
+             absolute_offset,
+@@ -5249,7 +5331,11 @@ impl Window {
+         } else {
+             1.0
+         };
+-        let top_left = corner_inset(radii.top_left * smoothing_expansion, widths.left, widths.top);
++        let top_left = corner_inset(
++            radii.top_left * smoothing_expansion,
++            widths.left,
++            widths.top,
++        );
+         let top_right = corner_inset(
+             radii.top_right * smoothing_expansion,
+             widths.right,
+@@ -5992,10 +6078,7 @@ impl Window {
+             return Ok(());
+         }
+ 
+-        let Some(tile) = self
+-            .sprite_atlas
+-            .get_or_update_stream(image.id(), &frame)?
+-        else {
++        let Some(tile) = self.sprite_atlas.get_or_update_stream(image.id(), &frame)? else {
+             return Ok(());
+         };
+         self.painted_streams
+@@ -6005,10 +6088,8 @@ impl Window {
+         let sub_tile = if visible_bounds == fitted {
+             tile
+         } else {
+-            let x_offset_ratio =
+-                (visible_bounds.origin.x - fitted.origin.x) / fitted.size.width;
+-            let y_offset_ratio =
+-                (visible_bounds.origin.y - fitted.origin.y) / fitted.size.height;
++            let x_offset_ratio = (visible_bounds.origin.x - fitted.origin.x) / fitted.size.width;
++            let y_offset_ratio = (visible_bounds.origin.y - fitted.origin.y) / fitted.size.height;
+             let width_ratio = visible_bounds.size.width / fitted.size.width;
+             let height_ratio = visible_bounds.size.height / fitted.size.height;
+ 
+@@ -6134,6 +6215,7 @@ impl Window {
+         cx.layout_id_buffer.extend(children);
+         let rem_size = self.rem_size();
+         let scale_factor = self.scale_factor();
++        let layout_direction = self.layout_direction();
+ 
+         let scope = self.element_id_stack.hash();
+         self.layout_engine.as_mut().unwrap().request_layout(
+@@ -6141,6 +6223,7 @@ impl Window {
+             &style,
+             rem_size,
+             scale_factor,
++            layout_direction,
+             &cx.layout_id_buffer,
+         )
+     }
+@@ -6228,12 +6311,14 @@ impl Window {
+ 
+         let rem_size = self.rem_size();
+         let scale_factor = self.scale_factor();
++        let layout_direction = self.layout_direction();
+         let scope = self.element_id_stack.hash();
+         self.layout_engine.as_mut().unwrap().request_keyed_measure(
+             scope,
+             style,
+             rem_size,
+             scale_factor,
++            layout_direction,
+             key,
+             reuse,
+             measure,
+diff --git a/crates/gpui/src/window/replay.rs b/crates/gpui/src/window/replay.rs
+index 6529bd6..382309b 100644
+--- a/crates/gpui/src/window/replay.rs
++++ b/crates/gpui/src/window/replay.rs
+@@ -1,7 +1,7 @@
+ use crate::window::{PaintIndex, PrepaintStateIndex};
+ use crate::{
+-    AnyElement, App, AvailableSpace, Bounds, ContentMask, EntityId, GlobalElementId, Pixels, Size,
+-    TextStyle, Window,
++    AnyElement, App, AvailableSpace, Bounds, ContentMask, EntityId, GlobalElementId,
++    LayoutDirection, Pixels, Size, TextStyle, Window,
+ };
+ use gpui_util::collections::FxHashSet;
+ use std::{mem, ops::Range};
+@@ -30,6 +30,7 @@ struct ViewCacheKey {
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     rem_size: Pixels,
++    layout_direction: LayoutDirection,
+     opacity: f32,
+ }
+ 
+@@ -41,12 +42,14 @@ impl ViewCacheKey {
+             content_mask,
+             text_style,
+             rem_size,
++            layout_direction,
+             opacity,
+         } = self;
+         *bounds == other.bounds
+             && *content_mask == other.content_mask
+             && *text_style == other.text_style
+             && *rem_size == other.rem_size
++            && *layout_direction == other.layout_direction
+             && opacity.to_bits() == other.opacity.to_bits()
+     }
+ }
+@@ -81,6 +84,7 @@ impl Window {
+                         content_mask: window.content_mask(),
+                         text_style: window.text_style(),
+                         rem_size: window.rem_size(),
++                        layout_direction: window.layout_direction(),
+                         opacity: window.element_opacity(),
+                     };
+ 
+diff --git a/crates/gpui/tests/rtl_layout.rs b/crates/gpui/tests/rtl_layout.rs
+new file mode 100644
+index 0000000..2703ce4
+--- /dev/null
++++ b/crates/gpui/tests/rtl_layout.rs
+@@ -0,0 +1,234 @@
++use gpui::{
++    AppContext as _, Bounds, Context, EmptyView, IntoElement, LayoutDirection, ParentElement as _,
++    Pixels, Render, Styled as _, TestAppContext, TextAlign, TextStyleRefinement, Window,
++    WindowBounds, WindowOptions, div, px, size,
++};
++use std::{cell::RefCell, rc::Rc};
++
++#[derive(Default)]
++struct RecordedBounds {
++    first: Option<Bounds<Pixels>>,
++    second: Option<Bounds<Pixels>>,
++    ltr_first: Option<Bounds<Pixels>>,
++    ltr_second: Option<Bounds<Pixels>>,
++    grid_first: Option<Bounds<Pixels>>,
++    grid_second: Option<Bounds<Pixels>>,
++}
++
++struct RtlLayoutView {
++    recorded: Rc<RefCell<RecordedBounds>>,
++}
++
++impl Render for RtlLayoutView {
++    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
++        let recorded = self.recorded.clone();
++        div()
++            .w(px(400.))
++            .flex()
++            .flex_col()
++            .child(
++                div()
++                    .w(px(400.))
++                    .flex()
++                    .flex_row()
++                    .on_children_prepainted({
++                        let recorded = recorded.clone();
++                        move |bounds, _, _| {
++                            let mut recorded = recorded.borrow_mut();
++                            recorded.first = bounds.first().copied();
++                            recorded.second = bounds.get(1).copied();
++                        }
++                    })
++                    .child(div().w(px(100.)).h(px(20.)))
++                    .child(div().w(px(60.)).h(px(20.))),
++            )
++            .child(
++                div()
++                    .w(px(200.))
++                    .ltr()
++                    .flex()
++                    .flex_row()
++                    .on_children_prepainted({
++                        let recorded = recorded.clone();
++                        move |bounds, _, _| {
++                            let mut recorded = recorded.borrow_mut();
++                            recorded.ltr_first = bounds.first().copied();
++                            recorded.ltr_second = bounds.get(1).copied();
++                        }
++                    })
++                    .child(div().w(px(40.)).h(px(20.)))
++                    .child(div().w(px(40.)).h(px(20.))),
++            )
++            .child(
++                div()
++                    .w(px(200.))
++                    .grid()
++                    .grid_cols(2)
++                    .on_children_prepainted(move |bounds, _, _| {
++                        let mut recorded = recorded.borrow_mut();
++                        recorded.grid_first = bounds.first().copied();
++                        recorded.grid_second = bounds.get(1).copied();
++                    })
++                    .child(div().h(px(20.)))
++                    .child(div().h(px(20.))),
++            )
++    }
++}
++
++#[gpui::test]
++fn rtl_flex_and_grid_reverse_inline_flow_with_ltr_subtree_override(cx: &mut TestAppContext) {
++    let recorded = Rc::new(RefCell::new(RecordedBounds::default()));
++    let window = cx.open_window(size(px(400.), px(200.)), {
++        let recorded = recorded.clone();
++        move |_, _| RtlLayoutView { recorded }
++    });
++
++    let draw = |cx: &mut TestAppContext| {
++        cx.update_window(window.into(), |_, window, _cx| {
++            window.refresh();
++            window.layout_direction()
++        })
++        .unwrap();
++        cx.run_until_parked();
++        window
++            .update(cx, |_, window, _| window.layout_direction())
++            .unwrap()
++    };
++
++    assert_eq!(draw(cx), LayoutDirection::Ltr);
++    {
++        let r = recorded.borrow();
++        assert_eq!(r.first.unwrap().left(), px(0.));
++        assert_eq!(r.second.unwrap().left(), px(100.));
++        assert!(r.ltr_first.unwrap().left() < r.ltr_second.unwrap().left());
++        assert_eq!(r.grid_first.unwrap().left(), px(0.));
++        assert_eq!(r.grid_second.unwrap().left(), px(100.));
++    }
++
++    cx.update(|cx| cx.set_layout_direction(LayoutDirection::Rtl));
++    cx.run_until_parked();
++    assert_eq!(draw(cx), LayoutDirection::Rtl);
++    {
++        let r = recorded.borrow();
++        assert_eq!(r.first.unwrap().left(), px(300.));
++        assert_eq!(r.second.unwrap().left(), px(240.));
++        assert!(r.ltr_first.unwrap().left() < r.ltr_second.unwrap().left());
++        assert_eq!(r.grid_first.unwrap().left(), px(300.));
++        assert_eq!(r.grid_second.unwrap().left(), px(200.));
++    }
++
++    cx.update(|cx| cx.set_layout_direction(LayoutDirection::Ltr));
++    cx.run_until_parked();
++    assert_eq!(draw(cx), LayoutDirection::Ltr);
++    {
++        let r = recorded.borrow();
++        assert_eq!(r.first.unwrap().left(), px(0.));
++        assert_eq!(r.second.unwrap().left(), px(100.));
++        assert_eq!(r.grid_first.unwrap().left(), px(0.));
++        assert_eq!(r.grid_second.unwrap().left(), px(100.));
++    }
++}
++
++#[gpui::test]
++fn explicit_window_direction_is_preserved_across_app_direction_changes(cx: &mut TestAppContext) {
++    let explicit_ltr = cx
++        .update(|cx| {
++            cx.open_window_sync(
++                WindowOptions {
++                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
++                        gpui::point(px(0.), px(0.)),
++                        size(px(300.), px(200.)),
++                    ))),
++                    layout_direction: Some(LayoutDirection::Ltr),
++                    ..Default::default()
++                },
++                |_, cx| cx.new(|_| EmptyView),
++            )
++        })
++        .unwrap();
++    let inherited = cx.open_window(size(px(300.), px(200.)), |_, _| EmptyView);
++
++    cx.update(|cx| cx.set_layout_direction(LayoutDirection::Rtl));
++    cx.run_until_parked();
++
++    assert_eq!(
++        explicit_ltr
++            .update(cx, |_, window, _| window.layout_direction())
++            .unwrap(),
++        LayoutDirection::Ltr
++    );
++    assert_eq!(
++        inherited
++            .update(cx, |_, window, _| window.layout_direction())
++            .unwrap(),
++        LayoutDirection::Rtl
++    );
++}
++
++#[gpui::test]
++fn rtl_defaults_text_align_to_right_unless_explicitly_overridden(cx: &mut TestAppContext) {
++    let window = cx.open_window(size(px(300.), px(100.)), |_, _| EmptyView);
++
++    window
++        .update(cx, |_, window, _| {
++            assert_eq!(window.text_style().text_align, TextAlign::Left);
++            window.set_layout_direction(LayoutDirection::Rtl);
++            assert_eq!(window.text_style().text_align, TextAlign::Right);
++        })
++        .unwrap();
++
++    struct TextAlignProbe {
++        default_in_rtl: Rc<RefCell<Option<TextAlign>>>,
++        explicit_left_in_rtl: Rc<RefCell<Option<TextAlign>>>,
++        default_in_ltr_subtree: Rc<RefCell<Option<TextAlign>>>,
++    }
++
++    impl Render for TextAlignProbe {
++        fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
++            *self.default_in_rtl.borrow_mut() = Some(window.text_style().text_align);
++            let explicit_left = self.explicit_left_in_rtl.clone();
++            let ltr_subtree = self.default_in_ltr_subtree.clone();
++            div().child(gpui::canvas(
++                move |_, window, _| {
++                    window.with_text_style(
++                        Some(TextStyleRefinement {
++                            text_align: Some(TextAlign::Left),
++                            ..Default::default()
++                        }),
++                        |window| {
++                            *explicit_left.borrow_mut() = Some(window.text_style().text_align);
++                        },
++                    );
++                    window.with_layout_direction(Some(LayoutDirection::Ltr), |window| {
++                        *ltr_subtree.borrow_mut() = Some(window.text_style().text_align);
++                    });
++                },
++                |_, _, _, _| {},
++            ))
++        }
++    }
++
++    let default_in_rtl = Rc::new(RefCell::new(None));
++    let explicit_left_in_rtl = Rc::new(RefCell::new(None));
++    let default_in_ltr_subtree = Rc::new(RefCell::new(None));
++    cx.update(|cx| cx.set_layout_direction(LayoutDirection::Rtl));
++    let probe_window = cx.open_window(size(px(300.), px(100.)), {
++        let default_in_rtl = default_in_rtl.clone();
++        let explicit_left_in_rtl = explicit_left_in_rtl.clone();
++        let default_in_ltr_subtree = default_in_ltr_subtree.clone();
++        move |_, _| TextAlignProbe {
++            default_in_rtl,
++            explicit_left_in_rtl,
++            default_in_ltr_subtree,
++        }
++    });
++    cx.run_until_parked();
++    probe_window
++        .update(cx, |_, window, _| window.refresh())
++        .unwrap();
++    cx.run_until_parked();
++
++    assert_eq!(*default_in_rtl.borrow(), Some(TextAlign::Right));
++    assert_eq!(*explicit_left_in_rtl.borrow(), Some(TextAlign::Left));
++    assert_eq!(*default_in_ltr_subtree.borrow(), Some(TextAlign::Left));
++}
+diff --git a/crates/gpui_platform_macos/src/platform.rs b/crates/gpui_platform_macos/src/platform.rs
+index 9ccd13f..0f30a41 100644
+--- a/crates/gpui_platform_macos/src/platform.rs
++++ b/crates/gpui_platform_macos/src/platform.rs
+@@ -11,10 +11,11 @@ use dispatch2::DispatchQueue;
+ use futures::channel::oneshot;
+ use gpui::{
+     Action, ActivationPolicy, ActivityGuard, AnyWindowHandle, ClipboardImagePreferences,
+-    ClipboardItem, CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap, Menu,
+-    MenuItem, OsMenu, PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout,
+-    PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType, Task, ThermalState,
+-    WindowAppearance, WindowKind, WindowParams, WindowingRequest, popup::PopupNotSupportedError,
++    ClipboardItem, CursorStyle, ForegroundExecutor, GraphicalEnvironment, KeyContext, Keymap,
++    LayoutDirection, Menu, MenuItem, OsMenu, PathPromptOptions, Platform, PlatformDisplay,
++    PlatformKeyboardLayout, PlatformTextSystem, PlatformWindow, PowerMode, Result, SystemMenuType,
++    Task, ThermalState, WindowAppearance, WindowKind, WindowParams, WindowingRequest,
++    popup::PopupNotSupportedError,
+ };
+ use gpui_platform_apple::{
+     keychain,
+@@ -33,8 +34,9 @@ use objc2_app_kit::{
+     NSAppearanceNameVibrantLight, NSApplication, NSApplicationActivationPolicy,
+     NSApplicationOcclusionState, NSControlStateValueOn, NSCursor, NSDocumentController,
+     NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+-    NSSavePanel, NSScroller, NSScrollerStyle, NSWorkspace, NSWorkspaceDidWakeNotification,
+-    NSWorkspaceScreensDidWakeNotification, NSWorkspaceWillSleepNotification,
++    NSSavePanel, NSScroller, NSScrollerStyle, NSUserInterfaceLayoutDirection, NSWorkspace,
++    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
++    NSWorkspaceWillSleepNotification,
+ };
+ use objc2_foundation::{
+     NSActivityOptions, NSArray, NSBundle, NSError, NSInteger, NSProcessInfo, NSString, NSURL,
+@@ -760,6 +762,15 @@ impl Platform for MacPlatform {
+         }
+     }
+ 
++    fn layout_direction(&self) -> LayoutDirection {
++        let app = NSApplication::sharedApplication(self.1);
++        if app.userInterfaceLayoutDirection() == NSUserInterfaceLayoutDirection::RightToLeft {
++            LayoutDirection::Rtl
++        } else {
++            LayoutDirection::Ltr
++        }
++    }
++
+     fn set_window_appearance(&self, appearance: Option<WindowAppearance>) {
+         unsafe {
+             let app: *mut AnyObject = msg_send![APP_CLASS, sharedApplication];
+diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
+index 6a190bf..9476cbc 100644
+--- a/crates/gpui_platform_macos/src/window.rs
++++ b/crates/gpui_platform_macos/src/window.rs
+@@ -12,12 +12,12 @@ use dispatch2::DispatchQueue;
+ use gpui::{
+     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, DisplayId,
+     ExternalDragPayload, ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource,
+-    KeyDownEvent, KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton,
+-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
+-    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
+-    PromptLevel, RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
+-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind, WindowParams,
+-    WindowVisibility, point, px, size,
++    KeyDownEvent, KeybindingKeystroke, Keystroke, LayoutDirection, Modifiers,
++    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
++    PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler,
++    PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, SharedString, Size,
++    SystemWindowTab, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea,
++    WindowKind, WindowParams, WindowVisibility, point, px, size,
+ };
+ 
+ use core_foundation::base::{CFRelease, CFTypeRef};
+@@ -44,11 +44,11 @@ use objc2_app_kit::{
+     NSBackingStoreType, NSBeep, NSButton, NSColor, NSDragOperation, NSDraggingContext,
+     NSDraggingImageComponent, NSDraggingImageComponentIconKey, NSDraggingItem,
+     NSEventModifierFlags, NSEventType, NSPasteboardWriting, NSRequestUserAttentionType, NSScreen,
+-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSViewLayerContentsPlacement,
+-    NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+-    NSVisualEffectState, NSWindow, NSWindowAnimationBehavior, NSWindowButton,
+-    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode, NSWindowStyleMask,
+-    NSWindowTitleVisibility, NSWorkspace,
++    NSTrackingArea, NSTrackingAreaOptions, NSUserInterfaceLayoutDirection, NSView,
++    NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
++    NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
++    NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
++    NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+ };
+ use objc2_core_graphics::CGColor;
+ use objc2_foundation::{
+@@ -78,6 +78,7 @@ use std::{
+ mod native_views;
+ 
+ const WINDOW_STATE_IVAR: &CStr = c"windowState";
++const LAYOUT_DIRECTION_IVAR: &CStr = c"gpuiLayoutDirection";
+ 
+ static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
+ 
+@@ -418,7 +419,13 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
+     unsafe {
+         let mut decl = ClassBuilder::new(name, superclass).unwrap();
+         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
++        decl.add_ivar::<NSInteger>(LAYOUT_DIRECTION_IVAR);
+         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(_, Sel));
++        decl.add_method(
++            sel!(windowTitlebarLayoutDirection),
++            window_titlebar_layout_direction
++                as extern "C" fn(_, Sel) -> NSUserInterfaceLayoutDirection,
++        );
+         native_views::add_window_methods(&mut decl);
+ 
+         decl.add_method(
+@@ -547,6 +554,90 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
+     }
+ }
+ 
++fn ns_layout_direction(direction: LayoutDirection) -> NSUserInterfaceLayoutDirection {
++    match direction {
++        LayoutDirection::Ltr => NSUserInterfaceLayoutDirection::LeftToRight,
++        LayoutDirection::Rtl => NSUserInterfaceLayoutDirection::RightToLeft,
++    }
++}
++
++unsafe fn write_window_layout_direction_ivar(
++    native_window: *mut AnyObject,
++    direction: LayoutDirection,
++) {
++    unsafe {
++        (*native_window)
++            .class()
++            .instance_variable(LAYOUT_DIRECTION_IVAR)
++            .expect("GPUI layout direction ivar")
++            .load_ptr::<NSInteger>(&*native_window)
++            .write(ns_layout_direction(direction).0);
++    }
++}
++
++extern "C" fn window_titlebar_layout_direction(
++    this: &AnyObject,
++    _: Sel,
++) -> NSUserInterfaceLayoutDirection {
++    unsafe {
++        let raw = *this
++            .class()
++            .instance_variable(LAYOUT_DIRECTION_IVAR)
++            .expect("GPUI layout direction ivar")
++            .load::<NSInteger>(this);
++        NSUserInterfaceLayoutDirection(raw)
++    }
++}
++
++unsafe fn apply_native_layout_direction(
++    native_window: *mut AnyObject,
++    native_view: *mut AnyObject,
++    direction: LayoutDirection,
++    relayout_titlebar: bool,
++) {
++    unsafe {
++        let ns_direction = ns_layout_direction(direction);
++        write_window_layout_direction_ivar(native_window, direction);
++
++        let responds: Bool =
++            msg_send![native_window, respondsToSelector: sel!(setUserInterfaceLayoutDirection:)];
++        if responds.as_bool() {
++            let _: () = msg_send![native_window, setUserInterfaceLayoutDirection: ns_direction];
++        }
++
++        let window = &*native_window.cast::<NSWindow>();
++        let content_view = window.contentView();
++        if let Some(content_view) = content_view.as_ref() {
++            content_view.setUserInterfaceLayoutDirection(ns_direction);
++        }
++        (&*native_view.cast::<NSView>()).setUserInterfaceLayoutDirection(ns_direction);
++
++        if let Some(close_button) = window.standardWindowButton(NSWindowButton::CloseButton)
++            && let Some(button_container) = close_button.superview()
++        {
++            button_container.setUserInterfaceLayoutDirection(ns_direction);
++            if let Some(titlebar_container) = button_container.superview() {
++                titlebar_container.setUserInterfaceLayoutDirection(ns_direction);
++            }
++        }
++
++        if let Some(theme_frame) = content_view.as_ref().and_then(|view| view.superview()) {
++            theme_frame.setUserInterfaceLayoutDirection(ns_direction);
++            if relayout_titlebar && let Some(content_view) = content_view.as_ref() {
++                // `NSThemeFrame` caches standard button origins until its frame size changes.
++                // Suspending `contentView.autoresizesSubviews` keeps `GPUIView` untouched so
++                // neither the Metal drawable nor resize callbacks observe the transient size.
++                let previous = content_view.autoresizesSubviews();
++                content_view.setAutoresizesSubviews(false);
++                let frame_size = theme_frame.frame().size;
++                theme_frame.setFrameSize(NSSize::new(frame_size.width + 1.0, frame_size.height));
++                theme_frame.setFrameSize(frame_size);
++                content_view.setAutoresizesSubviews(previous);
++            }
++        }
++    }
++}
++
+ #[derive(Clone, Copy)]
+ struct TrafficLightFrames {
+     titlebar: NSRect,
+@@ -693,6 +784,7 @@ struct MacWindowState {
+     last_left_mouse_down_event: Option<Retained<AnyObject>>,
+     synthetic_drag_counter: usize,
+     traffic_light_position: Option<Point<Pixels>>,
++    layout_direction: LayoutDirection,
+     native_titlebar_visible: bool,
+     traffic_light_frames: Option<TrafficLightFrames>,
+     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
+@@ -755,7 +847,7 @@ impl MacWindowState {
+                 let button_width = Pixels::from(close_frame.size.width);
+                 let button_height = Pixels::from(close_frame.size.height);
+                 let button_padding = Pixels::from(
+-                    minimize_frame.origin.x - close_frame.origin.x - close_frame.size.width,
++                    (minimize_frame.origin.x - close_frame.origin.x).abs() - close_frame.size.width,
+                 );
+                 let container_height =
+                     button_height + traffic_light_position.y + traffic_light_position.y;
+@@ -764,12 +856,25 @@ impl MacWindowState {
+                 titlebar_frame.size.height = container_height.to_f64();
+                 titlebar_frame.origin.y = (window_height - container_height).to_f64();
+ 
+-                let minimize_x = traffic_light_position.x + button_width + button_padding;
+-                let zoom_x = minimize_x + button_width + button_padding;
++                let (close_x, minimize_x, zoom_x) = match self.layout_direction {
++                    LayoutDirection::Ltr => {
++                        let close_x = traffic_light_position.x;
++                        let minimize_x = close_x + button_width + button_padding;
++                        let zoom_x = minimize_x + button_width + button_padding;
++                        (close_x, minimize_x, zoom_x)
++                    }
++                    LayoutDirection::Rtl => {
++                        let titlebar_width = Pixels::from(titlebar_frame.size.width);
++                        let close_x = titlebar_width - traffic_light_position.x - button_width;
++                        let minimize_x = close_x - button_width - button_padding;
++                        let zoom_x = minimize_x - button_width - button_padding;
++                        (close_x, minimize_x, zoom_x)
++                    }
++                };
+ 
+                 titlebar_container.setFrame(titlebar_frame);
+                 buttons.close.setFrameOrigin(NSPoint::new(
+-                    traffic_light_position.x.to_f64(),
++                    close_x.to_f64(),
+                     traffic_light_position.y.to_f64(),
+                 ));
+                 buttons.minimize.setFrameOrigin(NSPoint::new(
+@@ -1036,6 +1141,7 @@ impl MacWindow {
+             window_min_size,
+             tabbing_identifier,
+             use_display_p3,
++            layout_direction,
+             ..
+         }: WindowParams,
+         cursor_visible: Arc<AtomicBool>,
+@@ -1086,6 +1192,10 @@ impl MacWindow {
+                     msg_send![PANEL_CLASS, alloc]
+                 }
+             };
++            // AppKit reads `windowTitlebarLayoutDirection` during `initWithContentRect:...`
++            // to place the standard traffic lights on the leading edge, so the ivar must be
++            // written before initialization.
++            write_window_layout_direction_ivar(native_window, layout_direction);
+ 
+             // `None` without any screens, e.g. without a window server connection.
+             let display = display_id
+@@ -1221,6 +1331,7 @@ impl MacWindow {
+                     traffic_light_position: titlebar
+                         .as_ref()
+                         .and_then(|titlebar| titlebar.traffic_light_position),
++                    layout_direction,
+                     native_titlebar_visible: true,
+                     traffic_light_frames: None,
+                     pre_fullscreen_traffic_light_frames: None,
+@@ -1312,6 +1423,7 @@ impl MacWindow {
+             let native_view: *mut AnyObject = msg_send![native_view, autorelease];
+             let _: () = msg_send![content_view, addSubview: native_view];
+             let _: Bool = msg_send![native_window, makeFirstResponder: native_view];
++            apply_native_layout_direction(native_window, native_view, layout_direction, false);
+ 
+             // Zoom a window opened maximized before anything orders it front. AppKit
+             // animates `zoom:` only for a visible window.
+@@ -1857,6 +1969,23 @@ impl PlatformWindow for MacWindow {
+         state.move_traffic_light();
+     }
+ 
++    fn set_layout_direction(&self, direction: LayoutDirection) {
++        let (native_window, native_view) = {
++            let mut state = self.0.lock();
++            if state.layout_direction == direction {
++                return;
++            }
++            state.layout_direction = direction;
++            state.traffic_light_frames = None;
++            state.pre_fullscreen_traffic_light_frames = None;
++            (state.native_window, state.native_view.as_ptr())
++        };
++        unsafe {
++            apply_native_layout_direction(native_window, native_view, direction, true);
++        }
++        self.0.lock().move_traffic_light();
++    }
++
+     fn scale_factor(&self) -> f32 {
+         self.0.as_ref().lock().scale_factor()
+     }
+diff --git a/crates/gpui_platform_macos/tests/native/macos.rs b/crates/gpui_platform_macos/tests/native/macos.rs
+index 4db74b2..3be2793 100644
+--- a/crates/gpui_platform_macos/tests/native/macos.rs
++++ b/crates/gpui_platform_macos/tests/native/macos.rs
+@@ -291,3 +291,153 @@ async fn appkit_preserves_utf16_ranges_and_unmarks_without_a_commit(cx: &mut Asy
+         "unmark must not also commit text"
+     );
+ }
++
++#[test]
++async fn rtl_window_flips_appkit_titlebar_and_traffic_lights(cx: &mut AsyncApp) {
++    use gpui::{LayoutDirection, TitlebarOptions, point, px};
++    use objc2_app_kit::{NSUserInterfaceLayoutDirection, NSWindowButton};
++
++    let options = WindowOptions {
++        show: false,
++        titlebar: Some(TitlebarOptions {
++            appears_transparent: true,
++            traffic_light_position: Some(point(px(22.), px(15.))),
++            ..Default::default()
++        }),
++        layout_direction: Some(LayoutDirection::Rtl),
++        ..crate::desktop::window_options()
++    };
++    let handle = cx
++        .open_window(options, |_, cx| cx.new(|_| EmptyView))
++        .await
++        .unwrap();
++
++    handle
++        .update(cx, |_, window, _| {
++            let view = native_view(window);
++            let ns_window = view.window().expect("view is attached to its window");
++            let content_view = ns_window.contentView().expect("window has contentView");
++
++            assert_eq!(
++                ns_window.windowTitlebarLayoutDirection(),
++                NSUserInterfaceLayoutDirection::RightToLeft
++            );
++            assert_eq!(
++                view.userInterfaceLayoutDirection(),
++                NSUserInterfaceLayoutDirection::RightToLeft
++            );
++            assert_eq!(
++                content_view.userInterfaceLayoutDirection(),
++                NSUserInterfaceLayoutDirection::RightToLeft
++            );
++            assert_eq!(content_view.frame().origin.x, 0.0);
++            assert_eq!(content_view.frame().origin.y, 0.0);
++            assert_eq!(
++                content_view.frame().size.width as f32,
++                f32::from(window.viewport_size().width)
++            );
++
++            let close = ns_window
++                .standardWindowButton(NSWindowButton::CloseButton)
++                .unwrap();
++            let minimize = ns_window
++                .standardWindowButton(NSWindowButton::MiniaturizeButton)
++                .unwrap();
++            let zoom = ns_window
++                .standardWindowButton(NSWindowButton::ZoomButton)
++                .unwrap();
++            let width = ns_window.frame().size.width;
++            assert!(close.frame().origin.x > minimize.frame().origin.x);
++            assert!(minimize.frame().origin.x > zoom.frame().origin.x);
++            let expected_close_x = width - 22.0 - close.frame().size.width;
++            assert!(
++                (close.frame().origin.x - expected_close_x).abs() < 1.0,
++                "close.x={} expected={expected_close_x}",
++                close.frame().origin.x
++            );
++
++            window.set_layout_direction(LayoutDirection::Ltr);
++            assert_eq!(
++                ns_window.windowTitlebarLayoutDirection(),
++                NSUserInterfaceLayoutDirection::LeftToRight
++            );
++            assert_eq!(
++                view.userInterfaceLayoutDirection(),
++                NSUserInterfaceLayoutDirection::LeftToRight
++            );
++            let close_ltr = ns_window
++                .standardWindowButton(NSWindowButton::CloseButton)
++                .unwrap();
++            let minimize_ltr = ns_window
++                .standardWindowButton(NSWindowButton::MiniaturizeButton)
++                .unwrap();
++            let zoom_ltr = ns_window
++                .standardWindowButton(NSWindowButton::ZoomButton)
++                .unwrap();
++            assert!(close_ltr.frame().origin.x < minimize_ltr.frame().origin.x);
++            assert!(minimize_ltr.frame().origin.x < zoom_ltr.frame().origin.x);
++            assert!((close_ltr.frame().origin.x - 22.0).abs() < 1.0);
++
++            window.set_layout_direction(LayoutDirection::Rtl);
++            assert_eq!(
++                ns_window.windowTitlebarLayoutDirection(),
++                NSUserInterfaceLayoutDirection::RightToLeft
++            );
++            let close_rtl_again = ns_window
++                .standardWindowButton(NSWindowButton::CloseButton)
++                .unwrap();
++            assert!(
++                (close_rtl_again.frame().origin.x - expected_close_x).abs() < 1.0,
++                "close_rtl_again.x={} expected={expected_close_x}",
++                close_rtl_again.frame().origin.x
++            );
++        })
++        .unwrap();
++
++    let default_titlebar = cx
++        .open_window(
++            WindowOptions {
++                show: false,
++                titlebar: Some(TitlebarOptions {
++                    appears_transparent: false,
++                    traffic_light_position: None,
++                    ..Default::default()
++                }),
++                layout_direction: Some(LayoutDirection::Rtl),
++                ..crate::desktop::window_options()
++            },
++            |_, cx| cx.new(|_| EmptyView),
++        )
++        .await
++        .unwrap();
++
++    default_titlebar
++        .update(cx, |_, window, _| {
++            let view = native_view(window);
++            let ns_window = view.window().expect("view is attached to its window");
++            let width = ns_window.frame().size.width;
++            let close = ns_window
++                .standardWindowButton(NSWindowButton::CloseButton)
++                .unwrap();
++            let minimize = ns_window
++                .standardWindowButton(NSWindowButton::MiniaturizeButton)
++                .unwrap();
++            let zoom = ns_window
++                .standardWindowButton(NSWindowButton::ZoomButton)
++                .unwrap();
++            assert!(close.frame().origin.x > width / 2.0);
++            assert!(close.frame().origin.x > minimize.frame().origin.x);
++            assert!(minimize.frame().origin.x > zoom.frame().origin.x);
++
++            window.set_layout_direction(LayoutDirection::Ltr);
++            let close_ltr = ns_window
++                .standardWindowButton(NSWindowButton::CloseButton)
++                .unwrap();
++            let minimize_ltr = ns_window
++                .standardWindowButton(NSWindowButton::MiniaturizeButton)
++                .unwrap();
++            assert!(close_ltr.frame().origin.x < width / 2.0);
++            assert!(close_ltr.frame().origin.x < minimize_ltr.frame().origin.x);
++        })
++        .unwrap();
++}
