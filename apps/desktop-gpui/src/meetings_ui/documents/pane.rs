@@ -493,22 +493,26 @@ impl Pane {
         let palette = Palette::new(theme);
         let notes_theme = style::notes_theme(theme);
         let notes = cx.new(|cx| {
-            NotesEditor::new(
+            let mut editor = NotesEditor::new(
                 Document::new(),
                 notes_theme.clone(),
                 labels(tr::documents::editor::placeholder()),
                 window,
                 cx,
-            )
+            );
+            editor.set_native_host(crate::platform::notes_native::notes_native_host(), cx);
+            editor
         });
         let enhanced = cx.new(|cx| {
-            NotesEditor::new(
+            let mut editor = NotesEditor::new(
                 Document::new(),
                 notes_theme.clone(),
                 labels(tr::documents::editor::generated_placeholder()),
                 window,
                 cx,
-            )
+            );
+            editor.set_native_host(crate::platform::notes_native::notes_native_host(), cx);
+            editor
         });
         let title = cx.new(|cx| TextInputState::single_line(window, cx));
         let participant_input = cx.new(|cx| {

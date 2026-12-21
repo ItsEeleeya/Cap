@@ -62,7 +62,9 @@ pub(crate) struct Frame {
     veils: Vec<PaintQuad>,
     writer: Option<crate::writing::Scene>,
     caret: Option<PaintQuad>,
+    caret_bounds: Option<Bounds<Pixels>>,
     caret_drawn: bool,
+    focused: bool,
     scrollbar: Option<PaintQuad>,
     cursor: CursorStyle,
     animating: bool,
@@ -1131,10 +1133,43 @@ impl Element for NotesElement {
                 theme.ink_alpha(0.10)
             };
 
+        if let Some(rect_sel) = this.rect_selection.as_ref() {
+            for (block_idx, range) in &rect_sel.slices {
+                if range.is_empty() {
+                    continue;
+                }
+                let Some(p) = painted.iter().find(|p| p.index == *block_idx) else {
+                    continue;
+                };
+                let Some(layout) = store.slots[*block_idx].layout.as_ref() else {
+                    continue;
+                };
+                let vstart = layout.to_virtual(range.start);
+                let vend = layout.to_virtual(range.end);
+                for (x0, y0, x1, y1) in layout.range_rects(vstart..vend) {
+                    under.push(fill(
+                        rect(
+                            p.text_left + x0,
+                            p.text_top + y0,
+                            p.text_left + x1,
+                            p.text_top + y1,
+                        ),
+                        selection_color,
+                    ));
+                }
+            }
+        }
+
+        let has_rect_sel = this
+            .rect_selection
+            .as_ref()
+            .is_some_and(|r| r.slices.iter().any(|(_, range)| !range.is_empty()));
         let mut caret_quad = None;
+        let mut caret_bounds = None;
         let show_caret = focused
             && active
             && !this.read_only
+            && !has_rect_sel
             && (selection.is_collapsed() || this.composition.is_some())
             && doc
                 .blocks
@@ -1152,10 +1187,6 @@ impl Element for NotesElement {
             let caret = layout.caret(virtual_offset, upstream);
             let target_x = p.text_left + caret.x - column_left;
             let target_y = p.text_top + caret.top - top + scroll;
-            // The caret sits where the text is, the moment it is painted. It
-            // used to glide 70 ms to each new place: every keystroke started
-            // a run of animation frames, so the next key waited for the
-            // display's next refresh and the caret trailed the text.
             let (x, y) = (target_x, target_y);
             let (alpha, next) = blink(now.saturating_duration_since(this.caret_epoch));
             match next {
@@ -1165,6 +1196,7 @@ impl Element for NotesElement {
             let w = f32::from(theme.caret_width);
             let x = column_left + x - w / 2.;
             let y = top + y - scroll;
+            caret_bounds = Some(rect(x, y, x + w.max(1.), y + caret.height));
             if alpha > 0.01 {
                 caret_quad = Some(quad(
                     rect(x, y, x + w, y + caret.height),
@@ -1174,6 +1206,57 @@ impl Element for NotesElement {
                     transparent_black(),
                     Default::default(),
                 ));
+            }
+        }
+
+        if !this.read_only && this.checking_options.spell_check && this.native_host.is_some() {
+            let spell_color = gpui::hsla(0.0, 0.85, 0.52, 0.85);
+            for p in &painted {
+                let Some(block) = doc.blocks.get(p.index) else {
+                    continue;
+                };
+                if matches!(block.kind, BlockKind::Code { .. } | BlockKind::Rule) {
+                    continue;
+                }
+                let Some(layout) = store.slots[p.index].layout.as_ref() else {
+                    continue;
+                };
+                let misspelled = this.misspelled_ranges_for_block(block.id, &block.text);
+                for range in misspelled {
+                    if focused
+                        && selection.is_collapsed()
+                        && head.block == p.index
+                        && head.offset >= range.start
+                        && head.offset <= range.end
+                    {
+                        continue;
+                    }
+                    let vstart = layout.to_virtual(range.start);
+                    let vend = layout.to_virtual(range.end);
+                    for (x0, _, x1, y1) in layout.range_rects(vstart..vend) {
+                        let sx = p.text_left + x0;
+                        let ex = p.text_left + x1;
+                        let y = p.text_top + y1 - 1.5;
+                        if ex - sx < 2. {
+                            continue;
+                        }
+                        let mut builder = PathBuilder::stroke(px(1.25));
+                        let step = 2.5_f32;
+                        let amp = 0.9_f32;
+                        let mut cx_pos = sx;
+                        let mut up = false;
+                        builder.move_to(point(px(cx_pos), px(y)));
+                        while cx_pos < ex {
+                            cx_pos = (cx_pos + step).min(ex);
+                            let wy = if up { y - amp } else { y + amp };
+                            builder.line_to(point(px(cx_pos), px(wy)));
+                            up = !up;
+                        }
+                        if let Ok(path) = builder.build() {
+                            strokes.push((path, spell_color));
+                        }
+                    }
+                }
             }
         }
 
@@ -1294,6 +1377,17 @@ impl Element for NotesElement {
             }
         }
 
+        let mods = window.modifiers();
+        let alt_cursor = cfg!(target_os = "macos")
+            && !this.read_only
+            && ((mods.alt && !mods.shift && !mods.platform && !mods.control)
+                || matches!(
+                    this.drag,
+                    Some(crate::editor::Drag {
+                        unit: crate::editor::DragUnit::Rect(_),
+                        ..
+                    })
+                ));
         let cursor = if this.hover.scrollbar {
             CursorStyle::Arrow
         } else if this.hover.checkbox.is_some()
@@ -1301,6 +1395,8 @@ impl Element for NotesElement {
             || this.source_hover.is_some_and(|h| h.on_label)
         {
             CursorStyle::PointingHand
+        } else if alt_cursor {
+            CursorStyle::Crosshair
         } else {
             CursorStyle::IBeam
         };
@@ -1367,7 +1463,9 @@ impl Element for NotesElement {
             veils,
             writer,
             caret: caret_quad,
+            caret_bounds,
             caret_drawn: false,
+            focused,
             scrollbar,
             cursor,
             animating,
@@ -1441,9 +1539,32 @@ impl Element for NotesElement {
                     window.paint_path(path, color);
                 }
             }
-            if let Some(caret) = frame.caret.take() {
-                frame.caret_drawn = true;
-                window.paint_quad(caret);
+            let (native_host, read_only) = {
+                let view = self.view.read(cx);
+                (view.native_host.clone(), view.read_only)
+            };
+            if !read_only && let Some(host) = native_host.as_ref() {
+                host.register_multiline_text_bounds(window, self.view.entity_id(), bounds, cx);
+            }
+            if let Some(cb) = frame.caret_bounds.take() {
+                let painted_natively = native_host.as_ref().is_some_and(|host| {
+                    host.show_native_caret(window, cb, window.content_mask().bounds, cx)
+                });
+                if painted_natively {
+                    frame.caret_drawn = true;
+                } else if let Some(caret) = frame.caret.take() {
+                    frame.caret_drawn = true;
+                    window.paint_quad(caret);
+                }
+            } else if frame.focused
+                && let Some(host) = native_host.as_ref()
+            {
+                host.hide_native_caret(window, cx);
+            }
+            if frame.focused
+                && let Some(host) = native_host.as_ref()
+            {
+                host.update_writing_tools_bounds(window, bounds, window.content_mask().bounds, cx);
             }
             if let Some(thumb) = frame.scrollbar.take() {
                 window.paint_quad(thumb);

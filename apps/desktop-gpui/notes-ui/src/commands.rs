@@ -191,6 +191,10 @@ impl NotesEditor {
     }
 
     pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(rect_text) = self.rect_selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(rect_text));
+            return true;
+        }
         if self.editor.selection().is_collapsed() {
             return false;
         }
@@ -206,6 +210,12 @@ impl NotesEditor {
     pub(crate) fn on_cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             self.copy_selection(cx);
+            return;
+        }
+        if self.rect_selection.is_some() {
+            if self.copy_selection(cx) {
+                self.replace_rect_selection("", cx);
+            }
             return;
         }
         if self.copy_selection(cx) {
@@ -250,12 +260,30 @@ impl NotesEditor {
         if self.read_only {
             return;
         }
+        if self
+            .rect_selection
+            .as_ref()
+            .is_some_and(|r| r.slices.iter().any(|(_, range)| !range.is_empty()))
+        {
+            self.replace_rect_selection("", cx);
+            return;
+        }
+        self.rect_selection = None;
         self.composition = None;
         let change = self.editor.backspace();
         self.after_edit(change, before, typing_slash, cx);
     }
 
     pub(crate) fn on_delete(&mut self, _: &DeleteForward, _: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .rect_selection
+            .as_ref()
+            .is_some_and(|r| r.slices.iter().any(|(_, range)| !range.is_empty()))
+        {
+            self.replace_rect_selection("", cx);
+            return;
+        }
+        self.rect_selection = None;
         self.edit(cx, |editor| editor.delete_forward());
     }
 
@@ -359,6 +387,10 @@ impl NotesEditor {
     }
 
     pub(crate) fn on_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rect_selection.take().is_some() {
+            cx.notify();
+            return;
+        }
         if self.slash.take().is_some() || self.menu.take().is_some() {
             cx.notify();
             return;

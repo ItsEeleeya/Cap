@@ -17,7 +17,9 @@ pub mod glass_lens;
 /// auto-hide reveal, below context menus.
 pub const MAIN_WINDOW_LEVEL: isize = 100;
 
+pub mod notes_native;
 pub mod popup_menu;
+pub mod text_input;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg(any(target_os = "linux", test))]
 pub(crate) enum LinuxFileDialogError {
