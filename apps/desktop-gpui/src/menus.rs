@@ -220,7 +220,15 @@ pub fn init(cx: &mut App) {
     )]);
     #[cfg(feature = "cap-ui-tuning")]
     {
-        cx.bind_keys([KeyBinding::new("secondary-shift-f6", OpenCapUiTuning, None)]);
+        cx.bind_keys([KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-shift-f6"
+            } else {
+                "ctrl-shift-f6"
+            },
+            OpenCapUiTuning,
+            None,
+        )]);
         cx.on_action(|_: &OpenCapUiTuning, cx: &mut App| {
             crate::dev::cap_ui_tuning::open(cx);
         });
