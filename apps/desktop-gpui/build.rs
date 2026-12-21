@@ -57,7 +57,8 @@ fn build_live_text(minimum: &str) {
 
     let source = "native/live_text.swift";
     println!("cargo:rerun-if-changed={source}");
-    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let raw_out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
+    let out = std::fs::canonicalize(&raw_out).unwrap_or(raw_out);
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
