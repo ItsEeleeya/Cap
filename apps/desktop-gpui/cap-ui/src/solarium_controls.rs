@@ -4,6 +4,17 @@ use std::time::Instant;
 
 use gpui::{Bounds, ElementId, Pixels, point, px, size};
 
+pub use crate::physics::{
+    Curve, Spring1D, flex_stretch_amount, jelly_scales, jelly_scales_axes, rubber_band_clamp,
+    rubber_band_offset,
+};
+use crate::physics::{
+    DragJellyOscillator, UIUI_DRIFT_TRANSLATION_FACTOR, UIUI_LENS_HANG_TIME_SECS,
+    UIUI_LIFT_SPRING_DAMPING, UIUI_LIFT_SPRING_IMPULSE, UIUI_LIFT_SPRING_RESPONSE,
+    UIUI_SLIDER_PAN_DAMPING, UIUI_SQUISH_FACTOR, UIUI_STRETCH_WIDTH_FACTOR,
+    UIUI_UNLIFT_EXPANSION_DAMPING, UIUI_UNLIFT_EXPANSION_IMPULSE, UIUI_UNLIFT_EXPANSION_RESPONSE,
+    UIUI_UNLIFT_MATERIAL_DAMPING, UIUI_UNLIFT_MATERIAL_RESPONSE, soft_limit,
+};
 use crate::platform::glass_lens::{self, GlassControlsTuning};
 
 static SOLARIUM_DEFAULT: AtomicBool = AtomicBool::new(false);
@@ -16,236 +27,10 @@ pub fn solarium_default() -> bool {
     glass_lens::is_solarium_os() && SOLARIUM_DEFAULT.load(Ordering::Relaxed)
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Curve {
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-}
-
-impl Curve {
-    pub const LINEAR: Self = Self {
-        x1: 0.0,
-        y1: 0.0,
-        x2: 1.0,
-        y2: 1.0,
-    };
-    pub const EASE: Self = Self {
-        x1: 0.25,
-        y1: 0.1,
-        x2: 0.25,
-        y2: 1.0,
-    };
-    pub const EASE_OUT: Self = Self {
-        x1: 0.0,
-        y1: 0.0,
-        x2: 0.58,
-        y2: 1.0,
-    };
-    pub const EASE_IN: Self = Self {
-        x1: 0.42,
-        y1: 0.0,
-        x2: 1.0,
-        y2: 1.0,
-    };
-    pub const EASE_IN_CUBIC: Self = Self {
-        x1: 0.55,
-        y1: 0.055,
-        x2: 0.675,
-        y2: 0.19,
-    };
-    pub const EASE_OUT_CUBIC: Self = Self {
-        x1: 0.215,
-        y1: 0.61,
-        x2: 0.355,
-        y2: 1.0,
-    };
-    pub const EASE_IN_OUT_CUBIC: Self = Self {
-        x1: 0.645,
-        y1: 0.045,
-        x2: 0.355,
-        y2: 1.0,
-    };
-    pub const EASE_IN_OUT_QUAD: Self = Self {
-        x1: 0.455,
-        y1: 0.03,
-        x2: 0.515,
-        y2: 0.955,
-    };
-    pub const EASE_OUT_BACK: Self = Self {
-        x1: 0.175,
-        y1: 0.885,
-        x2: 0.32,
-        y2: 1.275,
-    };
-
-    fn bezier(a1: f64, a2: f64, t: f64) -> f64 {
-        let c = 3.0 * a1;
-        let b = 3.0 * (a2 - a1) - c;
-        let a = 1.0 - c - b;
-        ((a * t + b) * t + c) * t
-    }
-
-    fn slope(a1: f64, a2: f64, t: f64) -> f64 {
-        let c = 3.0 * a1;
-        let b = 3.0 * (a2 - a1) - c;
-        let a = 1.0 - c - b;
-        (3.0 * a * t + 2.0 * b) * t + c
-    }
-
-    pub fn eval(self, t: f32) -> f32 {
-        let t = f64::from(t.clamp(0.0, 1.0));
-        if (self.x1 - self.y1).abs() < 1e-9 && (self.x2 - self.y2).abs() < 1e-9 {
-            return t as f32;
-        }
-        let mut u = t;
-        for _ in 0..8 {
-            let x = Self::bezier(self.x1, self.x2, u) - t;
-            if x.abs() < 1e-6 {
-                break;
-            }
-            let d = Self::slope(self.x1, self.x2, u);
-            if d.abs() < 1e-6 {
-                break;
-            }
-            u -= x / d;
-        }
-        if !(0.0..=1.0).contains(&u) {
-            u = t;
-        }
-        Self::bezier(self.y1, self.y2, u) as f32
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Spring1D {
-    pub value: f32,
-    pub velocity: f32,
-    pub target: f32,
-    stiffness: f32,
-    damping: f32,
-    active: bool,
-}
-
-impl Spring1D {
-    pub fn from_response_bounce(initial: f32, response_secs: f32, bounce: f32) -> Self {
-        let mut spring = Self {
-            value: initial,
-            velocity: 0.0,
-            target: initial,
-            stiffness: 0.0,
-            damping: 0.0,
-            active: false,
-        };
-        spring.set_response_bounce(response_secs, bounce);
-        spring
-    }
-
-    pub fn set_response_bounce(&mut self, response_secs: f32, bounce: f32) {
-        let response = response_secs.max(0.04);
-        let omega = std::f32::consts::TAU / response;
-        let bounce = bounce.clamp(-0.95, 0.95);
-        let zeta = if bounce >= 0.0 {
-            1.0 - bounce
-        } else {
-            1.0 / (1.0 + bounce)
-        };
-        self.stiffness = omega * omega;
-        self.damping = 2.0 * zeta * omega;
-    }
-
-    pub fn jump(&mut self, next: f32) {
-        self.value = next;
-        self.target = next;
-        self.velocity = 0.0;
-        self.active = false;
-    }
-
-    pub fn animate_to(&mut self, target: f32, response_secs: f32, bounce: f32) {
-        self.target = target;
-        self.set_response_bounce(response_secs, bounce);
-        if self.is_settled_with(0.001) {
-            self.jump(target);
-        } else {
-            self.active = true;
-        }
-    }
-
-    pub fn step(&mut self, dt: f32, tolerance: f32) -> bool {
-        if !self.active && self.is_settled_with(tolerance) {
-            return false;
-        }
-        let dt = dt.clamp(0.0, 0.05);
-        if dt <= 1e-6 {
-            return !self.is_settled_with(tolerance);
-        }
-        let max_sub_step = 1.0 / 240.0;
-        let steps = ((dt / max_sub_step).ceil() as usize).clamp(1, 16);
-        let h = dt / steps as f32;
-        for _ in 0..steps {
-            let accel = -self.stiffness * (self.value - self.target) - self.damping * self.velocity;
-            self.velocity += accel * h;
-            self.value += self.velocity * h;
-        }
-        if self.is_settled_with(tolerance) {
-            self.jump(self.target);
-            false
-        } else {
-            self.active = true;
-            true
-        }
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.active
-    }
-
-    fn is_settled_with(&self, tolerance: f32) -> bool {
-        (self.value - self.target).abs() <= tolerance && self.velocity.abs() <= tolerance * 10.0
-    }
-}
-
 pub fn lens_id_for(id: &ElementId) -> u64 {
     let mut hasher = DefaultHasher::new();
     id.hash(&mut hasher);
     hasher.finish()
-}
-
-pub fn rubber_band_offset(overshoot: f32, max_band: f32, resistance: f32) -> f32 {
-    if overshoot == 0.0 || max_band <= 0.0 || resistance <= 0.0 {
-        return 0.0;
-    }
-    let sign = if overshoot < 0.0 { -1.0 } else { 1.0 };
-    sign * max_band * (1.0 - 1.0 / (1.0 + resistance * (overshoot.abs() / max_band)))
-}
-
-pub fn flex_stretch_amount(band_offset: f32, max_band: f32, flex_stretch: f32, bloom: f32) -> f32 {
-    if max_band <= 0.0 || flex_stretch <= 0.0 {
-        return 0.0;
-    }
-    (band_offset.abs() / max_band).clamp(0.0, 1.0) * flex_stretch * bloom
-}
-
-pub fn jelly_scales_axes(
-    velocity: f32,
-    max_distortion: f32,
-    velocity_scale: f32,
-    main_axis: f32,
-    cross_axis: f32,
-) -> (f32, f32) {
-    let speed = velocity.abs();
-    if !speed.is_finite() || speed < 1e-4 {
-        return (1.0, 1.0);
-    }
-    let factor = (speed / velocity_scale.max(0.05)).tanh() * max_distortion.clamp(0.0, 1.0);
-    let scale_x = (1.0 + factor * main_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
-    let scale_y = (1.0 - factor * cross_axis.clamp(-0.80, 0.80)).clamp(0.55, 1.60);
-    (scale_x, scale_y)
-}
-
-pub fn jelly_scales(velocity: f32, max_distortion: f32, velocity_scale: f32) -> (f32, f32) {
-    jelly_scales_axes(velocity, max_distortion, velocity_scale, 0.34, 0.28)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -335,11 +120,7 @@ impl IndicatorJelly {
     };
 
     fn soft_limit(x: f32, cap: f32) -> f32 {
-        if cap <= 0.0 {
-            return 0.0;
-        }
-        let e = (-2.0 * x / cap).exp();
-        cap * (1.0 - e) / (1.0 + e)
+        soft_limit(x, cap)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -439,93 +220,6 @@ impl IndicatorJelly {
             scale_y: scale_y.max(0.05),
             offset_x: (right + left) * 0.5,
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct DragJellyOscillator {
-    u: f32,
-    ud: f32,
-    v_smooth: f32,
-    speed_avg: f32,
-    last_lead: f32,
-    primed: bool,
-}
-
-impl DragJellyOscillator {
-    const TAU_IN: f32 = 0.035;
-    const OMEGA: f32 = 26.0;
-    const ZETA: f32 = 0.36;
-    const OMEGA2: f32 = Self::OMEGA * Self::OMEGA;
-    const TWO_ZETA_OMEGA: f32 = 2.0 * Self::ZETA * Self::OMEGA;
-    const GAIN: f32 = 0.014;
-    const MAX_SUB_STEP: f32 = 1.0 / 120.0;
-
-    fn value(&self) -> f32 {
-        self.u
-    }
-
-    fn is_active(&self) -> bool {
-        self.u.abs() >= 2e-4
-            || self.ud.abs() >= 2e-3
-            || self.v_smooth.abs() >= 1e-3
-            || self.speed_avg >= 1e-3
-    }
-
-    fn prime(&mut self, lead_cells: f32) {
-        self.last_lead = lead_cells;
-        self.primed = true;
-    }
-
-    fn advance(&mut self, dt: f32, lead_cells: f32, dragging: bool, tau_hp: f32) {
-        if !self.primed {
-            self.prime(lead_cells);
-            return;
-        }
-        if dt <= 1e-6 {
-            return;
-        }
-        let dt = dt.clamp(0.0, 0.05);
-        let v_cells = if dragging {
-            (lead_cells - self.last_lead) / dt
-        } else {
-            0.0
-        };
-        self.last_lead = lead_cells;
-
-        let clamped_tau_hp = tau_hp.clamp(0.03, 1.0);
-        let steps = ((dt / Self::MAX_SUB_STEP).ceil() as usize).clamp(1, 8);
-        let h = dt / steps as f32;
-        let alpha_in = 1.0 - (-h / Self::TAU_IN).exp();
-        let alpha_hp = 1.0 - (-h / clamped_tau_hp).exp();
-
-        for _ in 0..steps {
-            self.v_smooth += alpha_in * (v_cells - self.v_smooth);
-            let speed = self.v_smooth.abs();
-            self.speed_avg += alpha_hp * (speed - self.speed_avg);
-            let target = Self::GAIN * (speed - self.speed_avg);
-            let accel = Self::OMEGA2 * (target - self.u) - Self::TWO_ZETA_OMEGA * self.ud;
-            self.ud += accel * h;
-            self.u += self.ud * h;
-        }
-
-        if !self.is_active() {
-            self.u = 0.0;
-            self.ud = 0.0;
-            self.v_smooth = 0.0;
-            self.speed_avg = 0.0;
-            if !dragging {
-                self.primed = false;
-            }
-        }
-    }
-
-    fn reset(&mut self) {
-        self.u = 0.0;
-        self.ud = 0.0;
-        self.v_smooth = 0.0;
-        self.speed_avg = 0.0;
-        self.primed = false;
     }
 }
 
@@ -1495,7 +1189,7 @@ pub fn switch_lens_bounds(
     )
 }
 
-const SLIDER_OVERSHOOT_SETTLE_SECS: f32 = 0.28;
+const SLIDER_OVERSHOOT_SETTLE_SECS: f32 = 0.40;
 const SLIDER_MAX_OVERDRAG: f32 = 48.0;
 const SLIDER_JELLY_CELLS: f32 = 4.0;
 
@@ -1504,8 +1198,12 @@ pub struct SliderMotionState {
     pub grab_offset: f32,
     press_pos: f32,
     bloom_armed: bool,
-    scale_t: f32,
-    thickness_t: f32,
+    was_lifted: bool,
+    lift_started_at: Option<Instant>,
+    unlift_deadline: Option<Instant>,
+    expansion_spring: Spring1D,
+    lift_spring: Spring1D,
+    fallback_press_t: f32,
     overshoot_px: f32,
     overshoot_spring: Spring1D,
     drag_osc: DragJellyOscillator,
@@ -1519,13 +1217,25 @@ impl Default for SliderMotionState {
             grab_offset: 0.0,
             press_pos: 0.0,
             bloom_armed: false,
-            scale_t: 0.0,
-            thickness_t: 0.0,
+            was_lifted: false,
+            lift_started_at: None,
+            unlift_deadline: None,
+            expansion_spring: Spring1D::from_response_damping(
+                0.0,
+                UIUI_LIFT_SPRING_RESPONSE,
+                UIUI_LIFT_SPRING_DAMPING,
+            ),
+            lift_spring: Spring1D::from_response_damping(
+                0.0,
+                UIUI_LIFT_SPRING_RESPONSE,
+                UIUI_LIFT_SPRING_DAMPING,
+            ),
+            fallback_press_t: 0.0,
             overshoot_px: 0.0,
-            overshoot_spring: Spring1D::from_response_bounce(
+            overshoot_spring: Spring1D::from_response_damping(
                 0.0,
                 SLIDER_OVERSHOOT_SETTLE_SECS,
-                0.32,
+                UIUI_SLIDER_PAN_DAMPING,
             ),
             drag_osc: DragJellyOscillator::default(),
             last_tick: Instant::now(),
@@ -1552,19 +1262,13 @@ pub struct SliderFrame {
 }
 
 pub fn slider_body_transform(base_track_w: f32, frame: SliderFrame) -> (f32, f32, f32, f32) {
-    let bx = frame.body_stretch_x;
-    let sx = frame.body_scale_x;
+    let base_w = base_track_w.max(1.0);
+    let band = frame.rubber_band_px;
+    let stretched_w = (base_w + UIUI_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
+    let tx = UIUI_DRIFT_TRANSLATION_FACTOR * band;
+    let left_offset = (base_w - stretched_w) * 0.5 + tx;
+    let sx = stretched_w / base_w;
     let sy = frame.body_scale_y;
-    let anchor_x = if bx > 1e-4 {
-        0.0
-    } else if bx < -1e-4 {
-        base_track_w
-    } else {
-        base_track_w * 0.5
-    };
-    let tx = base_track_w * frame.body_drift_frac;
-    let left_offset = anchor_x + tx - anchor_x * sx;
-    let stretched_w = base_track_w * sx;
     (left_offset, stretched_w, sx, sy)
 }
 
@@ -1697,8 +1401,12 @@ impl SliderMotionState {
         let glass_enabled = glass_lens::is_glass_lens_enabled(tuning);
 
         if reduce_motion {
-            self.scale_t = 0.0;
-            self.thickness_t = 0.0;
+            self.was_lifted = false;
+            self.lift_started_at = None;
+            self.unlift_deadline = None;
+            self.expansion_spring.jump(0.0);
+            self.lift_spring.jump(0.0);
+            self.fallback_press_t = 0.0;
             self.overshoot_px = 0.0;
             self.overshoot_spring.jump(0.0);
             self.drag_osc.reset();
@@ -1721,40 +1429,103 @@ impl SliderMotionState {
         }
 
         let speed = tuning.slider_bloom_speed.clamp(0.25, 3.0);
-        let scale_secs = tuning.slider_scale_secs.clamp(0.04, 0.6);
-        let thickness_secs = tuning.slider_thickness_secs.clamp(0.04, 0.8);
         let mut animating = false;
 
         let dragging = self.pressed && self.bloom_armed;
         let lifted = dragging || hold_lifted;
         if hold_lifted {
-            self.scale_t = 1.0;
-            self.thickness_t = if glass_enabled { 1.0 } else { 0.0 };
-        } else if lifted {
-            if self.scale_t < 1.0 {
-                self.scale_t = (self.scale_t + dt * speed / scale_secs).min(1.0);
-                if self.scale_t < 1.0 {
+            self.was_lifted = true;
+            self.unlift_deadline = None;
+            self.expansion_spring.jump(1.0);
+            self.lift_spring.jump(if glass_enabled { 1.0 } else { 0.0 });
+            self.fallback_press_t = if glass_enabled { 0.0 } else { 1.0 };
+        } else if glass_enabled {
+            if lifted && !self.was_lifted {
+                self.was_lifted = true;
+                self.lift_started_at = Some(now);
+                self.unlift_deadline = None;
+                self.expansion_spring.retarget_with_impulse(
+                    1.0,
+                    UIUI_LIFT_SPRING_RESPONSE / speed,
+                    UIUI_LIFT_SPRING_DAMPING,
+                    UIUI_LIFT_SPRING_IMPULSE,
+                );
+                self.lift_spring.retarget_with_impulse(
+                    1.0,
+                    UIUI_LIFT_SPRING_RESPONSE / speed,
+                    UIUI_LIFT_SPRING_DAMPING,
+                    UIUI_LIFT_SPRING_IMPULSE,
+                );
+            } else if !lifted && self.was_lifted {
+                self.was_lifted = false;
+                let elapsed = self
+                    .lift_started_at
+                    .map_or(UIUI_LENS_HANG_TIME_SECS, |started| {
+                        now.saturating_duration_since(started).as_secs_f32()
+                    });
+                let remainder = (UIUI_LENS_HANG_TIME_SECS / speed) - elapsed;
+                if remainder > 0.005 {
+                    self.unlift_deadline =
+                        Some(now + std::time::Duration::from_secs_f32(remainder));
+                } else {
+                    self.unlift_deadline = None;
+                    self.expansion_spring.retarget_with_impulse(
+                        0.0,
+                        UIUI_UNLIFT_EXPANSION_RESPONSE / speed,
+                        UIUI_UNLIFT_EXPANSION_DAMPING,
+                        UIUI_UNLIFT_EXPANSION_IMPULSE,
+                    );
+                    self.lift_spring.retarget_with_impulse(
+                        0.0,
+                        UIUI_UNLIFT_MATERIAL_RESPONSE / speed,
+                        UIUI_UNLIFT_MATERIAL_DAMPING,
+                        0.0,
+                    );
+                }
+            }
+
+            if let Some(deadline) = self.unlift_deadline {
+                if now >= deadline {
+                    self.unlift_deadline = None;
+                    self.expansion_spring.retarget_with_impulse(
+                        0.0,
+                        UIUI_UNLIFT_EXPANSION_RESPONSE / speed,
+                        UIUI_UNLIFT_EXPANSION_DAMPING,
+                        UIUI_UNLIFT_EXPANSION_IMPULSE,
+                    );
+                    self.lift_spring.retarget_with_impulse(
+                        0.0,
+                        UIUI_UNLIFT_MATERIAL_RESPONSE / speed,
+                        UIUI_UNLIFT_MATERIAL_DAMPING,
+                        0.0,
+                    );
+                } else {
                     animating = true;
                 }
             }
-            if glass_enabled && self.thickness_t < 1.0 {
-                self.thickness_t = (self.thickness_t + dt * speed / thickness_secs).min(1.0);
-                if self.thickness_t < 1.0 {
-                    animating = true;
-                }
-            } else if !glass_enabled {
-                self.thickness_t = 0.0;
+
+            if self.expansion_spring.step(dt, 0.0005) {
+                animating = true;
             }
+            if self.lift_spring.step(dt, 0.0005) {
+                animating = true;
+            }
+            self.fallback_press_t = 0.0;
         } else {
-            if self.scale_t > 0.0 {
-                self.scale_t = (self.scale_t - dt * speed / scale_secs).max(0.0);
-                if self.scale_t > 0.0 {
-                    animating = true;
+            self.was_lifted = lifted;
+            self.unlift_deadline = None;
+            self.expansion_spring.jump(0.0);
+            self.lift_spring.jump(0.0);
+            let target = if lifted { 1.0 } else { 0.0 };
+            let scale_secs = tuning.slider_scale_secs.clamp(0.04, 0.6);
+            if (self.fallback_press_t - target).abs() > 1e-4 {
+                let step = dt * speed / scale_secs;
+                if self.fallback_press_t < target {
+                    self.fallback_press_t = (self.fallback_press_t + step).min(target);
+                } else {
+                    self.fallback_press_t = (self.fallback_press_t - step).max(target);
                 }
-            }
-            if self.thickness_t > 0.0 {
-                self.thickness_t = (self.thickness_t - dt * speed / thickness_secs).max(0.0);
-                if self.thickness_t > 0.0 {
+                if (self.fallback_press_t - target).abs() > 1e-4 {
                     animating = true;
                 }
             }
@@ -1795,27 +1566,18 @@ impl SliderMotionState {
             (1.0, 1.0)
         };
 
-        let scale_curve = if !glass_enabled {
-            Curve::EASE_OUT.eval(self.scale_t)
-        } else if lifted {
-            Curve::EASE_OUT_BACK.eval(self.scale_t)
+        let thickness = if glass_enabled {
+            self.lift_spring.value.clamp(0.0, 1.0)
         } else {
-            1.0 - Curve::EASE_IN_CUBIC.eval(1.0 - self.scale_t)
-        };
-        let thickness = if !glass_enabled {
             0.0
-        } else if lifted {
-            Curve::EASE_OUT.eval(self.thickness_t)
-        } else {
-            1.0 - Curve::EASE_IN.eval(1.0 - self.thickness_t)
         };
 
         let scale = if glass_enabled {
             let expansion = tuning.slider_expansion.clamp(1.1, 2.2);
-            1.0 + (expansion - 1.0) * scale_curve
+            (1.0 + (expansion - 1.0) * self.expansion_spring.value).max(0.8)
         } else {
             let press_scale = tuning.fallback_press_scale.clamp(0.75, 1.0);
-            1.0 - (1.0 - press_scale) * scale_curve
+            1.0 - (1.0 - press_scale) * Curve::EASE_OUT.eval(self.fallback_press_t)
         };
 
         let max_band = tuning.slider_rubber_band_max * zoom;
@@ -1839,16 +1601,19 @@ impl SliderMotionState {
         } else {
             0.0
         };
-        let stretch_x = bx.abs() * tuning.slider_body_stretch_intensity.clamp(0.0, 0.25);
-        let body_scale_x = 1.0 + stretch_x;
-        let squash = tuning.slider_body_stretch_squash.clamp(0.0, 0.65);
-        let body_scale_y = (1.0 - stretch_x * squash).clamp(0.80, 1.0);
-        let track_squash_y = (1.0 - bx.abs() * squash).clamp(0.45, 1.0);
-        let body_drift_frac = bx * tuning.slider_body_stretch_drift.clamp(0.0, 0.1);
+        let t_squish = bx.abs();
+        let body_scale_x = 1.0 + (UIUI_STRETCH_WIDTH_FACTOR * band_px.abs()) / 200.0;
+        let track_squash_y = (1.0 - (1.0 - UIUI_SQUISH_FACTOR) * t_squish).clamp(0.75, 1.0);
+        let body_scale_y = track_squash_y;
+        let body_drift_frac = (UIUI_DRIFT_TRANSLATION_FACTOR * band_px) / 200.0;
 
-        let fade_rate = tuning.slider_material_fade_rate.max(0.2);
         let white_opacity = if glass_enabled {
-            (1.0 - thickness * fade_rate).clamp(0.0, 1.0)
+            let resting = 1.0 - thickness;
+            if resting < 1.0 / 512.0 {
+                0.0
+            } else {
+                resting.clamp(0.0, 1.0)
+            }
         } else {
             1.0
         };
@@ -1923,19 +1688,13 @@ pub fn slider_body_transform_vertical(
     base_track_h: f32,
     frame: SliderFrame,
 ) -> (f32, f32, f32, f32) {
-    let by = frame.body_stretch_x;
-    let sy = frame.body_scale_x;
+    let base_h = base_track_h.max(1.0);
+    let band = frame.rubber_band_px;
+    let stretched_h = (base_h + UIUI_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
+    let ty = -UIUI_DRIFT_TRANSLATION_FACTOR * band;
+    let top_offset = (base_h - stretched_h) * 0.5 + ty;
+    let sy = stretched_h / base_h;
     let sx = frame.body_scale_y;
-    let anchor_y = if by > 1e-4 {
-        base_track_h
-    } else if by < -1e-4 {
-        0.0
-    } else {
-        base_track_h * 0.5
-    };
-    let ty = -base_track_h * frame.body_drift_frac;
-    let top_offset = anchor_y + ty - anchor_y * sy;
-    let stretched_h = base_track_h * sy;
     (top_offset, stretched_h, sy, sx)
 }
 

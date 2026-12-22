@@ -3,9 +3,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, rgba,
 };
 
+use crate::style::StyleStyled;
 use crate::theme::{Appearance, Theme};
 use crate::visual_platform::{RtlStyled, VisualPlatform, layout_direction, visual_platform};
-use crate::widgets::continuous;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ToolbarPresentation {
@@ -122,20 +122,9 @@ pub fn render_cap_toolbar(
     on_action: impl Fn(&SharedString, &mut Window, &mut App) + Clone + 'static,
 ) -> Div {
     let dir = layout_direction(cx);
-    let platform = visual_platform(cx);
-    let is_macos = platform.is_macos();
-
-    let item_radius = match platform {
-        VisualPlatform::MacOs => {
-            if theme.solarium_glass {
-                px(999.)
-            } else {
-                px(6.)
-            }
-        }
-        VisualPlatform::Windows => px(4.),
-        VisualPlatform::Linux => px(999.),
-    };
+    let style = theme.style;
+    let colors = theme.colors;
+    let border_w = px(style.border_width);
 
     let render_group = |placement: ToolbarPlacement| -> Vec<AnyElement> {
         spec.items
@@ -152,31 +141,32 @@ pub fn render_cap_toolbar(
                         ..
                     } => div()
                         .id(SharedString::from(format!("toolbar-{id}")))
-                        .px(px(11.))
-                        .h(px(28.))
-                        .rounded(item_radius)
-                        .when(is_macos, continuous)
-                        .border_1()
+                        .px_sm(&style)
+                        .h(style.field_height())
+                        .rounded_field(&style)
+                        .border(border_w)
                         .border_color(if *prominent {
-                            theme.accent.fill
+                            colors.primary.base
                         } else {
-                            theme.border()
+                            colors.divider
                         })
                         .flex()
                         .items_center()
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
                         .when(*prominent, |el| {
-                            el.bg(theme.accent.fill).text_color(gpui::white())
+                            el.bg(colors.primary.base)
+                                .text_color(colors.primary.foreground)
                         })
                         .when(!*prominent, |el| {
-                            el.bg(theme.control_bg()).text_color(theme.text())
+                            el.bg(colors.default.base)
+                                .text_color(colors.default.foreground)
                         })
                         .when(!*disabled, |el| {
                             let hover_bg = if *prominent {
                                 theme.accent.fill_lit
                             } else {
-                                theme.control_hover_bg()
+                                colors.default.soft
                             };
                             el.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(
                                 move |_, window, cx| {
@@ -189,15 +179,14 @@ pub fn render_cap_toolbar(
                         .into_any_element(),
                     ToolbarItemKind::Toggle { label, active, .. } => div()
                         .id(SharedString::from(format!("toolbar-{id}")))
-                        .px(px(11.))
-                        .h(px(28.))
-                        .rounded(item_radius)
-                        .when(is_macos, continuous)
-                        .border_1()
+                        .px_sm(&style)
+                        .h(style.field_height())
+                        .rounded_field(&style)
+                        .border(border_w)
                         .border_color(if *active {
-                            theme.accent.focus_ring
+                            colors.focus
                         } else {
-                            theme.border()
+                            colors.divider
                         })
                         .flex()
                         .items_center()
@@ -205,120 +194,98 @@ pub fn render_cap_toolbar(
                         .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
                         .bg(if *active {
-                            theme.accent.soft_wash
+                            colors.primary.soft
                         } else {
-                            theme.control_bg()
+                            colors.default.base
                         })
                         .text_color(if *active {
                             theme.accent.ink
                         } else {
-                            theme.text()
+                            colors.foreground
                         })
                         .on_click(move |_, window, cx| {
                             on_action(&id, window, cx);
                         })
                         .child(label.clone())
                         .into_any_element(),
-                    ToolbarItemKind::Segmented { options, selected } => {
-                        let seg_outer_radius = match platform {
-                            VisualPlatform::MacOs if theme.solarium_glass => px(999.),
-                            VisualPlatform::MacOs => px(6.),
-                            VisualPlatform::Windows => px(4.),
-                            VisualPlatform::Linux => px(16.),
-                        };
-                        let seg_inner_radius = match platform {
-                            VisualPlatform::MacOs if theme.solarium_glass => px(999.),
-                            VisualPlatform::MacOs => px(4.),
-                            VisualPlatform::Windows => px(3.),
-                            VisualPlatform::Linux => px(13.),
-                        };
-                        div()
-                            .flex()
-                            .flex_row_dir(dir)
-                            .gap(px(2.))
-                            .p(px(2.))
-                            .rounded(seg_outer_radius)
-                            .when(is_macos, continuous)
-                            .border_1()
-                            .border_color(theme.border())
-                            .bg(theme.track_bg())
-                            .children(options.iter().enumerate().map(|(idx, label)| {
-                                let is_selected = idx == *selected;
-                                let seg_id = SharedString::from(format!("{id}:{idx}"));
-                                let on_action = on_action.clone();
-                                div()
-                                    .id(SharedString::from(format!("toolbar-seg-{id}-{idx}")))
-                                    .px(px(9.))
-                                    .h(px(22.))
-                                    .rounded(seg_inner_radius)
-                                    .when(is_macos, continuous)
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(12.))
-                                    .font_weight(if is_selected {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .cursor_pointer()
-                                    .bg(if is_selected {
-                                        if platform.is_macos() && theme.solarium_glass {
-                                            match theme.appearance {
-                                                Appearance::Light => rgba(0xFFFFFFDC).into(),
-                                                Appearance::Dark => rgba(0xFFFFFF2A).into(),
-                                            }
-                                        } else {
-                                            theme.accent.soft_wash
+                    ToolbarItemKind::Segmented { options, selected } => div()
+                        .flex()
+                        .flex_row_dir(dir)
+                        .gap(px(2.))
+                        .p(px(2.))
+                        .rounded_field(&style)
+                        .border(border_w)
+                        .border_color(colors.divider)
+                        .bg(colors.content_tertiary)
+                        .children(options.iter().enumerate().map(|(idx, label)| {
+                            let is_selected = idx == *selected;
+                            let seg_id = SharedString::from(format!("{id}:{idx}"));
+                            let on_action = on_action.clone();
+                            div()
+                                .id(SharedString::from(format!("toolbar-seg-{id}-{idx}")))
+                                .px_sm(&style)
+                                .h(style.scaled(22.0))
+                                .rounded_sm_style(&style)
+                                .flex()
+                                .items_center()
+                                .text_size(px(12.))
+                                .font_weight(if is_selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .cursor_pointer()
+                                .bg(if is_selected {
+                                    if style.glass {
+                                        match colors.appearance {
+                                            Appearance::Light => rgba(0xFFFFFFDC).into(),
+                                            Appearance::Dark => rgba(0xFFFFFF2A).into(),
                                         }
                                     } else {
-                                        gpui::transparent_black()
-                                    })
-                                    .text_color(if is_selected {
-                                        if platform.is_macos() && theme.solarium_glass {
-                                            theme.text()
-                                        } else {
-                                            theme.accent.ink
-                                        }
+                                        colors.primary.soft
+                                    }
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .text_color(if is_selected {
+                                    if style.glass {
+                                        colors.foreground
                                     } else {
-                                        theme.text_muted()
-                                    })
-                                    .on_click(move |_, window, cx| {
-                                        on_action(&seg_id, window, cx);
-                                    })
-                                    .child(label.clone())
-                            }))
-                            .into_any_element()
-                    }
+                                        theme.accent.ink
+                                    }
+                                } else {
+                                    colors.text_muted()
+                                })
+                                .on_click(move |_, window, cx| {
+                                    on_action(&seg_id, window, cx);
+                                })
+                                .child(label.clone())
+                        }))
+                        .into_any_element(),
                     ToolbarItemKind::FlexibleSpace => div().flex_1().into_any_element(),
                 }
             })
             .collect()
     };
 
-    let height = match platform {
-        VisualPlatform::MacOs => px(42.),
-        VisualPlatform::Windows => px(38.),
-        VisualPlatform::Linux => px(44.),
-    };
-
     div()
-        .h(height)
+        .h(style.scaled(42.0))
         .w_full()
-        .px(px(12.))
+        .px_md(&style)
         .flex()
         .flex_row_dir(dir)
         .items_center()
         .justify_between()
-        .gap(px(8.))
-        .bg(theme.card_bg())
-        .border_b_1()
-        .border_color(theme.border())
+        .gap_sm(&style)
+        .bg(colors.content_primary)
+        .border_b(border_w)
+        .border_color(colors.divider)
         .child(
             div()
                 .flex()
                 .flex_row_dir(dir)
                 .items_center()
-                .gap(px(6.))
+                .gap_xs(&style)
                 .children(render_group(ToolbarPlacement::Leading)),
         )
         .child(
@@ -326,13 +293,13 @@ pub fn render_cap_toolbar(
                 .flex()
                 .flex_row_dir(dir)
                 .items_center()
-                .gap(px(6.))
+                .gap_xs(&style)
                 .when_some(spec.title.clone(), |el, title| {
                     el.child(
                         div()
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text())
+                            .text_color(colors.foreground)
                             .child(title),
                     )
                 })
@@ -343,7 +310,7 @@ pub fn render_cap_toolbar(
                 .flex()
                 .flex_row_dir(dir)
                 .items_center()
-                .gap(px(6.))
+                .gap_xs(&style)
                 .children(render_group(ToolbarPlacement::Trailing)),
         )
 }

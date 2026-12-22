@@ -183,6 +183,7 @@ pub fn solarium_glass(cx: &App) -> bool {
 #[cfg(feature = "cap-ui-tuning")]
 pub fn set_visual_platform(platform: Option<VisualPlatform>, cx: &mut App) {
     cx.default_global::<VisualOverrides>().platform = platform;
+    crate::style::reset_style(cx);
     cx.refresh_windows();
 }
 
@@ -209,6 +210,7 @@ pub fn set_solarium_glass(enabled: Option<bool>, cx: &mut App) {
     let active = solarium_glass(cx);
     cx.default_global::<crate::platform::glass_lens::GlassControlsTuning>()
         .simulate_no_glass_lens = !active;
+    crate::style::update_style(cx, |s| s.glass = active);
     cx.refresh_windows();
 }
 
@@ -218,6 +220,7 @@ pub fn clear_overrides(cx: &mut App) {
     let active = solarium_glass(cx);
     cx.default_global::<crate::platform::glass_lens::GlassControlsTuning>()
         .simulate_no_glass_lens = !active;
+    crate::style::reset_style(cx);
     cx.set_layout_direction(gpui::LayoutDirection::Ltr);
     cx.refresh_windows();
 }

@@ -25,6 +25,7 @@ use gpui::{
 };
 
 use crate::keyboard_nav;
+use crate::physics::{remap_accelerated_bar_edge, uiui_slider_thumb_tint};
 use crate::platform::glass_lens::{self, GlassLensParams, sync_glass_lens};
 use crate::solarium_controls::{
     SliderMotionState, lens_id_for, slider_body_transform, slider_body_transform_vertical,
@@ -637,6 +638,7 @@ impl RenderOnce for Slider {
                                     fraction,
                                     vertical,
                                     use_solarium,
+                                    dark,
                                     track_bg,
                                     fill,
                                     thumb: thumb.as_ref(),
@@ -728,7 +730,7 @@ impl RenderOnce for Slider {
                                                 crossed && s.motion.is_bloom_armed()
                                             });
                                             if should_haptic && glass_lens::tuning(cx).haptics {
-                                                glass_lens::perform_alignment_haptic();
+                                                glass_lens::perform_level_change_haptic();
                                             }
                                             handler(&next_frac, window, cx);
                                         }
@@ -938,6 +940,7 @@ struct SliderPaintParams<'a> {
     fraction: f32,
     vertical: bool,
     use_solarium: bool,
+    dark: bool,
     track_bg: Hsla,
     fill: Option<Hsla>,
     thumb: Option<&'a ThumbStyle>,
@@ -955,6 +958,7 @@ fn paint_slider_visuals(window: &mut Window, p: &SliderPaintParams<'_>) {
         fraction,
         vertical,
         use_solarium,
+        dark,
         track_bg,
         fill,
         thumb,
@@ -965,7 +969,6 @@ fn paint_slider_visuals(window: &mut Window, p: &SliderPaintParams<'_>) {
         eff_scale,
         white_opacity,
     } = *p;
-    let edge = 0.03_f32;
     let ox = f32::from(bounds.origin.x);
     let oy = f32::from(bounds.origin.y);
     let bw = f32::from(bounds.size.width).max(1.0);
@@ -1034,20 +1037,10 @@ fn paint_slider_visuals(window: &mut Window, p: &SliderPaintParams<'_>) {
     } else {
         (half_thumb + travel * fraction) * s_axis
     };
-    let fill_base = if vertical {
-        (stretched_main - stretched_center).max(0.0)
-    } else {
-        stretched_center
-    };
     let fill_len = if fraction <= 0.0 {
         0.0
-    } else if fraction < edge {
-        fill_base * (fraction / edge)
-    } else if fraction > 1.0 - edge {
-        let t = (fraction - (1.0 - edge)) / edge;
-        fill_base + (stretched_main - fill_base) * t
     } else {
-        fill_base
+        remap_accelerated_bar_edge(fraction * stretched_main, stretched_main, thumb_axis)
     }
     .clamp(0.0, stretched_main);
 
@@ -1105,15 +1098,30 @@ fn paint_slider_visuals(window: &mut Window, p: &SliderPaintParams<'_>) {
             )
         };
         let thumb_rect = Bounds::new(point(px(tx), px(ty)), size(px(drawn_w), px(drawn_h)));
-        paint_slider_thumb(window, thumb_rect, thumb, white_opacity, thumb_focused);
+        let inner_tint = fill.map(uiui_slider_thumb_tint);
+        let lift = if use_solarium { frame.thickness } else { 0.0 };
+        paint_slider_thumb(
+            window,
+            thumb_rect,
+            thumb,
+            white_opacity,
+            lift,
+            dark,
+            inner_tint,
+            thumb_focused,
+        );
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_slider_thumb(
     window: &mut Window,
     rect: Bounds<Pixels>,
     thumb: &ThumbStyle,
     white_opacity: f32,
+    lift: f32,
+    dark: bool,
+    inner_tint: Option<Hsla>,
     focused: bool,
 ) {
     let radius = Corners::all(px(f32::from(rect.size.width)
@@ -1145,6 +1153,31 @@ fn paint_slider_thumb(
             quad.border_color = Hsla::from(b);
         }
         window.paint_quad(quad);
+    }
+    if lift > 0.01 {
+        let mut inner_shadows = vec![gpui::BoxShadow {
+            color: gpui::hsla(0., 0., 0., 0.06 * lift),
+            offset: point(px(0.), px(2.0 * lift)),
+            blur_radius: px(3.0 * lift),
+            spread_radius: px(0.),
+            inset: true,
+        }];
+        if let Some(tint) = inner_tint {
+            let ring_alpha = if dark { 0.40 } else { 0.15 } * lift;
+            let mut ring_color = gpui::Rgba::from(tint);
+            ring_color.a = ring_alpha;
+            inner_shadows.push(gpui::BoxShadow {
+                color: ring_color.into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(3.0),
+                spread_radius: px(1.5),
+                inset: true,
+            });
+            let mut face_tint = gpui::Rgba::from(tint);
+            face_tint.a = (if dark { 0.14 } else { 0.08 }) * lift;
+            window.paint_quad(quad_fill(rect, Hsla::from(face_tint)).corner_radii(radius));
+        }
+        window.paint_drop_shadows(rect, radius, &inner_shadows);
     }
     if focused {
         let outset = 2.0_f32;

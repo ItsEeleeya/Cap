@@ -1,9 +1,11 @@
 pub mod backdrop;
 pub mod keyboard_nav;
+pub mod physics;
 pub mod platform;
 pub mod slider;
 pub mod solarium_controls;
 pub mod solarium_segmented;
+pub mod style;
 pub mod theme;
 pub mod toggle;
 pub mod toolbar;

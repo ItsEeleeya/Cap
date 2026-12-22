@@ -9,9 +9,11 @@ use gpui::{
     point, prelude::FluentBuilder, px, rgb, rgba,
 };
 
+use crate::physics::exp_smooth;
 use crate::slider::Slider;
 use crate::solarium_segmented::{SegmentSizing, SolariumSegmentItem, SolariumSegmentedControl};
-use crate::theme::{Appearance, Theme, blend_hsla};
+use crate::style::{CaptionStyle, FocusRingStyle, StyleConfig, StyleStyled};
+use crate::theme::{Appearance, ColorTheme, Theme, blend_hsla};
 use crate::toggle::{Toggle, ToggleSize};
 use crate::visual_platform::{
     CaptionSide, LayoutDirection, LinuxDesktop, RtlStyled, VisualPlatform,
@@ -39,6 +41,8 @@ pub enum ButtonVariant {
 
 pub struct WidgetContext {
     pub theme: Theme,
+    pub style: StyleConfig,
+    pub colors: ColorTheme,
     pub platform: VisualPlatform,
     pub linux_desktop: LinuxDesktop,
     pub direction: LayoutDirection,
@@ -50,6 +54,8 @@ impl WidgetContext {
         let theme = Theme::for_window(window, cx);
         Self {
             theme,
+            style: theme.style,
+            colors: theme.colors,
             platform: theme.platform,
             linux_desktop: crate::visual_platform::linux_desktop(cx),
             direction: crate::visual_platform::layout_direction(cx),
@@ -211,19 +217,6 @@ fn with_alpha(color: Hsla, alpha: f32) -> Hsla {
     }
 }
 
-fn exp_smooth(current: f32, target: f32, dt_secs: f32, speed: f32, eps: f32) -> (f32, bool) {
-    if (current - target).abs() <= eps {
-        return (target, false);
-    }
-    let alpha = 1.0 - (-speed * dt_secs.clamp(0.0, 0.05)).exp();
-    let next = current + (target - current) * alpha;
-    if (next - target).abs() <= eps {
-        (target, false)
-    } else {
-        (next, true)
-    }
-}
-
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -260,297 +253,102 @@ fn render_button(
     disabled: bool,
     on_click: Option<ClickCallback>,
 ) -> AnyElement {
-    let theme = ctx.theme;
+    let style = ctx.style;
+    let colors = ctx.colors;
+    let dark = colors.appearance.is_dark();
 
-    if ctx.platform.is_windows() {
-        let fluent = Fluent2Tokens::for_appearance(theme.appearance);
-        let (bg, hover_bg, active_bg, fg, border, shadows) = match variant {
-            ButtonVariant::Primary => (
-                theme.accent.fill,
-                theme.accent.fill_lit,
-                darken(theme.accent.fill, 0.05),
-                gpui::white(),
-                rgba(0xFFFFFF14).into(),
-                vec![fluent.elevation_shadow()],
-            ),
-            ButtonVariant::Secondary => (
-                fluent.control_fill_default,
-                fluent.control_fill_secondary,
-                fluent.control_fill_tertiary,
-                fluent.text_primary,
-                fluent.control_stroke_default,
-                vec![fluent.elevation_shadow()],
-            ),
-            ButtonVariant::Subtle => (
-                gpui::transparent_black(),
-                fluent.subtle_fill_secondary,
-                fluent.subtle_fill_tertiary,
-                fluent.text_primary,
-                gpui::transparent_black(),
-                Vec::new(),
-            ),
-            ButtonVariant::Destructive => (
-                theme.destructive(),
-                lighten(theme.destructive(), 0.05),
-                darken(theme.destructive(), 0.06),
-                gpui::white(),
-                rgba(0xFFFFFF14).into(),
-                vec![fluent.elevation_shadow()],
-            ),
-        };
-
-        return div()
-            .id(id)
-            .h(px(32.))
-            .px(px(14.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .when(!shadows.is_empty(), |el| el.shadow(shadows))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(fg)
-            .when(disabled, |el| el.opacity(0.45))
-            .when(!disabled, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .active(move |s| s.bg(active_bg))
-                    .when_some(on_click, |el, cb| {
-                        el.on_click(move |_, window, cx| cb(window, cx))
-                    })
-            })
-            .child(label)
-            .into_any_element();
-    }
-
-    if ctx.platform.is_linux() {
-        let cosmic = CosmicTokens::for_appearance(theme.appearance);
-        let (radius, pad_x, bg, hover_bg, active_bg, fg, border) = match variant {
-            ButtonVariant::Primary => (
-                px(999.),
-                px(16.),
-                theme.accent.fill,
-                theme.accent.fill_lit,
-                darken(theme.accent.fill, 0.06),
-                gpui::white(),
-                gpui::transparent_black(),
-            ),
-            ButtonVariant::Secondary => (
-                px(999.),
-                px(16.),
-                cosmic.control,
-                cosmic.hover,
-                cosmic.active,
-                cosmic.text,
-                cosmic.divider,
-            ),
-            ButtonVariant::Subtle => (
-                px(8.),
-                px(12.),
-                gpui::transparent_black(),
-                cosmic.hover,
-                cosmic.active,
-                cosmic.text,
-                gpui::transparent_black(),
-            ),
-            ButtonVariant::Destructive => (
-                px(999.),
-                px(16.),
-                theme.destructive(),
-                lighten(theme.destructive(), 0.05),
-                darken(theme.destructive(), 0.06),
-                gpui::white(),
-                gpui::transparent_black(),
-            ),
-        };
-
-        return div()
-            .id(id)
-            .h(px(32.))
-            .px(pad_x)
-            .rounded(radius)
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(fg)
-            .when(disabled, |el| el.opacity(0.45))
-            .when(!disabled, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .active(move |s| s.bg(active_bg))
-                    .when_some(on_click, |el, cb| {
-                        el.on_click(move |_, window, cx| cb(window, cx))
-                    })
-            })
-            .child(label)
-            .into_any_element();
-    }
-
-    let (radius, height, pad_x) = if ctx.solarium_glass {
-        (px(999.), px(30.), px(14.))
-    } else {
-        (px(6.), px(26.), px(12.))
-    };
-
-    let (bg, hover_bg, active_bg, fg, border, shadows) = if ctx.solarium_glass {
-        let (bg, hover_bg, active_bg, fg, border) = match variant {
-            ButtonVariant::Primary => (
-                theme.accent.fill,
-                theme.accent.fill_lit,
-                darken(theme.accent.fill, 0.06),
-                gpui::white(),
-                theme.accent.fill,
-            ),
-            ButtonVariant::Secondary => (
-                theme.control_bg(),
-                theme.control_hover_bg(),
-                darken(theme.control_bg(), 0.04),
-                theme.text(),
-                match theme.appearance {
-                    Appearance::Light => rgba(0xFFFFFFCC).into(),
-                    Appearance::Dark => rgba(0xFFFFFF30).into(),
-                },
-            ),
-            ButtonVariant::Subtle => (
-                gpui::transparent_black(),
-                theme.control_hover_bg(),
-                theme.track_bg(),
-                theme.text(),
-                gpui::transparent_black(),
-            ),
-            ButtonVariant::Destructive => (
-                theme.destructive(),
-                lighten(theme.destructive(), 0.05),
-                darken(theme.destructive(), 0.06),
-                gpui::white(),
-                theme.destructive(),
-            ),
-        };
-        let shadows = if variant != ButtonVariant::Subtle {
-            vec![drop_shadow(
-                match theme.appearance {
-                    Appearance::Light => rgba(0x00000014).into(),
-                    Appearance::Dark => rgba(0x00000048).into(),
-                },
-                1.,
-                4.,
-            )]
-        } else {
-            Vec::new()
-        };
-        (bg, hover_bg, active_bg, fg, border, shadows)
-    } else {
-        let drop = drop_shadow(
-            match theme.appearance {
-                Appearance::Light => rgba(0x0000001F).into(),
-                Appearance::Dark => rgba(0x00000061).into(),
+    let (bg, hover_bg, active_bg, fg, border) = match variant {
+        ButtonVariant::Primary => (
+            colors.primary.base,
+            ctx.theme.accent.fill_lit,
+            darken(colors.primary.base, 0.06),
+            colors.primary.foreground,
+            if style.glass {
+                colors.primary.base
+            } else {
+                darken(colors.primary.base, 0.08)
             },
-            1.,
-            1.,
-        );
-        match variant {
-            ButtonVariant::Primary => (
-                theme.accent.fill,
-                darken(theme.accent.fill, 0.03),
-                darken(theme.accent.fill, 0.08),
-                gpui::white(),
-                darken(theme.accent.fill, 0.08),
-                vec![
-                    top_inset_highlight(match theme.appearance {
-                        Appearance::Light => rgba(0xFFFFFF47).into(),
-                        Appearance::Dark => rgba(0xFFFFFF29).into(),
-                    }),
-                    drop,
-                ],
-            ),
-            ButtonVariant::Secondary => (
-                match theme.appearance {
-                    Appearance::Light => rgba(0xFFFFFFFA).into(),
-                    Appearance::Dark => rgba(0xFFFFFF18).into(),
-                },
-                match theme.appearance {
-                    Appearance::Light => rgb(0xF4F4F6).into(),
-                    Appearance::Dark => rgba(0xFFFFFF22).into(),
-                },
-                match theme.appearance {
-                    Appearance::Light => rgb(0xE8E8ED).into(),
-                    Appearance::Dark => rgba(0xFFFFFF2E).into(),
-                },
-                theme.text(),
-                match theme.appearance {
-                    Appearance::Light => rgba(0x0000001F).into(),
-                    Appearance::Dark => rgba(0xFFFFFF1C).into(),
-                },
-                vec![
-                    top_inset_highlight(match theme.appearance {
-                        Appearance::Light => rgba(0xFFFFFFA6).into(),
-                        Appearance::Dark => rgba(0xFFFFFF1A).into(),
-                    }),
-                    drop,
-                ],
-            ),
-            ButtonVariant::Subtle => (
-                gpui::transparent_black(),
-                theme.control_hover_bg(),
-                theme.track_bg(),
-                theme.text(),
-                gpui::transparent_black(),
-                Vec::new(),
-            ),
-            ButtonVariant::Destructive => (
-                theme.destructive(),
-                darken(theme.destructive(), 0.03),
-                darken(theme.destructive(), 0.08),
-                gpui::white(),
-                darken(theme.destructive(), 0.08),
-                vec![
-                    top_inset_highlight(match theme.appearance {
-                        Appearance::Light => rgba(0xFFFFFF47).into(),
-                        Appearance::Dark => rgba(0xFFFFFF29).into(),
-                    }),
-                    drop,
-                ],
-            ),
-        }
+        ),
+        ButtonVariant::Secondary => (
+            colors.default.base,
+            colors.default.soft,
+            darken(colors.default.base, 0.05),
+            colors.default.foreground,
+            if style.glass {
+                if dark {
+                    rgba(0xFFFFFF30).into()
+                } else {
+                    rgba(0xFFFFFFCC).into()
+                }
+            } else {
+                colors.divider
+            },
+        ),
+        ButtonVariant::Subtle => (
+            gpui::transparent_black(),
+            colors.default.soft,
+            colors.content_tertiary,
+            colors.foreground,
+            gpui::transparent_black(),
+        ),
+        ButtonVariant::Destructive => (
+            colors.danger.base,
+            lighten(colors.danger.base, 0.05),
+            darken(colors.danger.base, 0.06),
+            colors.danger.foreground,
+            if style.glass {
+                colors.danger.base
+            } else {
+                darken(colors.danger.base, 0.08)
+            },
+        ),
     };
 
-    continuous(
-        div()
-            .id(id)
-            .h(height)
-            .px(pad_x)
-            .rounded(radius)
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .when(!shadows.is_empty(), |el| el.shadow(shadows))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(fg)
-            .when(disabled, |el| el.opacity(0.45))
-            .when(!disabled, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(hover_bg))
-                    .active(move |s| s.bg(active_bg))
-                    .when_some(on_click, |el, cb| {
-                        el.on_click(move |_, window, cx| cb(window, cx))
-                    })
-            })
-            .child(label),
-    )
-    .into_any_element()
+    let depth = style.depth.clamp(0.0, 1.0);
+    let shadows = if variant == ButtonVariant::Subtle || depth <= 0.01 {
+        Vec::new()
+    } else {
+        let mut s = Vec::new();
+        if !style.glass {
+            let inset_alpha = if dark { 0.16 * depth } else { 0.35 * depth };
+            s.push(top_inset_highlight(gpui::hsla(0., 0., 1., inset_alpha)));
+        }
+        let drop_alpha = if dark { 0.42 * depth } else { 0.14 * depth };
+        let blur = if style.glass {
+            5.0 * depth
+        } else {
+            2.0 * depth
+        };
+        s.push(drop_shadow(gpui::hsla(0., 0., 0., drop_alpha), 1., blur));
+        s
+    };
+
+    div()
+        .id(id)
+        .h(style.selector_height())
+        .px_md(&style)
+        .rounded_selector(&style)
+        .border(px(style.border_width))
+        .border_color(border)
+        .bg(bg)
+        .when(!shadows.is_empty(), |el| el.shadow(shadows))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(fg)
+        .when(disabled, |el| el.opacity(0.45))
+        .when(!disabled, |el| {
+            el.cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .active(move |s| s.bg(active_bg))
+                .when_some(on_click, |el, cb| {
+                    el.on_click(move |_, window, cx| cb(window, cx))
+                })
+        })
+        .child(label)
+        .into_any_element()
 }
 
 struct WinUiToggleState {
@@ -1503,7 +1301,7 @@ impl AnimatedSegmentedState {
 }
 
 #[derive(IntoElement)]
-struct WinUiSegmented {
+struct AnimatedSegmented {
     id_prefix: &'static str,
     options: Vec<&'static str>,
     selected: usize,
@@ -1512,166 +1310,14 @@ struct WinUiSegmented {
     on_select: SegmentSelectHandler,
 }
 
-impl RenderOnce for WinUiSegmented {
+impl RenderOnce for AnimatedSegmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let fluent = Fluent2Tokens::for_appearance(self.theme.appearance);
+        let style = self.theme.style;
+        let colors = self.theme.colors;
+        let underline_indicator = style.caption_style == CaptionStyle::Windows;
         let len = self.options.len();
         let state = window.use_keyed_state(
-            SharedString::from(format!("winui-seg-{}", self.id_prefix)),
-            cx,
-            |_, _| AnimatedSegmentedState::new(len),
-        );
-        let now = Instant::now();
-        let selected = self.selected.min(len.saturating_sub(1));
-
-        let (container_bounds, segment_bounds, indicator_x, show_indicator, needs_frame) = state
-            .update(cx, |s, _| {
-                if s.segment_bounds.borrow().len() != len {
-                    *s.segment_bounds.borrow_mut() = vec![None; len];
-                }
-                let dt = now.saturating_duration_since(s.last_tick).as_secs_f32();
-                s.last_tick = now;
-
-                let target = s.container_bounds.get().and_then(|cb| {
-                    s.segment_bounds
-                        .borrow()
-                        .get(selected)
-                        .and_then(|b| *b)
-                        .map(|sb| {
-                            f32::from(sb.origin.x - cb.origin.x)
-                                + (f32::from(sb.size.width) - 18.0) * 0.5
-                        })
-                });
-
-                let (show, needs) = if let Some(target_x) = target {
-                    if !s.initialized {
-                        s.indicator_x = target_x;
-                        s.initialized = true;
-                        (true, false)
-                    } else {
-                        let (next_x, anim) = exp_smooth(s.indicator_x, target_x, dt, 22.0, 0.08);
-                        s.indicator_x = next_x;
-                        (true, anim)
-                    }
-                } else {
-                    (false, true)
-                };
-
-                (
-                    s.container_bounds.clone(),
-                    s.segment_bounds.clone(),
-                    s.indicator_x,
-                    show,
-                    needs,
-                )
-            });
-
-        if needs_frame {
-            window.request_animation_frame();
-        }
-
-        let dir = self.direction;
-        let on_select = self.on_select;
-        let id_prefix = self.id_prefix;
-
-        div()
-            .relative()
-            .flex()
-            .flex_row_dir(dir)
-            .gap(px(4.))
-            .p(px(3.))
-            .rounded(px(8.))
-            .bg(fluent.control_fill_default)
-            .border_1()
-            .border_color(fluent.control_stroke_default)
-            .child(
-                canvas(
-                    move |bounds, _, _| {
-                        container_bounds.set(Some(bounds));
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
-            .children(self.options.into_iter().enumerate().map(|(idx, label)| {
-                let is_selected = idx == selected;
-                let on_select = on_select.clone();
-                let hover_bg = fluent.subtle_fill_secondary;
-                let seg_bounds = segment_bounds.clone();
-                div()
-                    .id((id_prefix, idx))
-                    .relative()
-                    .px(px(12.))
-                    .h(px(28.))
-                    .rounded(px(6.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .font_weight(if is_selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .cursor_pointer()
-                    .bg(if is_selected {
-                        fluent.control_fill_secondary
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .text_color(if is_selected {
-                        fluent.text_primary
-                    } else {
-                        fluent.text_secondary
-                    })
-                    .when(!is_selected, |el| el.hover(move |s| s.bg(hover_bg)))
-                    .on_click(move |_, window, cx| on_select(idx, window, cx))
-                    .child(
-                        canvas(
-                            move |bounds, _, _| {
-                                if let Some(slot) = seg_bounds.borrow_mut().get_mut(idx) {
-                                    *slot = Some(bounds);
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(label)
-            }))
-            .when(show_indicator, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .bottom(px(3.))
-                        .left(px(indicator_x))
-                        .h(px(3.))
-                        .w(px(18.))
-                        .rounded_full()
-                        .bg(self.theme.accent.fill),
-                )
-            })
-    }
-}
-
-#[derive(IntoElement)]
-struct CosmicSegmented {
-    id_prefix: &'static str,
-    options: Vec<&'static str>,
-    selected: usize,
-    theme: Theme,
-    direction: LayoutDirection,
-    on_select: SegmentSelectHandler,
-}
-
-impl RenderOnce for CosmicSegmented {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let cosmic = CosmicTokens::for_appearance(self.theme.appearance);
-        let len = self.options.len();
-        let state = window.use_keyed_state(
-            SharedString::from(format!("cosmic-seg-{}", self.id_prefix)),
+            SharedString::from(format!("anim-seg-{}", self.id_prefix)),
             cx,
             |_, _| AnimatedSegmentedState::new(len),
         );
@@ -1692,10 +1338,18 @@ impl RenderOnce for CosmicSegmented {
                         .get(selected)
                         .and_then(|b| *b)
                         .map(|sb| {
-                            (
-                                f32::from(sb.origin.x - cb.origin.x),
-                                f32::from(sb.size.width),
-                            )
+                            if underline_indicator {
+                                (
+                                    f32::from(sb.origin.x - cb.origin.x)
+                                        + (f32::from(sb.size.width) - 18.0) * 0.5,
+                                    18.0,
+                                )
+                            } else {
+                                (
+                                    f32::from(sb.origin.x - cb.origin.x),
+                                    f32::from(sb.size.width),
+                                )
+                            }
                         })
                 });
 
@@ -1740,10 +1394,10 @@ impl RenderOnce for CosmicSegmented {
             .flex_row_dir(dir)
             .gap(px(2.))
             .p(px(3.))
-            .rounded(px(16.))
-            .bg(cosmic.control)
-            .border_1()
-            .border_color(cosmic.divider)
+            .rounded_field(&style)
+            .bg(colors.default.base)
+            .border(px(style.border_width))
+            .border_color(colors.divider)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -1754,7 +1408,7 @@ impl RenderOnce for CosmicSegmented {
                 .absolute()
                 .inset_0(),
             )
-            .when(show_indicator, |el| {
+            .when(show_indicator && !underline_indicator, |el| {
                 el.child(
                     div()
                         .absolute()
@@ -1762,31 +1416,42 @@ impl RenderOnce for CosmicSegmented {
                         .bottom(px(3.))
                         .left(px(ind_x))
                         .w(px(ind_w))
-                        .rounded(px(13.))
-                        .bg(self.theme.accent.soft_wash),
+                        .rounded_sm_style(&style)
+                        .bg(colors.primary.soft),
                 )
             })
             .children(self.options.into_iter().enumerate().map(|(idx, label)| {
                 let is_selected = idx == selected;
                 let on_select = on_select.clone();
-                let hover_bg = cosmic.hover;
+                let hover_bg = colors.default.soft;
                 let seg_bounds = segment_bounds.clone();
                 div()
                     .id((id_prefix, idx))
                     .relative()
-                    .px(px(14.))
-                    .h(px(28.))
-                    .rounded(px(13.))
+                    .px_md(&style)
+                    .h(style.field_height())
+                    .rounded_sm_style(&style)
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .text_color(if is_selected {
-                        self.theme.accent.ink
+                    .font_weight(if is_selected {
+                        FontWeight::SEMIBOLD
                     } else {
-                        cosmic.text_muted
+                        FontWeight::MEDIUM
+                    })
+                    .cursor_pointer()
+                    .when(is_selected && underline_indicator, |el| {
+                        el.bg(colors.default.soft)
+                    })
+                    .text_color(if is_selected {
+                        if underline_indicator {
+                            colors.foreground
+                        } else {
+                            self.theme.accent.ink
+                        }
+                    } else {
+                        colors.text_muted()
                     })
                     .when(!is_selected, |el| el.hover(move |s| s.bg(hover_bg)))
                     .on_click(move |_, window, cx| on_select(idx, window, cx))
@@ -1804,6 +1469,18 @@ impl RenderOnce for CosmicSegmented {
                     )
                     .child(label)
             }))
+            .when(show_indicator && underline_indicator, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(3.))
+                        .left(px(ind_x))
+                        .h(px(3.))
+                        .w(px(ind_w))
+                        .rounded_full()
+                        .bg(colors.primary.base),
+                )
+            })
     }
 }
 
@@ -1817,20 +1494,19 @@ pub fn segmented_control(
     let theme = ctx.theme;
     let dir = ctx.direction;
 
-    match ctx.platform {
-        VisualPlatform::MacOs => {
-            let items: Vec<SolariumSegmentItem> = options
-                .iter()
-                .map(|label| SolariumSegmentItem::label(*label))
-                .collect();
-            SolariumSegmentedControl::new(id_prefix, items, selected)
-                .sizing(SegmentSizing::FitContent)
-                .dark(theme.appearance.is_dark())
-                .active_color(theme.accent.fill)
-                .on_select(move |idx, window, cx| on_select(idx, window, cx))
-                .into_any_element()
-        }
-        VisualPlatform::Windows => WinUiSegmented {
+    if ctx.platform.is_macos() {
+        let items: Vec<SolariumSegmentItem> = options
+            .iter()
+            .map(|label| SolariumSegmentItem::label(*label))
+            .collect();
+        SolariumSegmentedControl::new(id_prefix, items, selected)
+            .sizing(SegmentSizing::FitContent)
+            .dark(theme.appearance.is_dark())
+            .active_color(ctx.colors.primary.base)
+            .on_select(move |idx, window, cx| on_select(idx, window, cx))
+            .into_any_element()
+    } else {
+        AnimatedSegmented {
             id_prefix,
             options: options.to_vec(),
             selected,
@@ -1838,61 +1514,38 @@ pub fn segmented_control(
             direction: dir,
             on_select: Rc::new(on_select),
         }
-        .into_any_element(),
-        VisualPlatform::Linux => CosmicSegmented {
-            id_prefix,
-            options: options.to_vec(),
-            selected,
-            theme,
-            direction: dir,
-            on_select: Rc::new(on_select),
-        }
-        .into_any_element(),
+        .into_any_element()
     }
 }
 
 pub fn card(ctx: &WidgetContext, content: impl IntoElement) -> AnyElement {
-    let theme = ctx.theme;
-    let (radius, bg, border) = match ctx.platform {
-        VisualPlatform::MacOs if ctx.solarium_glass => (
-            px(14.),
-            theme.card_bg(),
-            match theme.appearance {
-                Appearance::Light => rgba(0xFFFFFFB8).into(),
-                Appearance::Dark => rgba(0xFFFFFF26).into(),
-            },
-        ),
-        VisualPlatform::MacOs => (px(10.), theme.card_bg(), theme.border()),
-        VisualPlatform::Windows => {
-            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
-            (
-                px(12.),
-                fluent.card_bg_default,
-                fluent.control_stroke_default,
-            )
+    let style = ctx.style;
+    let colors = ctx.colors;
+    let dark = colors.appearance.is_dark();
+    let border = if style.glass {
+        if dark {
+            rgba(0xFFFFFF26).into()
+        } else {
+            rgba(0xFFFFFFB8).into()
         }
-        VisualPlatform::Linux => {
-            let cosmic = CosmicTokens::for_appearance(theme.appearance);
-            (px(16.), cosmic.primary_container, cosmic.divider)
-        }
+    } else {
+        colors.divider
     };
+    let depth = style.depth.clamp(0.0, 1.0);
+    let shadow_alpha = if dark { 0.36 * depth } else { 0.10 * depth };
 
     div()
         .w_full()
-        .p(px(16.))
-        .rounded(radius)
-        .when(ctx.platform.is_macos(), continuous)
-        .bg(bg)
-        .border_1()
+        .p_lg(&style)
+        .rounded_box(&style)
+        .bg(colors.content_primary)
+        .border(px(style.border_width))
         .border_color(border)
-        .when(ctx.platform.is_macos() && ctx.solarium_glass, |el| {
+        .when(depth > 0.05 && (style.glass || depth > 0.4), |el| {
             el.shadow(vec![drop_shadow(
-                match theme.appearance {
-                    Appearance::Light => rgba(0x0000000E).into(),
-                    Appearance::Dark => rgba(0x00000038).into(),
-                },
-                4.,
-                16.,
+                gpui::hsla(0., 0., 0., shadow_alpha),
+                4. * depth,
+                16. * depth,
             )])
         })
         .child(content)
@@ -1900,16 +1553,19 @@ pub fn card(ctx: &WidgetContext, content: impl IntoElement) -> AnyElement {
 }
 
 pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyElement {
-    let theme = ctx.theme;
+    let style = ctx.style;
+    let colors = ctx.colors;
     let side = ctx.platform.caption_side(ctx.direction);
+    let hover_bg = colors.default.soft;
+    let fg = colors.foreground;
 
-    let controls: AnyElement = match ctx.platform {
-        VisualPlatform::MacOs => div()
+    let controls: AnyElement = match style.caption_style {
+        CaptionStyle::TrafficLights => div()
             .flex()
             .flex_row_dir(ctx.direction)
             .items_center()
-            .gap(px(8.))
-            .px(px(12.))
+            .gap_sm(&style)
+            .px_md(&style)
             .child(
                 div()
                     .size(px(12.))
@@ -1935,64 +1591,57 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
                     .border_color(rgba(0x00000022)),
             )
             .into_any_element(),
-        VisualPlatform::Windows => {
-            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
-            let hover_neutral = fluent.subtle_fill_secondary;
-            div()
-                .flex()
-                .flex_row_dir(ctx.direction)
-                .items_center()
-                .child(
-                    div()
-                        .w(px(46.))
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.))
-                        .text_color(fluent.text_primary)
-                        .hover(move |s| s.bg(hover_neutral))
-                        .child("─"),
-                )
-                .child(
-                    div()
-                        .w(px(46.))
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.))
-                        .text_color(fluent.text_primary)
-                        .hover(move |s| s.bg(hover_neutral))
-                        .child("□"),
-                )
-                .child(
-                    div()
-                        .w(px(46.))
-                        .h(px(32.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(11.))
-                        .text_color(fluent.text_primary)
-                        .hover(|s| s.bg(rgb(0xC42B1C)).text_color(gpui::white()))
-                        .child("✕"),
-                )
-                .into_any_element()
-        }
-        VisualPlatform::Linux => {
-            let cosmic = CosmicTokens::for_appearance(theme.appearance);
-            let hover_bg = cosmic.hover;
-            let text_color = cosmic.text;
+        CaptionStyle::Windows => div()
+            .flex()
+            .flex_row_dir(ctx.direction)
+            .items_center()
+            .child(
+                div()
+                    .w(px(46.))
+                    .h(style.scaled(32.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(fg)
+                    .hover(move |s| s.bg(hover_bg))
+                    .child("─"),
+            )
+            .child(
+                div()
+                    .w(px(46.))
+                    .h(style.scaled(32.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(fg)
+                    .hover(move |s| s.bg(hover_bg))
+                    .child("□"),
+            )
+            .child(
+                div()
+                    .w(px(46.))
+                    .h(style.scaled(32.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.))
+                    .text_color(fg)
+                    .hover(|s| s.bg(rgb(0xC42B1C)).text_color(gpui::white()))
+                    .child("✕"),
+            )
+            .into_any_element(),
+        CaptionStyle::Circular => {
             let make_btn = |glyph: &'static str| {
                 div()
-                    .size(px(28.))
+                    .size(style.scaled(28.0))
                     .rounded_full()
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(11.))
-                    .text_color(text_color)
+                    .text_color(fg)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
                     .child(glyph)
@@ -2001,8 +1650,8 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
                 .flex()
                 .flex_row_dir(ctx.direction)
                 .items_center()
-                .gap(px(4.))
-                .px(px(8.))
+                .gap_xs(&style)
+                .px_sm(&style)
                 .child(make_btn("─"))
                 .child(make_btn("□"))
                 .child(make_btn("✕"))
@@ -2010,30 +1659,21 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
         }
     };
 
-    let (bar_radius, bar_bg, bar_border) = match ctx.platform {
-        VisualPlatform::Linux => {
-            let cosmic = CosmicTokens::for_appearance(theme.appearance);
-            (px(12.), cosmic.primary_container, cosmic.divider)
-        }
-        _ => (px(8.), theme.card_bg(), theme.border()),
-    };
-
     let title_el = div()
-        .px(px(12.))
+        .px_md(&style)
         .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.text())
+        .text_color(colors.foreground)
         .child(title);
 
     let bar = div()
         .w_full()
-        .h(px(38.))
-        .rounded(bar_radius)
-        .when(ctx.platform.is_macos(), continuous)
+        .h(style.scaled(38.0))
+        .rounded_field(&style)
         .overflow_hidden()
-        .bg(bar_bg)
-        .border_1()
-        .border_color(bar_border)
+        .bg(colors.content_primary)
+        .border(px(style.border_width))
+        .border_color(colors.divider)
         .flex()
         .flex_row()
         .items_center()
@@ -2050,83 +1690,54 @@ pub fn window_caption_chrome(title: &'static str, ctx: &WidgetContext) -> AnyEle
 }
 
 pub fn focus_ring_preview(label: &'static str, ctx: &WidgetContext) -> AnyElement {
-    let theme = ctx.theme;
-    match ctx.platform {
-        VisualPlatform::MacOs => continuous(
-            div()
-                .p(px(3.))
-                .rounded(if ctx.solarium_glass { px(999.) } else { px(9.) })
-                .bg(theme.accent.focus_ring)
-                .child(continuous(
-                    div()
-                        .px(px(14.))
-                        .h(px(28.))
-                        .rounded(if ctx.solarium_glass { px(999.) } else { px(6.) })
-                        .bg(theme.control_bg())
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text())
-                        .child(label),
-                )),
-        )
-        .into_any_element(),
-        VisualPlatform::Windows => {
-            let fluent = Fluent2Tokens::for_appearance(theme.appearance);
-            let outer_ring = match theme.appearance {
-                Appearance::Light => rgb(0x18181B),
-                Appearance::Dark => rgb(0xFFFFFF),
-            };
-            let inner_ring = match theme.appearance {
-                Appearance::Light => rgb(0xFFFFFF),
-                Appearance::Dark => rgb(0x18181B),
+    let style = ctx.style;
+    let colors = ctx.colors;
+    let inner = div()
+        .px_md(&style)
+        .h(style.selector_height())
+        .rounded_selector(&style)
+        .bg(colors.default.base)
+        .border(px(style.border_width))
+        .border_color(colors.divider)
+        .flex()
+        .items_center()
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.foreground)
+        .child(label);
+
+    match style.focus_ring {
+        FocusRingStyle::Halo => div()
+            .p(px(3.))
+            .rounded_selector(&style)
+            .bg(colors.focus)
+            .child(inner)
+            .into_any_element(),
+        FocusRingStyle::DoubleContrast => {
+            let (outer_ring, inner_ring) = match colors.appearance {
+                Appearance::Light => (rgb(0x18181B), rgb(0xFFFFFF)),
+                Appearance::Dark => (rgb(0xFFFFFF), rgb(0x18181B)),
             };
             div()
                 .p(px(2.))
-                .rounded(px(10.))
+                .rounded_selector(&style)
                 .bg(outer_ring)
                 .child(
-                    div().p(px(1.)).rounded(px(9.)).bg(inner_ring).child(
-                        div()
-                            .px(px(14.))
-                            .h(px(30.))
-                            .rounded(px(8.))
-                            .bg(fluent.control_fill_default)
-                            .flex()
-                            .items_center()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(fluent.text_primary)
-                            .child(label),
-                    ),
-                )
-                .into_any_element()
-        }
-        VisualPlatform::Linux => {
-            let cosmic = CosmicTokens::for_appearance(theme.appearance);
-            div()
-                .p(px(1.))
-                .rounded_full()
-                .border_2()
-                .border_color(theme.accent.base)
-                .child(
                     div()
-                        .px(px(16.))
-                        .h(px(32.))
-                        .rounded_full()
-                        .bg(cosmic.control)
-                        .border_1()
-                        .border_color(cosmic.divider)
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cosmic.text)
-                        .child(label),
+                        .p(px(1.))
+                        .rounded_selector(&style)
+                        .bg(inner_ring)
+                        .child(inner),
                 )
                 .into_any_element()
         }
+        FocusRingStyle::Outline => div()
+            .p(px(1.))
+            .rounded_selector(&style)
+            .border_2()
+            .border_color(colors.focus)
+            .child(inner)
+            .into_any_element(),
     }
 }
 
