@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use crate::keyboard_nav;
-use crate::physics::{remap_accelerated_bar_edge, uiui_slider_thumb_tint};
+use crate::physics::{remap_accelerated_bar_edge, solarium_slider_thumb_tint};
 use crate::platform::glass_lens::{self, GlassLensParams, sync_glass_lens};
 use crate::solarium_controls::{
     SliderMotionState, lens_id_for, slider_body_transform, slider_body_transform_vertical,
@@ -730,7 +730,7 @@ impl RenderOnce for Slider {
                                                 crossed && s.motion.is_bloom_armed()
                                             });
                                             if should_haptic && glass_lens::tuning(cx).haptics {
-                                                glass_lens::perform_level_change_haptic();
+                                                glass_lens::perform_alignment_haptic();
                                             }
                                             handler(&next_frac, window, cx);
                                         }
@@ -1098,7 +1098,7 @@ fn paint_slider_visuals(window: &mut Window, p: &SliderPaintParams<'_>) {
             )
         };
         let thumb_rect = Bounds::new(point(px(tx), px(ty)), size(px(drawn_w), px(drawn_h)));
-        let inner_tint = fill.map(uiui_slider_thumb_tint);
+        let inner_tint = fill.map(solarium_slider_thumb_tint);
         let lift = if use_solarium { frame.thickness } else { 0.0 };
         paint_slider_thumb(
             window,
@@ -1146,6 +1146,10 @@ fn paint_slider_thumb(
         let mut rgba = gpui::Rgba::from(thumb.fill);
         rgba.a *= white_opacity;
         let mut quad = quad_fill(rect, Hsla::from(rgba)).corner_radii(radius);
+        #[cfg(feature = "gpui-continuous-corners")]
+        {
+            quad = quad.corner_curve(gpui::CornerCurve::Continuous);
+        }
         if let Some(border) = thumb.border {
             let mut b = gpui::Rgba::from(border);
             b.a *= white_opacity;

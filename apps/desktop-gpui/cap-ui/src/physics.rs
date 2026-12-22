@@ -1,28 +1,28 @@
 use gpui::{Hsla, Rgba};
 
-pub const UIUI_STRETCH_LIMIT_POINTS: f32 = 12.0;
-pub const UIUI_RUBBERBAND_COEFFICIENT: f32 = 0.55;
-pub const UIUI_DRIFT_FACTOR: f32 = 0.27;
-pub const UIUI_STRETCH_WIDTH_FACTOR: f32 = 1.0 - UIUI_DRIFT_FACTOR;
-pub const UIUI_DRIFT_TRANSLATION_FACTOR: f32 = UIUI_DRIFT_FACTOR + 0.5;
-pub const UIUI_SQUISH_FACTOR: f32 = 0.92;
-pub const UIUI_ACCELERATED_THUMB_FILL_RANGE: f32 = 0.02;
-pub const UIUI_LIFTED_THUMB_SCALE: f32 = 1.55;
-pub const UIUI_LENS_HANG_TIME_SECS: f32 = 0.22;
+pub const SOLARIUM_STRETCH_LIMIT_POINTS: f32 = 12.0;
+pub const SOLARIUM_RUBBERBAND_COEFFICIENT: f32 = 0.55;
+pub const SOLARIUM_DRIFT_FACTOR: f32 = 0.27;
+pub const SOLARIUM_STRETCH_WIDTH_FACTOR: f32 = 1.0 - SOLARIUM_DRIFT_FACTOR;
+pub const SOLARIUM_DRIFT_TRANSLATION_FACTOR: f32 = SOLARIUM_DRIFT_FACTOR + 0.5;
+pub const SOLARIUM_SQUISH_FACTOR: f32 = 0.92;
+pub const SOLARIUM_ACCELERATED_THUMB_FILL_RANGE: f32 = 0.02;
+pub const SOLARIUM_LIFTED_THUMB_SCALE: f32 = 1.55;
+pub const SOLARIUM_LENS_HANG_TIME_SECS: f32 = 0.22;
 
-pub const UIUI_LIFT_SPRING_RESPONSE: f32 = 0.27;
-pub const UIUI_LIFT_SPRING_DAMPING: f32 = 0.625;
-pub const UIUI_LIFT_SPRING_IMPULSE: f32 = 0.032;
+pub const SOLARIUM_LIFT_SPRING_RESPONSE: f32 = 0.27;
+pub const SOLARIUM_LIFT_SPRING_DAMPING: f32 = 0.625;
+pub const SOLARIUM_LIFT_SPRING_IMPULSE: f32 = 0.032;
 
-pub const UIUI_UNLIFT_EXPANSION_RESPONSE: f32 = 0.50;
-pub const UIUI_UNLIFT_EXPANSION_DAMPING: f32 = 0.70;
-pub const UIUI_UNLIFT_EXPANSION_IMPULSE: f32 = 0.016;
+pub const SOLARIUM_UNLIFT_EXPANSION_RESPONSE: f32 = 0.50;
+pub const SOLARIUM_UNLIFT_EXPANSION_DAMPING: f32 = 0.70;
+pub const SOLARIUM_UNLIFT_EXPANSION_IMPULSE: f32 = 0.016;
 
-pub const UIUI_UNLIFT_MATERIAL_RESPONSE: f32 = 0.40;
-pub const UIUI_UNLIFT_MATERIAL_DAMPING: f32 = 1.0;
+pub const SOLARIUM_UNLIFT_MATERIAL_RESPONSE: f32 = 0.40;
+pub const SOLARIUM_UNLIFT_MATERIAL_DAMPING: f32 = 1.0;
 
-pub const UIUI_SLIDER_PAN_RESPONSE: f32 = 0.40;
-pub const UIUI_SLIDER_PAN_DAMPING: f32 = 1.0;
+pub const SOLARIUM_SLIDER_PAN_RESPONSE: f32 = 0.40;
+pub const SOLARIUM_SLIDER_PAN_DAMPING: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Curve {
@@ -287,17 +287,17 @@ pub fn remap_accelerated_bar_edge(edge_x: f32, track_width: f32, thumb_width: f3
         return edge_x;
     }
     let p = (edge_x / track_width).clamp(0.0, 1.0);
-    let effective_thumb = if p <= UIUI_ACCELERATED_THUMB_FILL_RANGE {
-        thumb_width * (p / UIUI_ACCELERATED_THUMB_FILL_RANGE)
-    } else if p >= 1.0 - UIUI_ACCELERATED_THUMB_FILL_RANGE {
-        thumb_width * ((1.0 - p) / UIUI_ACCELERATED_THUMB_FILL_RANGE)
+    let effective_thumb = if p <= SOLARIUM_ACCELERATED_THUMB_FILL_RANGE {
+        thumb_width * (p / SOLARIUM_ACCELERATED_THUMB_FILL_RANGE)
+    } else if p >= 1.0 - SOLARIUM_ACCELERATED_THUMB_FILL_RANGE {
+        thumb_width * ((1.0 - p) / SOLARIUM_ACCELERATED_THUMB_FILL_RANGE)
     } else {
         thumb_width
     };
     (0.5 * effective_thumb + p * (track_width - effective_thumb)).clamp(0.0, track_width)
 }
 
-pub fn uiui_slider_thumb_tint(accent: Hsla) -> Hsla {
+pub fn solarium_slider_thumb_tint(accent: Hsla) -> Hsla {
     let color: Rgba = accent.into();
     let minimum = color.r.min(color.g).min(color.b);
     let maximum = color.r.max(color.g).max(color.b);
@@ -455,8 +455,8 @@ mod tests {
     }
 
     #[test]
-    fn uiui_thumb_tint_desaturates_to_quarter_at_mid_lightness() {
-        let tint: Rgba = uiui_slider_thumb_tint(rgb(0x0A84FF).into()).into();
+    fn solarium_thumb_tint_desaturates_to_quarter_at_mid_lightness() {
+        let tint: Rgba = solarium_slider_thumb_tint(rgb(0x0A84FF).into()).into();
         let max_c = tint.r.max(tint.g).max(tint.b);
         let min_c = tint.r.min(tint.g).min(tint.b);
         let l = (max_c + min_c) * 0.5;

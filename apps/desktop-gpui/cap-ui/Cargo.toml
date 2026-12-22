@@ -19,7 +19,7 @@ gpui-native-host = ["dep:cap-native-host"]
 [dependencies]
 cap-gpui-kernels = { path = "../kernels" }
 flume = "0.11.0"
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = ["scroll-rubber-banding"] }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "0905f884a690af7dd70e260767bad81ec3d8c862", features = [
     "wayland",
     "x11",

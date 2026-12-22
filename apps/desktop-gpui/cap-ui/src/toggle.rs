@@ -464,9 +464,11 @@ impl RenderOnce for Toggle {
                             window.paint_drop_shadows(thumb_bounds, thumb_radius, &shadows);
                         }
                         if white_opacity > 0.005 {
-                            window.paint_quad(
-                                fill(thumb_bounds, thumb_bg).corner_radii(thumb_radius),
-                            );
+                            let thumb_quad =
+                                fill(thumb_bounds, thumb_bg).corner_radii(thumb_radius);
+                            #[cfg(feature = "gpui-continuous-corners")]
+                            let thumb_quad = thumb_quad.corner_curve(gpui::CornerCurve::Continuous);
+                            window.paint_quad(thumb_quad);
                         }
 
                         let lens_bounds =
@@ -649,9 +651,6 @@ impl RenderOnce for Toggle {
                         });
                         if suppressed {
                             return;
-                        }
-                        if use_solarium && glass_lens::tuning(cx).haptics {
-                            glass_lens::perform_level_change_haptic();
                         }
                         if let Some(handler) = on_change.as_ref() {
                             handler(&!checked, window, cx);

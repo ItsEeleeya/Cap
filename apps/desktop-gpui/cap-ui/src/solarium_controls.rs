@@ -9,11 +9,12 @@ pub use crate::physics::{
     rubber_band_offset,
 };
 use crate::physics::{
-    DragJellyOscillator, UIUI_DRIFT_TRANSLATION_FACTOR, UIUI_LENS_HANG_TIME_SECS,
-    UIUI_LIFT_SPRING_DAMPING, UIUI_LIFT_SPRING_IMPULSE, UIUI_LIFT_SPRING_RESPONSE,
-    UIUI_SLIDER_PAN_DAMPING, UIUI_SQUISH_FACTOR, UIUI_STRETCH_WIDTH_FACTOR,
-    UIUI_UNLIFT_EXPANSION_DAMPING, UIUI_UNLIFT_EXPANSION_IMPULSE, UIUI_UNLIFT_EXPANSION_RESPONSE,
-    UIUI_UNLIFT_MATERIAL_DAMPING, UIUI_UNLIFT_MATERIAL_RESPONSE, soft_limit,
+    DragJellyOscillator, SOLARIUM_DRIFT_TRANSLATION_FACTOR, SOLARIUM_LENS_HANG_TIME_SECS,
+    SOLARIUM_LIFT_SPRING_DAMPING, SOLARIUM_LIFT_SPRING_IMPULSE, SOLARIUM_LIFT_SPRING_RESPONSE,
+    SOLARIUM_SLIDER_PAN_DAMPING, SOLARIUM_SQUISH_FACTOR, SOLARIUM_STRETCH_WIDTH_FACTOR,
+    SOLARIUM_UNLIFT_EXPANSION_DAMPING, SOLARIUM_UNLIFT_EXPANSION_IMPULSE,
+    SOLARIUM_UNLIFT_EXPANSION_RESPONSE, SOLARIUM_UNLIFT_MATERIAL_DAMPING,
+    SOLARIUM_UNLIFT_MATERIAL_RESPONSE, soft_limit,
 };
 use crate::platform::glass_lens::{self, GlassControlsTuning};
 
@@ -1222,20 +1223,20 @@ impl Default for SliderMotionState {
             unlift_deadline: None,
             expansion_spring: Spring1D::from_response_damping(
                 0.0,
-                UIUI_LIFT_SPRING_RESPONSE,
-                UIUI_LIFT_SPRING_DAMPING,
+                SOLARIUM_LIFT_SPRING_RESPONSE,
+                SOLARIUM_LIFT_SPRING_DAMPING,
             ),
             lift_spring: Spring1D::from_response_damping(
                 0.0,
-                UIUI_LIFT_SPRING_RESPONSE,
-                UIUI_LIFT_SPRING_DAMPING,
+                SOLARIUM_LIFT_SPRING_RESPONSE,
+                SOLARIUM_LIFT_SPRING_DAMPING,
             ),
             fallback_press_t: 0.0,
             overshoot_px: 0.0,
             overshoot_spring: Spring1D::from_response_damping(
                 0.0,
                 SLIDER_OVERSHOOT_SETTLE_SECS,
-                UIUI_SLIDER_PAN_DAMPING,
+                SOLARIUM_SLIDER_PAN_DAMPING,
             ),
             drag_osc: DragJellyOscillator::default(),
             last_tick: Instant::now(),
@@ -1264,8 +1265,8 @@ pub struct SliderFrame {
 pub fn slider_body_transform(base_track_w: f32, frame: SliderFrame) -> (f32, f32, f32, f32) {
     let base_w = base_track_w.max(1.0);
     let band = frame.rubber_band_px;
-    let stretched_w = (base_w + UIUI_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
-    let tx = UIUI_DRIFT_TRANSLATION_FACTOR * band;
+    let stretched_w = (base_w + SOLARIUM_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
+    let tx = SOLARIUM_DRIFT_TRANSLATION_FACTOR * band;
     let left_offset = (base_w - stretched_w) * 0.5 + tx;
     let sx = stretched_w / base_w;
     let sy = frame.body_scale_y;
@@ -1446,24 +1447,24 @@ impl SliderMotionState {
                 self.unlift_deadline = None;
                 self.expansion_spring.retarget_with_impulse(
                     1.0,
-                    UIUI_LIFT_SPRING_RESPONSE / speed,
-                    UIUI_LIFT_SPRING_DAMPING,
-                    UIUI_LIFT_SPRING_IMPULSE,
+                    SOLARIUM_LIFT_SPRING_RESPONSE / speed,
+                    SOLARIUM_LIFT_SPRING_DAMPING,
+                    SOLARIUM_LIFT_SPRING_IMPULSE,
                 );
                 self.lift_spring.retarget_with_impulse(
                     1.0,
-                    UIUI_LIFT_SPRING_RESPONSE / speed,
-                    UIUI_LIFT_SPRING_DAMPING,
-                    UIUI_LIFT_SPRING_IMPULSE,
+                    SOLARIUM_LIFT_SPRING_RESPONSE / speed,
+                    SOLARIUM_LIFT_SPRING_DAMPING,
+                    SOLARIUM_LIFT_SPRING_IMPULSE,
                 );
             } else if !lifted && self.was_lifted {
                 self.was_lifted = false;
                 let elapsed = self
                     .lift_started_at
-                    .map_or(UIUI_LENS_HANG_TIME_SECS, |started| {
+                    .map_or(SOLARIUM_LENS_HANG_TIME_SECS, |started| {
                         now.saturating_duration_since(started).as_secs_f32()
                     });
-                let remainder = (UIUI_LENS_HANG_TIME_SECS / speed) - elapsed;
+                let remainder = (SOLARIUM_LENS_HANG_TIME_SECS / speed) - elapsed;
                 if remainder > 0.005 {
                     self.unlift_deadline =
                         Some(now + std::time::Duration::from_secs_f32(remainder));
@@ -1471,14 +1472,14 @@ impl SliderMotionState {
                     self.unlift_deadline = None;
                     self.expansion_spring.retarget_with_impulse(
                         0.0,
-                        UIUI_UNLIFT_EXPANSION_RESPONSE / speed,
-                        UIUI_UNLIFT_EXPANSION_DAMPING,
-                        UIUI_UNLIFT_EXPANSION_IMPULSE,
+                        SOLARIUM_UNLIFT_EXPANSION_RESPONSE / speed,
+                        SOLARIUM_UNLIFT_EXPANSION_DAMPING,
+                        SOLARIUM_UNLIFT_EXPANSION_IMPULSE,
                     );
                     self.lift_spring.retarget_with_impulse(
                         0.0,
-                        UIUI_UNLIFT_MATERIAL_RESPONSE / speed,
-                        UIUI_UNLIFT_MATERIAL_DAMPING,
+                        SOLARIUM_UNLIFT_MATERIAL_RESPONSE / speed,
+                        SOLARIUM_UNLIFT_MATERIAL_DAMPING,
                         0.0,
                     );
                 }
@@ -1489,14 +1490,14 @@ impl SliderMotionState {
                     self.unlift_deadline = None;
                     self.expansion_spring.retarget_with_impulse(
                         0.0,
-                        UIUI_UNLIFT_EXPANSION_RESPONSE / speed,
-                        UIUI_UNLIFT_EXPANSION_DAMPING,
-                        UIUI_UNLIFT_EXPANSION_IMPULSE,
+                        SOLARIUM_UNLIFT_EXPANSION_RESPONSE / speed,
+                        SOLARIUM_UNLIFT_EXPANSION_DAMPING,
+                        SOLARIUM_UNLIFT_EXPANSION_IMPULSE,
                     );
                     self.lift_spring.retarget_with_impulse(
                         0.0,
-                        UIUI_UNLIFT_MATERIAL_RESPONSE / speed,
-                        UIUI_UNLIFT_MATERIAL_DAMPING,
+                        SOLARIUM_UNLIFT_MATERIAL_RESPONSE / speed,
+                        SOLARIUM_UNLIFT_MATERIAL_DAMPING,
                         0.0,
                     );
                 } else {
@@ -1602,10 +1603,10 @@ impl SliderMotionState {
             0.0
         };
         let t_squish = bx.abs();
-        let body_scale_x = 1.0 + (UIUI_STRETCH_WIDTH_FACTOR * band_px.abs()) / 200.0;
-        let track_squash_y = (1.0 - (1.0 - UIUI_SQUISH_FACTOR) * t_squish).clamp(0.75, 1.0);
+        let body_scale_x = 1.0 + (SOLARIUM_STRETCH_WIDTH_FACTOR * band_px.abs()) / 200.0;
+        let track_squash_y = (1.0 - (1.0 - SOLARIUM_SQUISH_FACTOR) * t_squish).clamp(0.75, 1.0);
         let body_scale_y = track_squash_y;
-        let body_drift_frac = (UIUI_DRIFT_TRANSLATION_FACTOR * band_px) / 200.0;
+        let body_drift_frac = (SOLARIUM_DRIFT_TRANSLATION_FACTOR * band_px) / 200.0;
 
         let white_opacity = if glass_enabled {
             let resting = 1.0 - thickness;
@@ -1690,8 +1691,8 @@ pub fn slider_body_transform_vertical(
 ) -> (f32, f32, f32, f32) {
     let base_h = base_track_h.max(1.0);
     let band = frame.rubber_band_px;
-    let stretched_h = (base_h + UIUI_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
-    let ty = -UIUI_DRIFT_TRANSLATION_FACTOR * band;
+    let stretched_h = (base_h + SOLARIUM_STRETCH_WIDTH_FACTOR * band.abs()).max(1.0);
+    let ty = -SOLARIUM_DRIFT_TRANSLATION_FACTOR * band;
     let top_offset = (base_h - stretched_h) * 0.5 + ty;
     let sy = stretched_h / base_h;
     let sx = frame.body_scale_y;
